@@ -25,8 +25,8 @@ struct LexiconDAO {
             }
 
             // Try alternate Strong's number format
-            let num = String(strongs.filter(\.isLetter.negated))
-            let alt = strongs.allSatisfy(\.isLetter) ? "H\(num)" : num
+            let num = String(strongs.filter { !$0.isLetter })
+            let alt = strongs.allSatisfy { $0.isLetter } ? "H\(num)" : num
             if let row = try Row.fetchOne(
                 db,
                 sql: "SELECT lemma, definition FROM lexicon WHERE strongs = ?",

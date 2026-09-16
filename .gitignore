@@ -105,6 +105,9 @@ build/
 *.swp
 *.swo
 
+# iOS project generated from ios/Metanoia/project.yml
+ios/Metanoia/Metanoia.xcodeproj/
+
 # Scratch files (gitignored for personal experimentation)
 check_allocator.zig
 check_child_id.zig

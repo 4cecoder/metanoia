@@ -30,9 +30,9 @@ class TTSService: NSObject {
         utterance.preUtteranceDelay = 0.1
         utterance.postUtteranceDelay = 0.1
         
-        if let voiceObj = AVSpeechSynthesizerVoice(identifier: voice) {
+        if let voiceObj = AVSpeechSynthesisVoice(identifier: voice) {
             utterance.voice = voiceObj
-        } else if let fallbackVoice = AVSpeechSynthesizerVoice(language: "en-US") {
+        } else if let fallbackVoice = AVSpeechSynthesisVoice(language: "en-US") {
             utterance.voice = fallbackVoice
         }
         

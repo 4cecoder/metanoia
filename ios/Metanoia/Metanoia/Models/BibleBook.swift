@@ -177,7 +177,7 @@ extension BibleBook {
 extension Array where Element == BibleBook {
     func filterByCanon(_ canons: Canon...) -> [BibleBook] {
         guard !canons.isEmpty else { return self }
-        return filter { book in canons.contains(where: { $0 ∈ book.canons }) }
+        return filter { book in canons.contains(where: { book.canons.contains($0) }) }
     }
 
     func filterByTradition(_ tradition: TextTradition) -> [BibleBook] {

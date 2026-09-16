@@ -12,10 +12,19 @@ struct VerseDAO {
 
     func getChapter(book: String, chapter: Int) throws -> [Verse] {
         try db.read { db in
-            try Verse
-                .filter(Column("book") == book && Column("chapter") == chapter)
-                .order(Column("verse"))
-                .fetchAll(db)
+            let rows = try Row.fetchAll(
+                db,
+                sql: "SELECT book, chapter, verse, text FROM verses WHERE book = ? AND chapter = ? ORDER BY verse",
+                arguments: [book, chapter]
+            )
+            return rows.map { row in
+                Verse(
+                    book: row["book"],
+                    chapter: row["chapter"],
+                    number: row["verse"],
+                    text: row["text"]
+                )
+            }
         }
     }
 
@@ -37,7 +46,7 @@ struct VerseDAO {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
 
         // Try reference lookup first
-        if trimmed.range(of: refRegex, options: .regularExpression) != nil {
+        if trimmed.wholeMatch(of: refRegex) != nil {
             let parts = trimmed.lowercased().replacingOccurrences(of: " ", with: "")
             let bookPart: String
             if parts.hasPrefix("1") || parts.hasPrefix("2") || parts.hasPrefix("3") {
