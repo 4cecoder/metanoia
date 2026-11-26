@@ -499,8 +499,7 @@ deps = ["CONTENT.tierA"]
 id = "PACK.shards"
 title = "Split content DBs by volatility: core.db, witness-<id>.db, lexicon-<id>.db, analysis.db, index.db, user.db, local-<id>.db; layer packs; runtime ATTACH-on-demand; manifest checksums"
 wave = 8
-status = "active"
-owner = "PACK shard builder"
+status = "done"
 deps = ["CONTENT.tierA"]
 
 [[task]]
@@ -532,5 +531,18 @@ status = "todo"
 [[task]]
 id = "UI3.polish"
 title = "Panels v2 follow-ups: light sweep, tab cross-fade, chapter slide (reduce-motion aware), Stats tile overflow, Day-mode shader tint, centered verse block, glass_panels kittest baseline, GPU-glass snapshot path"
+wave = 8
+status = "todo"
+
+[[task]]
+id = "APP.v2-corpus"
+title = "App on shards: metanoia-db reads ShardSet (witness registry, parallel witnesses, canonical LXX keys), defaults Orthodox/LXXE+WEB+RP, NKJV/MT removed from UI, user-data key migration NKJV->LXX, search via index.db with Greek folding; desktop version picker = witness picker"
+wave = 8
+status = "active"
+owner = "APP v2 corpus switch"
+
+[[task]]
+id = "PERF3.pack-size"
+title = "Shrink content packs: zstd-compressed shard entries for non-mmap shards, drop folded-text duplication in index.db (contentless FTS5 / external content), target orthodox pack < 60 MB"
 wave = 8
 status = "todo"
