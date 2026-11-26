@@ -7,13 +7,18 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::{Parser, Subcommand};
+use metanoia_harness::app::{
+    self, control_command, format_tree, split_words, AppArgs, AppCli, AppCmd, LaunchOpts,
+};
 use metanoia_harness::parity::{self, Status};
 use metanoia_harness::scenario::{self, Scenario};
 use metanoia_harness::status::{self, Outcome, StatusReport, ZigGroup};
 use metanoia_harness::testrun::{self, CrateRun, LastRun};
-use metanoia_harness::ui::{self, Event, DEFAULT_APP};
+use metanoia_harness::ui::{self, Event, RunSummary, DEFAULT_APP};
 use metanoia_harness::{find_rust_root, repo_root_of, HarnessError, Result};
+use metanoia_protocol::control::{Client, Response, TreeNode};
 use owo_colors::OwoColorize;
+use std::io::{BufRead, Write};
 
 #[derive(Debug, Parser)]
 #[command(name = "mh", about = "Metanoia migration and test harness")]
@@ -31,13 +36,21 @@ enum Command {
         /// Only this crate (e.g. metanoia-db).
         krate: Option<String>,
     },
-    /// Run desktop UI scenarios from rust/scenarios.
+    /// Run desktop UI scenarios from rust/scenarios (over the control socket).
     Ui {
         /// Scenario names; default is every scenario.
         scenarios: Vec<String>,
         /// Desktop app binary (default target/debug/metanoia-desktop).
         #[arg(long)]
         app: Option<PathBuf>,
+        /// Use the legacy `--script` replay instead of the control socket.
+        #[arg(long)]
+        script: bool,
+    },
+    /// Drive the running desktop app: launch, state, click, tree, repl, ...
+    App {
+        #[command(flatten)]
+        args: AppArgs,
     },
     /// Zig files and LOC grouped by feature.
     Zig,
@@ -74,7 +87,11 @@ fn run() -> Result<bool> {
             Ok(true)
         }
         Command::Test { krate } => cmd_test(&rust_root, krate.as_deref()),
-        Command::Ui { scenarios, app } => {
+        Command::Ui {
+            scenarios,
+            app,
+            script,
+        } => {
             let app = app.unwrap_or_else(|| rust_root.join(DEFAULT_APP));
             if !app.is_file() {
                 return Err(HarnessError::Other(format!(
@@ -82,8 +99,13 @@ fn run() -> Result<bool> {
                     app.display()
                 )));
             }
-            cmd_ui(&rust_root, &scenarios, &app)
+            if script {
+                cmd_ui(&rust_root, &scenarios, &app)
+            } else {
+                cmd_ui_control(&rust_root, &scenarios, &app)
+            }
         }
+        Command::App { args } => cmd_app(&rust_root, &args),
         Command::Zig => {
             cmd_zig(&rust_root)?;
             Ok(true)
@@ -93,7 +115,7 @@ fn run() -> Result<bool> {
             println!();
             let app = app.unwrap_or_else(|| rust_root.join(DEFAULT_APP));
             let ui_ok = if app.is_file() {
-                cmd_ui(&rust_root, &[], &app)?
+                cmd_ui_control(&rust_root, &[], &app)?
             } else {
                 println!(
                     "{} desktop app not built at {}; skipping ui scenarios",
@@ -428,26 +450,206 @@ fn cmd_ui(rust_root: &Path, names: &[String], app: &Path) -> Result<bool> {
             }
         })?;
         let summary = ui::run_scenario(app, &script, name, |event| print_event(event, &scenario))?;
-        match summary.done {
-            Some((passed, failed)) => println!("  {passed} passed, {failed} failed"),
-            None => println!("  {}", "no done line from app".red()),
-        }
-        if summary.ok {
-            scenarios_ok += 1;
-            println!("  {}", "PASS".green().bold());
-        } else {
-            scenarios_failed += 1;
-            println!("  {} (exit {:?})", "FAIL".red().bold(), summary.exit_code);
-        }
+        report_scenario(&summary, &mut scenarios_ok, &mut scenarios_failed);
     }
+    print_totals(scenarios_ok, scenarios_failed);
+    Ok(scenarios_failed == 0)
+}
+
+/// Runs the named scenarios by driving the app over its control socket: one
+/// app per scenario, launched with the scenario's window size and a screenshot
+/// directory under target/mh/screens/<name>. Returns `Ok(true)` if all passed.
+fn cmd_ui_control(rust_root: &Path, names: &[String], app: &Path) -> Result<bool> {
+    let selected = if names.is_empty() {
+        scenario_names(rust_root)?
+    } else {
+        names.to_vec()
+    };
+    let mut scenarios_ok = 0usize;
+    let mut scenarios_failed = 0usize;
+    for name in &selected {
+        let script = rust_root.join("scenarios").join(format!("{name}.json"));
+        let scenario = scenario::load(&script)?;
+        println!(
+            "{} {} ({} steps)",
+            "▶".cyan(),
+            name.bold(),
+            scenario.steps.len()
+        );
+        let screens = ui::screens_dir(rust_root, name);
+        std::fs::create_dir_all(&screens).map_err(|source| HarnessError::Io {
+            path: screens.clone(),
+            source,
+        })?;
+        let info = app::launch(
+            rust_root,
+            &LaunchOpts {
+                app: Some(app.to_path_buf()),
+                window: scenario.window.map(|(w, h)| format!("{w}x{h}")),
+                screens: Some(screens),
+                ..LaunchOpts::default()
+            },
+        )?;
+        let summary = app::connect(&info.socket).and_then(|mut client| {
+            ui::drive_scenario(&mut client, &scenario, name, |event| {
+                print_event(event, &scenario);
+            })
+        });
+        app::stop(&info.socket, std::time::Duration::from_secs(10));
+        let summary = summary?;
+        report_scenario(&summary, &mut scenarios_ok, &mut scenarios_failed);
+    }
+    print_totals(scenarios_ok, scenarios_failed);
+    Ok(scenarios_failed == 0)
+}
+
+fn report_scenario(summary: &RunSummary, ok_count: &mut usize, failed_count: &mut usize) {
+    match summary.done {
+        Some((passed, failed)) => println!("  {passed} passed, {failed} failed"),
+        None => println!("  {}", "no done line from app".red()),
+    }
+    if summary.ok {
+        *ok_count += 1;
+        println!("  {}", "PASS".green().bold());
+    } else {
+        *failed_count += 1;
+        println!("  {} (exit {:?})", "FAIL".red().bold(), summary.exit_code);
+    }
+}
+
+fn print_totals(ok: usize, failed: usize) {
     println!();
-    let line = format!("{scenarios_ok} scenario(s) passed, {scenarios_failed} failed");
-    if scenarios_failed == 0 {
+    let line = format!("{ok} scenario(s) passed, {failed} failed");
+    if failed == 0 {
         println!("{}", line.green().bold());
     } else {
         println!("{}", line.red().bold());
     }
-    Ok(scenarios_failed == 0)
+}
+
+fn cmd_app(rust_root: &Path, args: &AppArgs) -> Result<bool> {
+    match &args.cmd {
+        AppCmd::Launch {
+            release,
+            app,
+            window,
+            screens,
+        } => {
+            let info = app::launch(
+                rust_root,
+                &LaunchOpts {
+                    release: *release,
+                    app: app.clone(),
+                    window: window.clone(),
+                    screens: screens.clone(),
+                    socket: args.socket.clone(),
+                },
+            )?;
+            println!(
+                "{} pid {} socket {}",
+                "launched".green().bold(),
+                info.pid,
+                info.socket.display()
+            );
+            Ok(true)
+        }
+        AppCmd::Repl => repl(rust_root, args),
+        cmd => {
+            let socket = app::resolve_socket(rust_root, args.socket.as_deref());
+            let mut client = app::connect(&socket)?;
+            run_one(&mut client, cmd, args.raw)
+        }
+    }
+}
+
+/// Sends one command and prints its result. Returns `Ok(true)` when the app said ok.
+fn run_one(client: &mut Client, cmd: &AppCmd, raw: bool) -> Result<bool> {
+    let wire = control_command(cmd).map_err(HarnessError::Other)?;
+    let resp = client.call(wire)?;
+    print_response(cmd, &resp, raw);
+    Ok(resp.ok)
+}
+
+fn print_response(cmd: &AppCmd, resp: &Response, raw: bool) {
+    if raw {
+        println!("{}", serde_json::to_string(resp).unwrap_or_default());
+        return;
+    }
+    if !resp.ok {
+        eprintln!(
+            "{} {}",
+            "error:".red().bold(),
+            resp.error.as_deref().unwrap_or("failed")
+        );
+        return;
+    }
+    match (&resp.value, cmd) {
+        (Some(value), AppCmd::Tree) => match serde_json::from_value::<Vec<TreeNode>>(value.clone())
+        {
+            Ok(nodes) => print!("{}", format_tree(&nodes)),
+            Err(_) => println!(
+                "{}",
+                serde_json::to_string_pretty(value).unwrap_or_default()
+            ),
+        },
+        (Some(value), _) => println!(
+            "{}",
+            serde_json::to_string_pretty(value).unwrap_or_default()
+        ),
+        (None, _) => println!("{}", "ok".green()),
+    }
+}
+
+/// Interactive driver. One command per line, same syntax as `mh app`.
+fn repl(rust_root: &Path, args: &AppArgs) -> Result<bool> {
+    let socket = app::resolve_socket(rust_root, args.socket.as_deref());
+    let mut client = app::connect(&socket)?;
+    let stdin = std::io::stdin();
+    loop {
+        print!("mh> ");
+        let _ = std::io::stdout().flush();
+        let mut line = String::new();
+        let read = stdin
+            .lock()
+            .read_line(&mut line)
+            .map_err(|e| HarnessError::Other(e.to_string()))?;
+        if read == 0 {
+            break;
+        }
+        let text = line.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let words = match split_words(text) {
+            Ok(words) => words,
+            Err(e) => {
+                eprintln!("{} {e}", "error:".red().bold());
+                continue;
+            }
+        };
+        let parsed =
+            match AppCli::try_parse_from(std::iter::once("mh-app".to_string()).chain(words)) {
+                Ok(parsed) => parsed,
+                Err(e) => {
+                    eprintln!("{e}");
+                    continue;
+                }
+            };
+        let cmd = &parsed.args.cmd;
+        if matches!(cmd, AppCmd::Launch { .. } | AppCmd::Repl) {
+            eprintln!("{} not available inside the repl", "error:".red().bold());
+            continue;
+        }
+        let raw = args.raw || parsed.args.raw;
+        match run_one(&mut client, cmd, raw) {
+            Ok(_) => {}
+            Err(e) => eprintln!("{} {e}", "error:".red().bold()),
+        }
+        if matches!(cmd, AppCmd::Quit) {
+            break;
+        }
+    }
+    Ok(true)
 }
 
 fn print_event(event: &Event, scenario: &Scenario) {

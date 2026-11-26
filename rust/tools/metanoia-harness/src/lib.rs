@@ -4,6 +4,7 @@
 //! printing. `scenario` is the shared UI scenario contract that
 //! `metanoia-desktop` depends on, so it stays free of CLI and color crates.
 
+pub mod app;
 pub mod loc;
 pub mod parity;
 pub mod scenario;
@@ -31,6 +32,8 @@ pub enum HarnessError {
     Toml(#[from] toml::de::Error),
     #[error("json error: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("app control: {0}")]
+    Protocol(#[from] metanoia_protocol::control::ProtocolError),
     #[error("could not find the rust workspace root above {0}")]
     RootNotFound(PathBuf),
     #[error("{0}")]

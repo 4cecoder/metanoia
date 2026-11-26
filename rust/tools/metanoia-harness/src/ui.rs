@@ -6,8 +6,10 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use metanoia_protocol::control::{Client, Response};
 use serde_json::Value;
 
+use crate::scenario::{Scenario, StepKind};
 use crate::{HarnessError, Result};
 
 /// Default app binary, relative to the rust workspace root.
@@ -137,5 +139,62 @@ pub fn run_scenario(
         done,
         exit_code: status.code(),
         ok,
+    })
+}
+
+/// Maps one control response to the event the scenario printer shows.
+pub fn step_event(step: usize, resp: &Response) -> Event {
+    Event::Step {
+        step,
+        ok: resp.ok,
+        ms: Some(u64::from(resp.ms)),
+        error: resp.error.clone(),
+    }
+}
+
+/// Runs a scenario's steps over an open control connection, in order. Stops at
+/// the first failed step; later steps are not run. The app is not stopped here.
+pub fn drive_scenario(
+    client: &mut Client,
+    scenario: &Scenario,
+    name: &str,
+    mut on_event: impl FnMut(&Event),
+) -> Result<RunSummary> {
+    let mut events = Vec::new();
+    let mut passed = 0u64;
+    let mut failed = 0u64;
+    for (i, step) in scenario.steps.iter().enumerate() {
+        if i > 0 {
+            if let Some(ms) = scenario.step_delay_ms {
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+            }
+        }
+        let resp = client.call(step.to_command())?;
+        let event = step_event(step.index, &resp);
+        on_event(&event);
+        events.push(event);
+        if !resp.ok {
+            failed += 1;
+            break;
+        }
+        passed += 1;
+        if let (StepKind::Screenshot { .. }, Some(path)) = (
+            &step.kind,
+            resp.value
+                .as_ref()
+                .and_then(|v| v.get("path"))
+                .and_then(Value::as_str),
+        ) {
+            let saved = Event::Other(format!("saved {path}"));
+            on_event(&saved);
+            events.push(saved);
+        }
+    }
+    Ok(RunSummary {
+        scenario: name.to_string(),
+        events,
+        done: Some((passed, failed)),
+        exit_code: None,
+        ok: failed == 0 && passed == scenario.steps.len() as u64,
     })
 }
