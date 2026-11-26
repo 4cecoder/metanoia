@@ -245,3 +245,12 @@ Bit-exact float parity with ggml across 28 layers depends on how the oracle was 
 - **Binding:** every Greek token (Swete OT, RP NT) gets a lemma, morphology, Strong's G number (where one exists) and an English gloss. Verse-level alignment Greek ↔ English (Brenton/WEB) is 1:1 by canonical key. Word-level English↔Greek links are a later enhancement.
 - **Pack layout:** `content-<ver>.pack` holds `bible.db` with `verses` (LXX Greek, LXXE, LXXM, RP Greek, WEB), `tokens` (word-bound Greek), `lexicon` (G), `versification`, `verses_fts`, and a `versions` table with license fields. No user tables, ever.
 - Tests: versification round-trips for every mapped range; Swete and Brenton verse counts per book agree; RP token counts per book match the source; FTS over WEB and LXXE; a user-data migration test from NKJV keys to LXX keys (for example, MT Psalm 23 maps to LXX Psalm 22).
+
+**Scope extension (founder, 2026-11-26): Deuterocanon + Pseudepigrapha.**
+
+- **Deuterocanon** in Greek (Swete) and English (Brenton): Tobit (both recensions), Judith, Wisdom, Sirach, Baruch + Epistle of Jeremiah, 1–4 Maccabees, 1 Esdras, the Esther/Daniel additions, the Prayer of Manasseh, Psalm 151, the Odes and the Psalms of Solomon.
+- **Pseudepigrapha:** 1 Enoch, Jubilees, the Testaments of the Twelve Patriarchs, 2 and 3 Baruch, 4 Ezra, the Ascension of Isaiah, the Life of Adam and Eve, the Letter of Aristeas, the Apocalypse of Abraham and the Odes of Solomon.
+  - English: R.H. Charles (APOT 1913 and related, public domain).
+  - Greek where an original survives and a PD/CC digitization exists.
+- They are added to `metanoia-core` canon groups with LXX-style canonical keys and imported through `metanoia-content`, in tiers by source quality (see `docs/CONTENT_SOURCES.md`).
+- Each version row carries license and attribution fields.
