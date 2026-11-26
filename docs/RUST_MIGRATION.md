@@ -354,3 +354,28 @@ Goal: a high-quality, ever-growing collection that lets a reader **reassemble ho
 
 - **Swete LXX:** we produce our own OCR plus a proofread CC0 transcription from the public-domain scans. Checks: dual-engine OCR, Greek polytonic validation, and verse-structure diff against Brenton. Tracked in `CONTENT.swete-ocr`.
 - **Lexicon:** OpenScriptures Strong's Greek (CC-BY-SA) ships as a separate, attributed data file in the content pack. It will be enriched and replaced over time by public-domain lexicons keyed by lemma (Thayer, Abbott-Smith, Dodson).
+
+## Dead Sea Scrolls engine
+
+- **Navigation model:** scroll (siglum, e.g. `1QIsa^a`, `4Q51`, `11Q5`) → fragment / column → line → word. Each line maps (via `alignments`) to canonical keys where it corresponds to scripture, plus non-biblical (sectarian) texts with their own structure. The model carries cave, scribe hand, script (paleo-Hebrew / square / Greek), date range and reconstructed vs extant letters (bracket notation preserved as token flags).
+- **UI:** a scroll browser (cave → scroll → column grid), a line view with extant/reconstructed styling, "show parallel" against the LXX (Greek), Brenton and other witnesses, and "where do the scrolls agree with the LXX against later texts" as a variant filter. Paleo-Hebrew and square-script fonts (OFL Noto).
+- **Licensing:** most digital DSS transcriptions (e.g. Abegg-based ETCBC/dss) are NonCommercial, so we **don't redistribute** them. Two paths:
+  1. Ship only data with clean licenses (any PD/CC-BY transcriptions found, our own transcriptions of PD-published editions, and metadata/catalogues with permissive terms).
+  2. **User-side import** (`Library → Import dataset`): the user downloads a dataset under its own license, and the app indexes it into a local, non-redistributed `witness-<id>.db` shard. The license gate marks it `ships = false, local_only = true`.
+- The same import path serves any other NC/ND witness the user owns.
+
+## Content packaging by volatility (databases split like the binaries)
+
+| Shard (file) | Changes when | Rebuildable? | Ships in |
+| --- | --- | --- | --- |
+| `core.db`: works, canon tables, versification maps, authors, manuscripts catalogue | rarely (schema/catalogue revisions) | from sources | content pack (main) |
+| `witness-<id>.db` per witness (Swete grc, Brenton eng, RP grc, WEB eng, Charles eng, Ge'ez, Syriac, …) | when that witness is added or corrected | from source + importer | one file per witness inside its layer pack; independently updatable |
+| `lexicon-<id>.db` (Strong's Greek CC-BY-SA; later Thayer/Abbott-Smith) | occasionally | yes | lexicon pack (separate license file) |
+| `analysis.db`: alignments, patristic citation index, variant tables, timelines | as analysis grows | yes (derived) | analysis pack |
+| `index.db`: FTS5 per witness, token indexes | whenever text changes | yes (derived, can be rebuilt on device) | built at pack time; rebuilt locally if missing |
+| `user.db`: notes, highlights, bookmarks, reading stats, settings | constantly | no (user data) | device only, never packed |
+| `local-<id>.db`: user-imported datasets (e.g. DSS NC data) | user-driven | from the user's file | device only |
+| models pack (Qwen GGUF) | rarely | no | `main.*.obb` / `models-<ver>.pack` |
+
+- **Packs by layer:** `content-orthodox` (layer 1), `content-ethiopian` (2), `content-second-temple` (3), `content-fathers` (4), `content-analysis` (5). Each has its own version and manifest, so a reader can install or update layers independently. On Android these map to Play Asset Delivery packs or OBB patches.
+- The runtime `ATTACH`es shards on demand. Queries span witnesses via the canonical keys, cold start opens only `core.db` + `user.db` (+ the active witnesses), and every shard has a schema version and checksum in the pack manifest.

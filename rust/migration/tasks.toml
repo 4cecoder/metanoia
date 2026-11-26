@@ -488,3 +488,17 @@ id = "CONTENT.swete-ocr"
 title = "Swete LXX: own OCR of PD scans + proofreading pipeline + per-book diff vs Brenton verse structure"
 wave = 8
 status = "todo"
+
+[[task]]
+id = "DSS.engine"
+title = "Dead Sea Scrolls engine: scroll/fragment/column/line model, browser UI, LXX parallels, extant/reconstructed tokens, user-side import of NC datasets (local_only)"
+wave = 8
+status = "todo"
+deps = ["CONTENT.tierA"]
+
+[[task]]
+id = "PACK.shards"
+title = "Split content DBs by volatility: core.db, witness-<id>.db, lexicon-<id>.db, analysis.db, index.db, user.db, local-<id>.db; layer packs; runtime ATTACH-on-demand; manifest checksums"
+wave = 8
+status = "todo"
+deps = ["CONTENT.tierA"]
