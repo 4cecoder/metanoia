@@ -25,18 +25,37 @@ fn script_file(dir: &Path) -> PathBuf {
 fn parse_event_understands_the_contract() {
     assert_eq!(
         ui::parse_event(r#"{"step":3,"ok":true,"ms":12}"#),
-        Event::Step { step: 3, ok: true, ms: Some(12), error: None }
+        Event::Step {
+            step: 3,
+            ok: true,
+            ms: Some(12),
+            error: None
+        }
     );
     assert_eq!(
         ui::parse_event(r#"{"step":4,"ok":false,"error":"no match"}"#),
-        Event::Step { step: 4, ok: false, ms: None, error: Some("no match".into()) }
+        Event::Step {
+            step: 4,
+            ok: false,
+            ms: None,
+            error: Some("no match".into())
+        }
     );
     assert_eq!(
         ui::parse_event(r#"{"done":true,"passed":5,"failed":1}"#),
-        Event::Done { passed: 5, failed: 1 }
+        Event::Done {
+            passed: 5,
+            failed: 1
+        }
     );
-    assert_eq!(ui::parse_event("loading fonts"), Event::Other("loading fonts".into()));
-    assert_eq!(ui::parse_event(r#"{"unrelated":1}"#), Event::Other(r#"{"unrelated":1}"#.into()));
+    assert_eq!(
+        ui::parse_event("loading fonts"),
+        Event::Other("loading fonts".into())
+    );
+    assert_eq!(
+        ui::parse_event(r#"{"unrelated":1}"#),
+        Event::Other(r#"{"unrelated":1}"#.into())
+    );
 }
 
 #[test]
@@ -77,7 +96,12 @@ fn failing_step_makes_run_fail() {
 #[test]
 fn missing_done_line_is_a_failure_even_when_steps_pass() {
     let dir = tempfile::tempdir().unwrap();
-    let app = fake_app(dir.path(), "app_nodone", "{\"step\":1,\"ok\":true,\"ms\":1}", 0);
+    let app = fake_app(
+        dir.path(),
+        "app_nodone",
+        "{\"step\":1,\"ok\":true,\"ms\":1}",
+        0,
+    );
     let summary = ui::run_scenario(&app, &script_file(dir.path()), "s", |_| {}).unwrap();
     assert_eq!(summary.done, None);
     assert!(!summary.ok);
@@ -86,7 +110,12 @@ fn missing_done_line_is_a_failure_even_when_steps_pass() {
 #[test]
 fn done_with_failures_but_zero_exit_is_still_a_failure() {
     let dir = tempfile::tempdir().unwrap();
-    let app = fake_app(dir.path(), "app_lying", "{\"done\":true,\"passed\":0,\"failed\":2}", 0);
+    let app = fake_app(
+        dir.path(),
+        "app_lying",
+        "{\"done\":true,\"passed\":0,\"failed\":2}",
+        0,
+    );
     let summary = ui::run_scenario(&app, &script_file(dir.path()), "s", |_| {}).unwrap();
     assert!(!summary.ok);
 }
@@ -94,7 +123,12 @@ fn done_with_failures_but_zero_exit_is_still_a_failure() {
 #[test]
 fn missing_app_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
-    let err = ui::run_scenario(&dir.path().join("nope"), &script_file(dir.path()), "s", |_| {});
+    let err = ui::run_scenario(
+        &dir.path().join("nope"),
+        &script_file(dir.path()),
+        "s",
+        |_| {},
+    );
     assert!(err.is_err());
 }
 

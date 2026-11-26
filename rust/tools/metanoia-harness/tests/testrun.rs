@@ -83,20 +83,23 @@ fn bin_targets_and_benches_are_named() {
 fn save_and_load_round_trip() {
     let dir = tempfile::tempdir().unwrap();
     assert!(testrun::load_last(dir.path()).unwrap().is_none());
-    let runs = vec![CrateRun {
-        name: "metanoia-db".into(),
-        targets: vec![TargetResult {
-            crate_name: "metanoia-db".into(),
-            target: "content".into(),
-            passed: 5,
-            failed: 0,
-        }],
-        build_failed: false,
-    }, CrateRun {
-        name: "metanoia-core".into(),
-        targets: vec![],
-        build_failed: true,
-    }];
+    let runs = vec![
+        CrateRun {
+            name: "metanoia-db".into(),
+            targets: vec![TargetResult {
+                crate_name: "metanoia-db".into(),
+                target: "content".into(),
+                passed: 5,
+                failed: 0,
+            }],
+            build_failed: false,
+        },
+        CrateRun {
+            name: "metanoia-core".into(),
+            targets: vec![],
+            build_failed: true,
+        },
+    ];
     let saved = testrun::save_last(dir.path(), &runs, 1234).unwrap();
     assert_eq!(saved.targets.len(), 1);
     assert_eq!(saved.build_failed, vec!["metanoia-core".to_string()]);
@@ -113,5 +116,8 @@ fn list_crates_reads_workspace_dirs() {
     std::fs::write(dir.path().join("crates/alpha/Cargo.toml"), "").unwrap();
     std::fs::write(dir.path().join("crates/zeta/Cargo.toml"), "").unwrap();
     std::fs::create_dir_all(dir.path().join("crates/no-manifest")).unwrap();
-    assert_eq!(testrun::list_crates(dir.path()).unwrap(), vec!["alpha", "zeta"]);
+    assert_eq!(
+        testrun::list_crates(dir.path()).unwrap(),
+        vec!["alpha", "zeta"]
+    );
 }

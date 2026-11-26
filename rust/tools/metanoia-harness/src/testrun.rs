@@ -43,7 +43,12 @@ pub struct CrateRun {
 /// becomes `lib`, `tests/canon.rs` becomes `canon`.
 fn target_from_running(rest: &str) -> Option<String> {
     let path_part = rest.split(" (").next()?.trim();
-    let stem = |p: &str| Path::new(p).file_stem().and_then(|s| s.to_str()).map(str::to_string);
+    let stem = |p: &str| {
+        Path::new(p)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .map(str::to_string)
+    };
     if let Some(p) = path_part.strip_prefix("unittests ") {
         return match p {
             "src/lib.rs" => Some("lib".to_string()),
@@ -89,7 +94,9 @@ pub fn parse_libtest(crate_name: &str, output: &str) -> Vec<TargetResult> {
         } else if line.starts_with("Doc-tests ") {
             current = Some("doc".to_string());
         } else if line.starts_with("test result:") {
-            if let (Some(target), Some((passed, failed))) = (current.take(), parse_result_counts(line)) {
+            if let (Some(target), Some((passed, failed))) =
+                (current.take(), parse_result_counts(line))
+            {
                 results.push(TargetResult {
                     crate_name: crate_name.to_string(),
                     target,
@@ -102,24 +109,26 @@ pub fn parse_libtest(crate_name: &str, output: &str) -> Vec<TargetResult> {
     results
 }
 
-/// Workspace crate names: the directory names under `rust/crates` that hold a
+/// Workspace crate names: directory names under each volatility tier
+/// (`rust/<tier>/<crate>`, see [`crate::loc::RUST_TIERS`]) that hold a
 /// `Cargo.toml`, sorted.
 pub fn list_crates(rust_root: &Path) -> Result<Vec<String>> {
-    let crates = rust_root.join("crates");
-    let entries = std::fs::read_dir(&crates).map_err(|source| HarnessError::Io {
-        path: crates.clone(),
-        source,
-    })?;
     let mut names = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|source| HarnessError::Io {
-            path: crates.clone(),
-            source,
-        })?;
-        let path = entry.path();
-        if path.join("Cargo.toml").is_file() {
-            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                names.push(name.to_string());
+    for tier in crate::loc::RUST_TIERS {
+        let dir = rust_root.join(tier);
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries {
+            let entry = entry.map_err(|source| HarnessError::Io {
+                path: dir.clone(),
+                source,
+            })?;
+            let path = entry.path();
+            if path.join("Cargo.toml").is_file() {
+                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                    names.push(name.to_string());
+                }
             }
         }
     }
@@ -167,7 +176,11 @@ pub fn save_last(rust_root: &Path, runs: &[CrateRun], ran_at_unix: u64) -> Resul
     let last = LastRun {
         ran_at_unix,
         targets: runs.iter().flat_map(|r| r.targets.clone()).collect(),
-        build_failed: runs.iter().filter(|r| r.build_failed).map(|r| r.name.clone()).collect(),
+        build_failed: runs
+            .iter()
+            .filter(|r| r.build_failed)
+            .map(|r| r.name.clone())
+            .collect(),
     };
     let path = last_path(rust_root);
     if let Some(parent) = path.parent() {

@@ -23,11 +23,24 @@ pub enum Matcher {
 #[derive(Debug, Clone, PartialEq)]
 pub enum StepKind {
     Dispatch(Value),
-    WaitFor { path: String, matcher: Option<Matcher> },
-    Assert { path: String, matcher: Matcher },
-    Click { label: String },
-    Type { label: String, text: String },
-    Screenshot { name: String },
+    WaitFor {
+        path: String,
+        matcher: Option<Matcher>,
+    },
+    Assert {
+        path: String,
+        matcher: Matcher,
+    },
+    Click {
+        label: String,
+    },
+    Type {
+        label: String,
+        text: String,
+    },
+    Screenshot {
+        name: String,
+    },
 }
 
 impl StepKind {
@@ -59,7 +72,14 @@ pub struct Scenario {
     pub steps: Vec<Step>,
 }
 
-const ACTIONS: [&str; 6] = ["dispatch", "wait_for", "assert", "click", "type", "screenshot"];
+const ACTIONS: [&str; 6] = [
+    "dispatch",
+    "wait_for",
+    "assert",
+    "click",
+    "type",
+    "screenshot",
+];
 
 /// Parses and validates scenario JSON text.
 pub fn parse(text: &str) -> std::result::Result<Scenario, String> {
@@ -85,7 +105,10 @@ pub fn parse(text: &str) -> std::result::Result<Scenario, String> {
     };
     let step_delay_ms = match obj.get("step_delay_ms") {
         None => None,
-        Some(v) => Some(v.as_u64().ok_or("`step_delay_ms` must be a non-negative integer")?),
+        Some(v) => Some(
+            v.as_u64()
+                .ok_or("`step_delay_ms` must be a non-negative integer")?,
+        ),
     };
     let raw_steps = obj
         .get("steps")
@@ -125,10 +148,9 @@ fn parse_step(index: usize, value: &Value) -> std::result::Result<Step, String> 
     for (key, val) in obj {
         match key.as_str() {
             "timeout_ms" => {
-                timeout_ms = Some(
-                    val.as_u64()
-                        .ok_or_else(|| format!("step {index}: `timeout_ms` must be a non-negative integer"))?,
-                );
+                timeout_ms = Some(val.as_u64().ok_or_else(|| {
+                    format!("step {index}: `timeout_ms` must be a non-negative integer")
+                })?);
             }
             k if ACTIONS.contains(&k) => actions.push((k, val)),
             other => return Err(format!("step {index}: unknown key `{other}`")),
@@ -149,7 +171,11 @@ fn parse_step(index: usize, value: &Value) -> std::result::Result<Step, String> 
     })
 }
 
-fn parse_kind(index: usize, action: &str, payload: &Value) -> std::result::Result<StepKind, String> {
+fn parse_kind(
+    index: usize,
+    action: &str,
+    payload: &Value,
+) -> std::result::Result<StepKind, String> {
     let ctx = |what: &str| format!("step {index} ({action}): {what}");
     match action {
         "dispatch" => {
@@ -159,13 +185,17 @@ fn parse_kind(index: usize, action: &str, payload: &Value) -> std::result::Resul
             Ok(StepKind::Dispatch(payload.clone()))
         }
         "wait_for" => {
-            let obj = payload.as_object().ok_or_else(|| ctx("payload must be an object"))?;
+            let obj = payload
+                .as_object()
+                .ok_or_else(|| ctx("payload must be an object"))?;
             let path = string_field(obj, "path").ok_or_else(|| ctx("`path` must be a string"))?;
             let matcher = parse_matcher(obj).map_err(|m| ctx(&m))?;
             Ok(StepKind::WaitFor { path, matcher })
         }
         "assert" => {
-            let obj = payload.as_object().ok_or_else(|| ctx("payload must be an object"))?;
+            let obj = payload
+                .as_object()
+                .ok_or_else(|| ctx("payload must be an object"))?;
             let path = string_field(obj, "path").ok_or_else(|| ctx("`path` must be a string"))?;
             let matcher = parse_matcher(obj)
                 .map_err(|m| ctx(&m))?
@@ -173,13 +203,19 @@ fn parse_kind(index: usize, action: &str, payload: &Value) -> std::result::Resul
             Ok(StepKind::Assert { path, matcher })
         }
         "click" => {
-            let obj = payload.as_object().ok_or_else(|| ctx("payload must be an object"))?;
-            let label = string_field(obj, "label").ok_or_else(|| ctx("`label` must be a string"))?;
+            let obj = payload
+                .as_object()
+                .ok_or_else(|| ctx("payload must be an object"))?;
+            let label =
+                string_field(obj, "label").ok_or_else(|| ctx("`label` must be a string"))?;
             Ok(StepKind::Click { label })
         }
         "type" => {
-            let obj = payload.as_object().ok_or_else(|| ctx("payload must be an object"))?;
-            let label = string_field(obj, "label").ok_or_else(|| ctx("`label` must be a string"))?;
+            let obj = payload
+                .as_object()
+                .ok_or_else(|| ctx("payload must be an object"))?;
+            let label =
+                string_field(obj, "label").ok_or_else(|| ctx("`label` must be a string"))?;
             let text = string_field(obj, "text").ok_or_else(|| ctx("`text` must be a string"))?;
             Ok(StepKind::Type { label, text })
         }

@@ -134,7 +134,11 @@ pub fn build_status(
         .map(|(_, n)| *n)
         .sum();
 
-    let ported_count = manifest.features.iter().filter(|f| f.status.is_ported()).count();
+    let ported_count = manifest
+        .features
+        .iter()
+        .filter(|f| f.status.is_ported())
+        .count();
     let missing = parity::missing_paths(manifest, repo_root, rust_root)?;
 
     Ok(StatusReport {

@@ -63,5 +63,7 @@ pub fn find_rust_root(start: &Path) -> Result<PathBuf> {
 
 /// Repo root is the parent of the rust workspace root.
 pub fn repo_root_of(rust_root: &Path) -> PathBuf {
-    rust_root.parent().map_or_else(|| rust_root.to_path_buf(), Path::to_path_buf)
+    rust_root
+        .parent()
+        .map_or_else(|| rust_root.to_path_buf(), Path::to_path_buf)
 }

@@ -52,7 +52,10 @@ pub fn parse_event(line: &str) -> Event {
             step: usize::try_from(step).unwrap_or(usize::MAX),
             ok,
             ms: value.get("ms").and_then(Value::as_u64),
-            error: value.get("error").and_then(Value::as_str).map(str::to_string),
+            error: value
+                .get("error")
+                .and_then(Value::as_str)
+                .map(str::to_string),
         };
     }
     Event::Other(line.to_string())
@@ -124,7 +127,9 @@ pub fn run_scenario(
         Event::Done { passed, failed } => Some((*passed, *failed)),
         _ => None,
     });
-    let any_step_failed = events.iter().any(|e| matches!(e, Event::Step { ok: false, .. }));
+    let any_step_failed = events
+        .iter()
+        .any(|e| matches!(e, Event::Step { ok: false, .. }));
     let ok = matches!(done, Some((_, 0))) && status.success() && !any_step_failed;
     Ok(RunSummary {
         scenario: scenario.to_string(),

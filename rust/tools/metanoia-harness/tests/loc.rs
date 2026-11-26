@@ -44,7 +44,10 @@ fn collect_skips_excluded_dirs() {
         .iter()
         .map(|p| p.strip_prefix(root).unwrap().display().to_string())
         .collect();
-    assert_eq!(names, vec!["src/a.zig".to_string(), "src/nested/b.zig".to_string()]);
+    assert_eq!(
+        names,
+        vec!["src/a.zig".to_string(), "src/nested/b.zig".to_string()]
+    );
 }
 
 #[test]
@@ -53,7 +56,10 @@ fn count_file_and_single_file_root() {
     let file = dir.path().join("build.zig");
     std::fs::write(&file, "pub fn build() void {}\n\n// c\n").unwrap();
     assert_eq!(loc::count_file(&file, Lang::Zig).unwrap(), 1);
-    assert_eq!(loc::collect_files(&file, "zig").unwrap(), vec![file.clone()]);
+    assert_eq!(
+        loc::collect_files(&file, "zig").unwrap(),
+        vec![file.clone()]
+    );
     assert!(loc::collect_files(&file, "kt").unwrap().is_empty());
 }
 

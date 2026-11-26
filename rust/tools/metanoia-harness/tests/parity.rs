@@ -43,7 +43,9 @@ fn unknown_status_is_an_error() {
 
 #[test]
 fn duplicate_ids_are_rejected() {
-    let dup = format!("{GOOD}\n[[feature]]\nid = \"reader.chapter\"\ntitle = \"again\"\nstatus = \"todo\"\n");
+    let dup = format!(
+        "{GOOD}\n[[feature]]\nid = \"reader.chapter\"\ntitle = \"again\"\nstatus = \"todo\"\n"
+    );
     let err = parity::parse_manifest(&dup).unwrap_err();
     assert!(err.to_string().contains("duplicate"), "{err}");
 }
@@ -57,7 +59,10 @@ fn test_ids_need_crate_and_target() {
 
 #[test]
 fn unknown_keys_are_rejected() {
-    let bad = GOOD.replace("title = \"Scrape gateway\"", "title = \"x\"\nowner = \"me\"");
+    let bad = GOOD.replace(
+        "title = \"Scrape gateway\"",
+        "title = \"x\"\nowner = \"me\"",
+    );
     assert!(parity::parse_manifest(&bad).is_err());
 }
 
@@ -90,10 +95,17 @@ status = "porting"
 "#;
     let m = parity::parse_manifest(text).unwrap();
     let missing = parity::missing_paths(&m, repo, &rust).unwrap();
-    let pairs: Vec<(&str, &str)> = missing.iter().map(|m| (m.kind, m.pattern.as_str())).collect();
+    let pairs: Vec<(&str, &str)> = missing
+        .iter()
+        .map(|m| (m.kind, m.pattern.as_str()))
+        .collect();
     assert_eq!(
         pairs,
-        vec![("zig", "src/gone.zig"), ("kotlin", "src/nope/*.kt"), ("rust", "crates/absent")]
+        vec![
+            ("zig", "src/gone.zig"),
+            ("kotlin", "src/nope/*.kt"),
+            ("rust", "crates/absent")
+        ]
     );
 }
 

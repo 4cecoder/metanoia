@@ -30,7 +30,10 @@ impl Lang {
 
 /// Directories never scanned.
 pub fn is_excluded_dir(name: &OsStr) -> bool {
-    matches!(name.to_str(), Some("target" | "build" | "vendor" | ".git" | "node_modules"))
+    matches!(
+        name.to_str(),
+        Some("target" | "build" | "vendor" | ".git" | "node_modules")
+    )
 }
 
 /// Counts code lines in `text`.
@@ -123,21 +126,35 @@ pub fn kotlin_root(repo_root: &Path) -> PathBuf {
     repo_root.join("mobile/app/src/main")
 }
 
-/// Rust sources: `rust/crates/*/src`.
+/// Volatility tiers that hold crates, matching the workspace `members` globs.
+pub const RUST_TIERS: &[&str] = &[
+    "foundation",
+    "data",
+    "app",
+    "adapters",
+    "engines",
+    "apps",
+    "tools",
+    "crates",
+];
+
+/// Rust sources: `rust/<tier>/*/src` for every tier in [`RUST_TIERS`].
 pub fn rust_roots(rust_root: &Path) -> Result<Vec<PathBuf>> {
-    let crates = rust_root.join("crates");
-    let Ok(entries) = std::fs::read_dir(&crates) else {
-        return Ok(Vec::new());
-    };
     let mut roots = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|source| HarnessError::Io {
-            path: crates.clone(),
-            source,
-        })?;
-        let src = entry.path().join("src");
-        if src.is_dir() {
-            roots.push(src);
+    for tier in RUST_TIERS {
+        let dir = rust_root.join(tier);
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries {
+            let entry = entry.map_err(|source| HarnessError::Io {
+                path: dir.clone(),
+                source,
+            })?;
+            let src = entry.path().join("src");
+            if src.is_dir() {
+                roots.push(src);
+            }
         }
     }
     roots.sort();

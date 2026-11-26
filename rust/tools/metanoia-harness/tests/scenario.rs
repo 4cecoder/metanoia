@@ -17,7 +17,17 @@ fn parses_reader_navigate_spec_example() {
     assert_eq!(s.window, Some((1280, 800)));
     assert_eq!(s.step_delay_ms, Some(400));
     let kinds: Vec<&str> = s.steps.iter().map(|st| st.kind.name()).collect();
-    assert_eq!(kinds, vec!["dispatch", "wait_for", "assert", "click", "assert", "screenshot"]);
+    assert_eq!(
+        kinds,
+        vec![
+            "dispatch",
+            "wait_for",
+            "assert",
+            "click",
+            "assert",
+            "screenshot"
+        ]
+    );
     assert_eq!(s.steps[1].timeout_ms, Some(3000));
     assert_eq!(s.steps[1].index, 2);
     assert_eq!(
@@ -44,7 +54,8 @@ fn rejects_unknown_action() {
 
 #[test]
 fn rejects_step_with_two_actions_or_none() {
-    let two = scenario::parse(&valid_doc(r#"{"click":{"label":"a"},"screenshot":"x"}"#)).unwrap_err();
+    let two =
+        scenario::parse(&valid_doc(r#"{"click":{"label":"a"},"screenshot":"x"}"#)).unwrap_err();
     assert!(two.contains("exactly one action"), "{two}");
     let none = scenario::parse(&valid_doc(r#"{"timeout_ms":5}"#)).unwrap_err();
     assert!(none.contains("found 0"), "{none}");
@@ -56,8 +67,10 @@ fn rejects_bad_payloads() {
     assert!(no_label.contains("`label`"), "{no_label}");
     let no_matcher = scenario::parse(&valid_doc(r#"{"assert":{"path":"a"}}"#)).unwrap_err();
     assert!(no_matcher.contains("needs one of"), "{no_matcher}");
-    let two_matchers =
-        scenario::parse(&valid_doc(r#"{"assert":{"path":"a","equals":1,"contains":"x"}}"#)).unwrap_err();
+    let two_matchers = scenario::parse(&valid_doc(
+        r#"{"assert":{"path":"a","equals":1,"contains":"x"}}"#,
+    ))
+    .unwrap_err();
     assert!(two_matchers.contains("only one"), "{two_matchers}");
     let empty_shot = scenario::parse(&valid_doc(r#"{"screenshot":""}"#)).unwrap_err();
     assert!(empty_shot.contains("screenshot"), "{empty_shot}");
@@ -83,15 +96,27 @@ fn accepts_all_six_kinds() {
     );
     let s = scenario::parse(&text).unwrap();
     assert_eq!(s.steps.len(), 6);
-    assert_eq!(s.steps[1].kind, StepKind::WaitFor { path: "p".into(), matcher: None });
+    assert_eq!(
+        s.steps[1].kind,
+        StepKind::WaitFor {
+            path: "p".into(),
+            matcher: None
+        }
+    );
 }
 
 #[test]
 fn eval_path_walks_objects_and_arrays() {
     let state = json!({"chapter": {"ready": {"15": {"text": "For God"}}}, "passage": {"chapter": 3}, "list": ["a", "b"]});
-    assert_eq!(scenario::eval_path(&state, "chapter.ready.15.text"), Some(&json!("For God")));
+    assert_eq!(
+        scenario::eval_path(&state, "chapter.ready.15.text"),
+        Some(&json!("For God"))
+    );
     assert_eq!(scenario::eval_path(&state, "list.1"), Some(&json!("b")));
-    assert_eq!(scenario::eval_path(&state, "passage.chapter"), Some(&json!(3)));
+    assert_eq!(
+        scenario::eval_path(&state, "passage.chapter"),
+        Some(&json!(3))
+    );
     assert_eq!(scenario::eval_path(&state, "missing.x"), None);
     assert_eq!(scenario::eval_path(&state, "list.9"), None);
     assert_eq!(scenario::eval_path(&state, "list.x"), None);
@@ -101,7 +126,8 @@ fn eval_path_walks_objects_and_arrays() {
 
 #[test]
 fn equals_contains_and_variant_matchers() {
-    let state = json!({"job": "idle", "ready": {"text": "For God so loved"}, "nums": [1, 2, 3], "n": 4});
+    let state =
+        json!({"job": "idle", "ready": {"text": "For God so loved"}, "nums": [1, 2, 3], "n": 4});
     assert!(scenario::check(&state, "n", &Matcher::Equals(json!(4))).is_ok());
     assert!(scenario::check(&state, "n", &Matcher::Equals(json!(5))).is_err());
     assert!(scenario::check(&state, "ready.text", &Matcher::Contains(json!("God"))).is_ok());

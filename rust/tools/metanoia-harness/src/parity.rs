@@ -80,7 +80,10 @@ fn validate(manifest: &Manifest) -> Result<()> {
             return Err(HarnessError::Parity("feature with empty id".into()));
         }
         if !seen.insert(feature.id.as_str()) {
-            return Err(HarnessError::Parity(format!("duplicate feature id `{}`", feature.id)));
+            return Err(HarnessError::Parity(format!(
+                "duplicate feature id `{}`",
+                feature.id
+            )));
         }
         for test in &feature.tests {
             match test.split_once("::") {
@@ -123,7 +126,11 @@ pub fn expand(base: &Path, pattern: &str) -> Result<Vec<PathBuf>> {
 
 /// Checks every zig/kotlin glob against `repo_root` and every rust glob
 /// against `rust_root`, reporting patterns that match nothing.
-pub fn missing_paths(manifest: &Manifest, repo_root: &Path, rust_root: &Path) -> Result<Vec<MissingPath>> {
+pub fn missing_paths(
+    manifest: &Manifest,
+    repo_root: &Path,
+    rust_root: &Path,
+) -> Result<Vec<MissingPath>> {
     let mut missing = Vec::new();
     for feature in &manifest.features {
         let groups: [(&'static str, &Vec<String>, &Path); 3] = [

@@ -167,7 +167,11 @@ fn print_status(report: &StatusReport, last: Option<&LastRun>) {
             .iter()
             .map(|s| {
                 let text = format!("{} {}", if s.exists { "✓" } else { "✗" }, s.name);
-                if s.exists { text.green().to_string() } else { text.red().to_string() }
+                if s.exists {
+                    text.green().to_string()
+                } else {
+                    text.red().to_string()
+                }
             })
             .collect();
         table.push([
@@ -205,23 +209,43 @@ fn print_status(report: &StatusReport, last: Option<&LastRun>) {
 
     println!();
     println!("{}", "Summary".bold());
-    println!("  Zig LOC remaining     {}", report.zig_loc_remaining.to_string().cyan());
-    println!("  Kotlin logic LOC      {}", report.kotlin_logic_loc.to_string().cyan());
-    println!("  Rust LOC              {}", report.rust_loc.to_string().cyan());
+    println!(
+        "  Zig LOC remaining     {}",
+        report.zig_loc_remaining.to_string().cyan()
+    );
+    println!(
+        "  Kotlin logic LOC      {}",
+        report.kotlin_logic_loc.to_string().cyan()
+    );
+    println!(
+        "  Rust LOC              {}",
+        report.rust_loc.to_string().cyan()
+    );
     println!(
         "  Features ported+      {}/{} ({:.0}%)",
         report.ported_count,
         report.total,
         report.ported_pct()
     );
-    println!("  Progress              {}", progress_bar(report.ported_pct(), 30));
+    println!(
+        "  Progress              {}",
+        progress_bar(report.ported_pct(), 30)
+    );
     match last {
-        Some(run) => println!("  Last test run        {} target(s), at unix {}", run.targets.len(), run.ran_at_unix),
+        Some(run) => println!(
+            "  Last test run        {} target(s), at unix {}",
+            run.targets.len(),
+            run.ran_at_unix
+        ),
         None => println!("  Last test run        {}", "none (run `mh test`)".dimmed()),
     }
     if !report.missing.is_empty() {
         println!();
-        println!("{} {} manifest path(s) match nothing:", "warning:".yellow().bold(), report.missing.len());
+        println!(
+            "{} {} manifest path(s) match nothing:",
+            "warning:".yellow().bold(),
+            report.missing.len()
+        );
         for m in &report.missing {
             println!("  {} [{}] {}", m.feature, m.kind, m.pattern);
         }
@@ -268,7 +292,9 @@ fn cmd_test(rust_root: &Path, krate: Option<&str>) -> Result<bool> {
     let runs = testrun::run_tests(rust_root, krate)?;
     testrun::save_last(rust_root, &runs, now_unix())?;
     print_test_runs(&runs);
-    let ok = runs.iter().all(|r| !r.build_failed && r.targets.iter().all(|t| t.failed == 0));
+    let ok = runs
+        .iter()
+        .all(|r| !r.build_failed && r.targets.iter().all(|t| t.failed == 0));
     let (passed, failed) = runs
         .iter()
         .flat_map(|r| r.targets.iter())
@@ -290,10 +316,17 @@ fn print_test_runs(runs: &[CrateRun]) {
             continue;
         }
         let failed: u32 = run.targets.iter().map(|t| t.failed).sum();
-        let mark = if failed == 0 { "✓".green().to_string() } else { "✗".red().to_string() };
+        let mark = if failed == 0 {
+            "✓".green().to_string()
+        } else {
+            "✗".red().to_string()
+        };
         println!("{mark} {}", run.name.bold());
         for t in &run.targets {
-            let line = format!("    {:<16} {} passed, {} failed", t.target, t.passed, t.failed);
+            let line = format!(
+                "    {:<16} {} passed, {} failed",
+                t.target, t.passed, t.failed
+            );
             if t.failed == 0 {
                 println!("{}", line.dimmed());
             } else {
@@ -315,10 +348,21 @@ fn cmd_zig(rust_root: &Path) -> Result<()> {
         }
     }
     println!();
-    println!("{} {}", "Remaining Zig LOC:".bold(), remaining.to_string().cyan());
-    let unmapped = groups.iter().filter(|g| g.feature.is_none()).map(|g| g.files.len()).sum::<usize>();
+    println!(
+        "{} {}",
+        "Remaining Zig LOC:".bold(),
+        remaining.to_string().cyan()
+    );
+    let unmapped = groups
+        .iter()
+        .filter(|g| g.feature.is_none())
+        .map(|g| g.files.len())
+        .sum::<usize>();
     if unmapped > 0 {
-        println!("{} {unmapped} unmapped Zig file(s)", "warning:".yellow().bold());
+        println!(
+            "{} {unmapped} unmapped Zig file(s)",
+            "warning:".yellow().bold()
+        );
     }
     Ok(())
 }
@@ -371,10 +415,17 @@ fn cmd_ui(rust_root: &Path, names: &[String], app: &Path) -> Result<bool> {
     for name in &selected {
         let script = rust_root.join("scenarios").join(format!("{name}.json"));
         let scenario: Scenario = scenario::load(&script)?;
-        println!("{} {} ({} steps)", "▶".cyan(), name.bold(), scenario.steps.len());
-        std::fs::create_dir_all(ui::screens_dir(rust_root, name)).map_err(|source| HarnessError::Io {
-            path: ui::screens_dir(rust_root, name),
-            source,
+        println!(
+            "{} {} ({} steps)",
+            "▶".cyan(),
+            name.bold(),
+            scenario.steps.len()
+        );
+        std::fs::create_dir_all(ui::screens_dir(rust_root, name)).map_err(|source| {
+            HarnessError::Io {
+                path: ui::screens_dir(rust_root, name),
+                source,
+            }
         })?;
         let summary = ui::run_scenario(app, &script, name, |event| print_event(event, &scenario))?;
         match summary.done {
@@ -417,7 +468,12 @@ fn print_event(event: &Event, scenario: &Scenario) {
                 println!("  {} #{step} {kind}{}", "✓".green(), timing.dimmed());
             } else {
                 let why = error.as_deref().unwrap_or("failed");
-                println!("  {} #{step} {kind}{} {}", "✗".red().bold(), timing.dimmed(), why.red());
+                println!(
+                    "  {} #{step} {kind}{} {}",
+                    "✗".red().bold(),
+                    timing.dimmed(),
+                    why.red()
+                );
             }
         }
         Event::Done { .. } => {}
