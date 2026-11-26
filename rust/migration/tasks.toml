@@ -155,8 +155,7 @@ accept = "cargo test -p metanoia-qwen -- --include-ignored (token ids == golden)
 id = "W5.control-server"
 title = "Control server inside headed app + mh app * + repl"
 wave = 5
-status = "active"
-owner = "W5 control server + mh app CLI"
+status = "done"
 deps = ["W4.protocol", "W4.desktop-shell"]
 crate = "metanoia-desktop"
 accept = "mh app launch; mh app click 'Next chapter'; mh app state passage.chapter"
@@ -165,7 +164,8 @@ accept = "mh app launch; mh app click 'Next chapter'; mh app state passage.chapt
 id = "W5.mh-tasks"
 title = "mh tasks board + mh agents (live worker list) + mh deps (tier rule check)"
 wave = 5
-status = "todo"
+status = "active"
+owner = "W6 mh tasks/deps/doctor/agents"
 crate = "metanoia-harness"
 accept = "mh tasks; mh deps"
 
@@ -329,23 +329,22 @@ status = "done"
 id = "W5.state-v2"
 title = "State+runtime v2: tabs, verse actions, study, notes, library, stats, persistence, settings"
 wave = 5
-status = "active"
-owner = "W5 state+runtime v2 for tabs"
+status = "done"
 accept = "cargo test -p metanoia-state -p metanoia-runtime; desktop still builds"
 
 [[task]]
 id = "W5.android-bridge"
 title = "metanoia-jni + Kotlin NativeCore/CoreViewModel/AssetPacks (coded, not shipped)"
 wave = 5
-status = "active"
-owner = "W5 Android JNI + Kotlin bridge"
+status = "done"
 accept = "cargo test -p metanoia-jni; cargo ndk check"
 
 [[task]]
 id = "W6.desktop-glass-tabs"
 title = "Desktop: metanoia-ui kit + glass background + left-rail tabs + control server wiring"
 wave = 6
-status = "todo"
+status = "active"
+owner = "W6 desktop: glass tabs + UI kit"
 deps = ["W5.state-v2", "W5.control-server", "W5.glass"]
 
 # ---- Python -> Rust (TDD against each script's real output) ----
@@ -354,7 +353,8 @@ deps = ["W5.state-v2", "W5.control-server", "W5.glass"]
 id = "PY1.content-import"
 title = "metanoia-content: import_web.py + import_brenton_septuagint.py + modernize_brenton.py (golden: rows produced from the same source files)"
 wave = 6
-status = "todo"
+status = "active"
+owner = "PY1 content import port (TDD)"
 crate = "metanoia-content"
 
 [[task]]
