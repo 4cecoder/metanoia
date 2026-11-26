@@ -29,6 +29,8 @@ metanoia-scrape = { path = "adapters/metanoia-scrape" }
 metanoia-harness = { path = "tools/metanoia-harness" }
 metanoia-protocol = { path = "foundation/metanoia-protocol" }
 metanoia-telemetry = { path = "app/metanoia-telemetry" }
+metanoia-ui = { path = "apps/metanoia-ui" }
+metanoia-glass = { path = "apps/metanoia-glass" }
 metanoia-qwen = { path = "engines/metanoia-qwen" }
 metanoia-tts = { path = "engines/metanoia-tts" }
 # external
