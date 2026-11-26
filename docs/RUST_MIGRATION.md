@@ -533,3 +533,4 @@ The founder's **MacBook is the primary bench**: every engine (reader, search, TT
   - the ASR transcript
   - FTS hits
 - **CI** covers macOS, Linux and Windows. Android runs on the Pixel via `mh app --target android`.
+- **Per-module gates (2026-11-26):** each engine module is gated on oracle *inputs*, which isolates its own correctness. The code predictor passes 100% on the oracle talker hidden state. End-to-end (Rust talker → predictor → codec) is gated on the E2E criteria (WER, speaker similarity), not on exact code agreement, because sampling amplifies tiny upstream drift. The talker is still bisected toward exactness with per-stage dumps.
