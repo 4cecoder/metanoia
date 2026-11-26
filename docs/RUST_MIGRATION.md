@@ -349,3 +349,8 @@ Goal: a high-quality, ever-growing collection that lets a reader **reassemble ho
 - **Word study** is keyed by Greek lemma and lexicon, enriched by LXX and patristic usage. Strong's numbers remain only an internal cross-reference ID.
 - **Interpretive context** comes from the Church Fathers and the ancient versions (the "Who quotes this verse" and compare-traditions views). No modern denominational study notes ship as the default lens.
 - Tests: the default `Settings` canon is Orthodox; `canon::books()` default order equals the LXX/Orthodox order; the UI never shows the "Apocrypha" label unless the Protestant filter is chosen.
+
+**Decisions (founder, 2026-11-26):**
+
+- **Swete LXX:** we produce our own OCR plus a proofread CC0 transcription from the public-domain scans. Checks: dual-engine OCR, Greek polytonic validation, and verse-structure diff against Brenton. Tracked in `CONTENT.swete-ocr`.
+- **Lexicon:** OpenScriptures Strong's Greek (CC-BY-SA) ships as a separate, attributed data file in the content pack. It will be enriched and replaced over time by public-domain lexicons keyed by lemma (Thayer, Abbott-Smith, Dodson).
