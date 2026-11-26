@@ -4,11 +4,15 @@
 //! printing. `scenario` is the shared UI scenario contract that
 //! `metanoia-desktop` depends on, so it stays free of CLI and color crates.
 
+pub mod agents;
 pub mod app;
+pub mod deps;
+pub mod doctor;
 pub mod loc;
 pub mod parity;
 pub mod scenario;
 pub mod status;
+pub mod tasks;
 pub mod testrun;
 pub mod ui;
 

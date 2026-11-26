@@ -15,6 +15,7 @@ use metanoia_harness::scenario::{self, Scenario};
 use metanoia_harness::status::{self, Outcome, StatusReport, ZigGroup};
 use metanoia_harness::testrun::{self, CrateRun, LastRun};
 use metanoia_harness::ui::{self, Event, RunSummary, DEFAULT_APP};
+use metanoia_harness::{agents, deps, doctor, tasks};
 use metanoia_harness::{find_rust_root, repo_root_of, HarnessError, Result};
 use metanoia_protocol::control::{Client, Response, TreeNode};
 use owo_colors::OwoColorize;
@@ -54,6 +55,31 @@ enum Command {
     },
     /// Zig files and LOC grouped by feature.
     Zig,
+    /// Task board from rust/migration/tasks.toml: by status, problems, ready next.
+    Tasks {
+        /// Only tasks in this wave.
+        #[arg(long)]
+        wave: Option<u32>,
+        /// Only tasks with this status: active, review, blocked, todo, done.
+        #[arg(long)]
+        status: Option<String>,
+        /// Print JSON for agents instead of the board.
+        #[arg(long)]
+        json: bool,
+        /// Exit 1 when the ledger has problems.
+        #[arg(long)]
+        check: bool,
+    },
+    /// Crate tier rule via cargo metadata: a crate may depend only on equal or lower tiers.
+    Deps {
+        /// Exit 1 on any tier violation.
+        #[arg(long)]
+        check: bool,
+    },
+    /// Toolchain, Android, model, data and disk checks, with fix hints.
+    Doctor,
+    /// Active ledger tasks with owners, plus running cargo, rustc and metanoia processes.
+    Agents,
     /// test, then ui (skipped if the app is not built), then status.
     All {
         /// Desktop app binary (default target/debug/metanoia-desktop).
@@ -110,6 +136,18 @@ fn run() -> Result<bool> {
             cmd_zig(&rust_root)?;
             Ok(true)
         }
+        Command::Tasks {
+            wave,
+            status,
+            json,
+            check,
+        } => cmd_tasks(&rust_root, wave, status.as_deref(), json, check),
+        Command::Deps { check } => cmd_deps(&rust_root, check),
+        Command::Doctor => cmd_doctor(&rust_root),
+        Command::Agents => {
+            cmd_agents()?;
+            Ok(true)
+        }
         Command::All { app } => {
             let tests_ok = cmd_test(&rust_root, None)?;
             println!();
@@ -129,6 +167,65 @@ fn run() -> Result<bool> {
             Ok(tests_ok && ui_ok)
         }
     }
+}
+
+fn terminal_width() -> usize {
+    std::env::var("COLUMNS")
+        .ok()
+        .and_then(|c| c.trim().parse().ok())
+        .filter(|w: &usize| *w >= 40)
+        .unwrap_or(100)
+}
+
+fn cmd_tasks(
+    rust_root: &Path,
+    wave: Option<u32>,
+    status: Option<&str>,
+    json: bool,
+    check: bool,
+) -> Result<bool> {
+    let tasks = tasks::load_ledger(&rust_root.join("migration/tasks.toml"))?;
+    let filter = tasks::Filter {
+        wave,
+        status: status.map(str::parse).transpose()?,
+    };
+    if json {
+        println!("{}", tasks::render_json(&tasks, &filter)?);
+    } else {
+        print!("{}", tasks::render_board(&tasks, &filter, terminal_width()));
+    }
+    let clean = tasks::analyze(&tasks).problems.is_empty();
+    Ok(!check || clean)
+}
+
+fn cmd_deps(rust_root: &Path, check: bool) -> Result<bool> {
+    let report = deps::load_report(rust_root)?;
+    print!("{}", deps::render_report(&report));
+    let clean = report.violations.is_empty() && report.unclassified.is_empty();
+    Ok(!check || clean)
+}
+
+fn cmd_doctor(rust_root: &Path) -> Result<bool> {
+    let repo_root = repo_root_of(rust_root);
+    let checks = doctor::run_all(&doctor::RealEnv, &repo_root, rust_root);
+    let (text, all_ok) = doctor::render_checks(&checks);
+    print!("{text}");
+    Ok(all_ok)
+}
+
+fn cmd_agents() -> Result<()> {
+    let rust_root =
+        find_rust_root(&std::env::current_dir().map_err(|source| HarnessError::Io {
+            path: PathBuf::from("."),
+            source,
+        })?)?;
+    let tasks = tasks::load_ledger(&rust_root.join("migration/tasks.toml"))?;
+    let procs = agents::load_procs()?;
+    print!(
+        "{}",
+        agents::render_agents(&tasks, &procs, terminal_width(), std::process::id())
+    );
+    Ok(())
 }
 
 fn load_manifest(rust_root: &Path) -> Result<parity::Manifest> {
