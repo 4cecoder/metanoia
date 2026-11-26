@@ -4,3 +4,5 @@
 pub mod canon;
 pub mod models;
 pub mod reference;
+pub mod deeplink;
+pub mod stats;

@@ -89,12 +89,64 @@ Gate: `cargo test --workspace` + `cargo clippy -D warnings` + Android `testDebug
 
 - **W1** core canon+refs · db verses/versions/search · assets manifest+resolver · state skeleton
 - **W2** core deep links+reading stats · db user.db + migration · db interlinear/lexicon/xrefs · scrape BibleHub
-- **W3** scrape Gateway+Wikisource · tts voices/wav/chunk + remote · tts qwen FFI build (cpu/metal) · state effects runtime
-- **W4** jni crate · gradle cargo-ndk integration · Kotlin `NativeCore` bridge + ViewModel rewire · OBB packer script
-- **W5** desktop: shell+theme · reader+nav · search+notes/highlights · TTS playback
-- **W6** Vulkan GGML Android build · on-device clone + benchmark on Pixel 9 Pro XL
-- **W7** delete Zig (`src/`, `build.zig*`, `aikit/`), Kotlin duplicate logic, CI + packaging update
+**Desktop first:** every feature is built and tested on desktop (egui + wgpu) before Android work starts.
+
+- **W3** `metanoia-runtime` (Effect executor: DB/scrape/persist, worker threads, Action results) · scrape Gateway+Wikisource · tts voices/wav/chunk + remote · desktop shell (eframe/wgpu, Tokyo Night theme, layout)
+- **W4** desktop reader+nav · desktop search · desktop notes/highlights/bookmarks · desktop interlinear/lexicon panel
+- **W5** tts qwen FFI build (cpu/metal/vulkan) · desktop TTS playback (cpal) · desktop voice lab (clone) · desktop settings/stats/data screens
+- **W6** desktop parity pass vs GTK app (checklist + egui_kittest UI tests) · packaging (content/models packs) · delete Zig (`src/`, `build.zig*`, `aikit/`)
+- **W7** (later) jni crate · gradle cargo-ndk · Kotlin `NativeCore` bridge · OBB install · Vulkan GGML on Android
 
 ## Non-goals for this PR
 
 - iOS rewrite, Play Store publishing, and the pure-Rust neural port.
+
+## Known data defects (found during port)
+
+- `lexicon`: all 6,338 rows have empty lemma/transliteration/definition/usage — needs a content-pack rebuild from a lexicon source.
+- `interlinear.strongs` is bare (`"25"`) while `lexicon.strongs` is prefixed (`"G25"`); the old Zig join never matched. Rust normalizes with a language hint; ~2,870 numbers still have no lexicon row.
+- `cross_references` is empty; `book_metadata` has 5 rows, `chapter_summaries` 3.
+- No FTS table in shipped `bible.db`; build `verses_fts` into the content pack.
+
+## Harness: `mh` (metanoia harness CLI)
+
+Crate `rust/crates/metanoia-harness`, binary `mh`. Run from `rust/`: `cargo run -p metanoia-harness -- <cmd>`.
+
+| Command | Does |
+| --- | --- |
+| `mh status` | Migration dashboard: per-feature parity table from `rust/migration/parity.toml`, Zig vs Rust vs Kotlin LOC, % migrated, last test result per feature. |
+| `mh test [crate]` | Runs `cargo test` (JSON-ish parsing of libtest output), shows per-crate pass/fail, records results to `rust/target/mh/last.json` for `status`. |
+| `mh ui [scenario…] [--headless]` | Runs desktop UI scenarios from `rust/scenarios/*.json`. Default **headed**: launches `metanoia-desktop --script <file>` in a visible window, streams step results, collects screenshots. `--headless` uses egui_kittest in-process (CI). |
+| `mh zig` | Lists remaining Zig files/LOC grouped by parity feature, flags Zig files with no feature mapping. |
+| `mh all` | test + ui + status. Non-zero exit on any failure. |
+
+### Parity manifest (`rust/migration/parity.toml`)
+
+```toml
+[[feature]]
+id = "reader.chapter"
+title = "Read a chapter"
+zig = ["src/bible_db.zig"]           # legacy sources (globs ok)
+kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/bible/dao/VerseDao.kt"]
+rust = ["crates/metanoia-db"]
+tests = ["metanoia-db::content"]     # <crate>::<test target>
+scenarios = ["reader_navigate"]      # headed UI scenarios
+status = "ported"                    # todo | porting | ported | verified | zig-removed
+```
+
+### UI scenario format (`rust/scenarios/<name>.json`) — shared contract with `metanoia-desktop`
+
+```json
+{ "name": "reader_navigate", "window": [1280, 800], "step_delay_ms": 400,
+  "steps": [
+    { "dispatch": { "type": "Navigate", "passage": { "version": "NKJV", "book": "John", "chapter": 3, "verse": null } } },
+    { "wait_for": { "path": "chapter.status", "equals": "Ready" }, "timeout_ms": 3000 },
+    { "assert": { "path": "chapter.verses.15.text", "contains": "For God so loved" } },
+    { "click": { "label": "Next chapter" } },
+    { "assert": { "path": "passage.chapter", "equals": 4 } },
+    { "screenshot": "john4" }
+  ] }
+```
+
+- `dispatch` sends a `metanoia_state::Action` (JSON); `click`/`type` drive real egui widgets by accessibility label (AccessKit); `assert`/`wait_for` evaluate a dotted path into `State` serialized as JSON (`Job` serializes as `{status, value}`).
+- The desktop app, when given `--script`, prints one JSON line per step to stdout: `{"step":3,"ok":true,"ms":12}` / `{"step":4,"ok":false,"error":"..."}` and a final `{"done":true,"passed":N,"failed":M}`; exit code 0 iff all pass. Screenshots go to `rust/target/mh/screens/<scenario>/<name>.png`.
