@@ -576,7 +576,7 @@ deps = ["APP.v2-corpus"]
 
 [[task]]
 id = "VOICE.capture"
-title = "Voice capture & clip: Rust suggest_clip (VAD/SNR/clipping) + normalize; desktop Voice tab recorder/importer/clip editor; Android Compose recorder (AudioRecord), file/URL import, waveform clip editor, optional SpeechRecognizer transcript; voices in user.db"
+title = "Voice capture & clip: Android share-sheet import (ACTION_SEND audio/*), file picker, direct media URL import (mp3/wav/m4a/ogg/opus decode in Rust: symphonia), mic recorder, waveform clip editor + Rust suggest_clip, optional transcript, consent attestation per voice; built-in narrator library (owned voices + PD LibriVox); desktop Voice tab equivalent. No in-app YouTube ripping (ToS/store policy/impersonation)"
 wave = 9
 status = "todo"
 deps = ["W7.qwen-pipeline"]

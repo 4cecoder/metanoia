@@ -501,3 +501,4 @@ Deferred until the baseline passes its use cases: the Fathers and later layers, 
 2. Codec SNR ≥ 40 dB.
 3. End-to-end WER/similarity on desktop.
 4. Real-time on the Pixel.
+- **Voice sources:** share-sheet / file / direct-media-URL import plus mic recording, decoded in Rust (symphonia: mp3, m4a/aac, ogg/opus, flac, wav). Every cloned voice requires a per-voice consent attestation. A built-in narrator library ships owned voices plus public-domain LibriVox readers. **No in-app YouTube/streaming-site ripping**: it violates the sites' terms and store policy, and it makes impersonation trivial.
