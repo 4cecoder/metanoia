@@ -431,3 +431,15 @@ No servers and no accounts. Devices that the user **pairs** form a private sync 
   - Convergence property tests: random op interleavings and partitions.
   - Two in-process peers over loopback with Noise; tailnet discovery behind a trait with a fake.
   - Headed E2E: Mac + Pixel over the tailnet, adding a note on one device and seeing it on the other within 5 s.
+
+## Legacy removal gate (founder 2026-11-26): absorb, then remove
+
+No Zig, Python or legacy Kotlin file is deleted until **all** of these hold for it:
+
+1. **Mapped:** every legacy file appears in `rust/migration/parity.toml` under the features it implements (`mh legacy` lists unmapped files: `src/**/*.zig`, `aikit/**`, `tools/**/*.py`, `tools/metanoia_server/**`, superseded Kotlin).
+2. **Parity verified:** each of those features has status `verified` (Rust implementation + tests + passing headed scenario where user-facing).
+3. **Behaviour captured:** its tests are ported to Rust, or its outputs captured as goldens that the Rust code matches (as done for the Python importers and the qwentts.cpp oracle).
+4. **Knowledge captured:** a short **build notes** entry explains how it worked, why it was designed that way, known bugs/quirks, and lessons. The entry lives in the owning Rust crate's docs, or in `docs/legacy/LESSONS.md` for cross-cutting history (e.g. GTK signal-safety lessons, the original-language caching postmortem, the split-binary rationale, the Python content pipeline's quirks). The entry links to the last commit containing the file.
+5. **Reviewed:** an independent reviewer agent compares the legacy file with its Rust replacement and signs off (or lists gaps → new tasks).
+
+`mh legacy --check` enforces 1–4 mechanically (5 is recorded in the ledger) and lists exactly which files are removable. Removal happens in small commits per feature group, never in one sweep, and the legacy tree stays retrievable from git history and is linked from LESSONS.md.

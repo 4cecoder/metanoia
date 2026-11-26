@@ -255,14 +255,14 @@ crate = "metanoia-content"
 
 [[task]]
 id = "W8.zig-removal"
-title = "Delete src/, build.zig*, aikit/ once mh status shows desktop rows verified"
+title = "Remove Zig per legacy removal gate: per-feature-group commits only after mh legacy --check passes (mapped, verified, behaviour + knowledge captured, reviewed)"
 wave = 8
 status = "todo"
 deps = ["W6.qa-adversarial", "W7.qwen-pipeline"]
 
 [[task]]
 id = "W8.python-removal"
-title = "Delete Python engines/tools, pyproject.toml, uv.lock"
+title = "Remove Python per legacy removal gate (mh legacy --check); LESSONS.md entries for content pipeline, gateway, TTS servers"
 wave = 8
 status = "todo"
 deps = ["W7.qwen-pipeline", "W7.content-builder"]
@@ -521,3 +521,9 @@ title = "metanoia-sync-net: pairing (QR/words), Noise XX (snow), mDNS LAN + tail
 wave = 9
 status = "todo"
 deps = ["SYNC1.core"]
+
+[[task]]
+id = "LEG1.gate-tooling"
+title = "mh legacy [--check]: inventory Zig/Python/legacy Kotlin files, map to parity rows, report removable files per gate; docs/legacy/LESSONS.md skeleton seeded from docs/legacy/zig-gtk/*"
+wave = 7
+status = "todo"
