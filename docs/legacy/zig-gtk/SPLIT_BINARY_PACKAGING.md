@@ -22,7 +22,7 @@ The split is by volatility and ownership:
    refresh must not require replacing either the reader app or the engine
    executable.
 
-This is the packaging counterpart to `docs/VOLATILITY_REFACTOR.md`: the
+This is the packaging counterpart to `docs/legacy/zig-gtk/VOLATILITY_REFACTOR.md`: the
 reader is the user-facing application binary; native TTS is a separately
 versioned binary root rather than another dependency of that root.
 

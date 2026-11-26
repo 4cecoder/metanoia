@@ -35,7 +35,7 @@ Not tied to metanoia. No imports of GTK, sqlite, or anything app-shaped
 anywhere under `src/`. It has its own `build.zig`/`build.zig.zon` so it can
 be pulled into any other Zig project independently — via `zig fetch --save`
 against a path or git URL — the same way `src/kit/` is a decoupled UI
-library *within* metanoia (see `../docs/KIT.md`), but one level further:
+library *within* metanoia (see `../docs/legacy/zig-gtk/KIT.md`), but one level further:
 genuinely extractable, not just internally decoupled.
 
 ## Why this exists
@@ -45,7 +45,7 @@ server (`tools/tts_server.py`) called over HTTP from `src/tts_client.zig`.
 The goal here is a native, in-process path — called directly as Zig
 function calls, no subprocess/HTTP round trip — while explicitly **keeping**
 the networked path available (bigger/remote models, platforms where local
-inference isn't practical). See `../docs/MAINTENANCE.md` and the Phase 0
+inference isn't practical). See `../docs/legacy/zig-gtk/MAINTENANCE.md` and the Phase 0
 spike notes for the full history; short version: a native GGML/Metal port
 of the target model (Qwen3-TTS, via
 [qwentts.cpp](https://github.com/ServeurpersoCom/qwentts.cpp)) was

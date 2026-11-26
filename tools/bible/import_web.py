@@ -7,7 +7,7 @@ Metanoia ships `verses version='NKJV'` 31,102 as `src/bible_db.zig:476
 DEFAULT_VERSION` (Thomas Nelson, 1982 — not PD).  FedoraBible's
 `data/sources/SOURCE.md:1` explicitly excludes NIV/ESV/NKJV/NASB:
 "hosting their full text isn't something this project does."  The fix
-from `docs/DB_SHARDING.md` is sharding:
+from `docs/legacy/zig-gtk/DB_SHARDING.md` is sharding:
 
   verses.web.db  (WEB, PD via ebible.org) replaces the NKJV shard
   verses.lxxe.db (Brenton 1851, PD) stays the primary OT English
@@ -24,7 +24,7 @@ Source & shape — Fedora parallel
 ---------------------------------
 Fedora keeps every translation as "per-version files before merge"
 (`data/sources/kjv/*.json` + `lxx-en/*.usfm` + `lxx-gr/*.txt` — see
-`docs/FEDORA_AUDIT.md §4` and `docs/DB_SHARDING.md:Site`).
+`docs/legacy/zig-gtk/FEDORA_AUDIT.md §4` and `docs/legacy/zig-gtk/DB_SHARDING.md:Site`).
 
 Two importer shapes are relevant:
 

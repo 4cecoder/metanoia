@@ -1,106 +1,50 @@
 # Metanoia
 
-Bible study app in **Zig** + **GTK4**. Tokyo Night themed.
+A fast, private Bible study app: reader, search, interlinear and lexicon study, notes and highlights, reading stats, and on-device narration with voice cloning.
 
-## Download (prebuilt, no build required)
+**2027 revamp in progress:** everything moves to pure Rust. Desktop uses egui + wgpu with a "Tokyo Night Glass" liquid-glass UI. Android keeps a Compose/Material 3 UI over a thin JNI layer. TTS and voice cloning run on-device through a pure-Rust Qwen3-TTS engine. See [docs/RUST_MIGRATION.md](docs/RUST_MIGRATION.md).
 
-Every push to `master` rebuilds the rolling **[Latest release](https://github.com/4cecoder/metanoia/releases/tag/latest)** for every platform below. Debug/ad-hoc signed — not notarized or Play Store distributed.
-
-## Windows
-
-Download `Metanoia-Setup.exe` (installer) or `Metanoia-windows-x86_64.zip` (portable) from the [Latest release](https://github.com/4cecoder/metanoia/releases/tag/latest).
-
-Building from source instead (zero install, zero system changes):
-
-```cmd
-git clone https://github.com/4cecoder/metanoia
-cd metanoia
-windows_helper\compile.bat
-MetanoiaSetup.exe
-```
-
-Click each red **Install** button → downloads Zig, MSYS2, GTK4 into `.cache\`. Then click **Build Project**. Nothing leaves the project folder — delete it, everything's gone.
-
-Pre-configured VS Code: `Ctrl+Shift+B` builds, `F5` runs.
-
-## macOS
-
-Download `Metanoia-arm64.dmg` from the [Latest release](https://github.com/4cecoder/metanoia/releases/tag/latest) and drag to Applications. (A Homebrew formula exists at `Formula/metanoia.rb` but isn't published to a tap yet.)
-
-Building from source instead:
+## Quick start (desktop, any OS)
 
 ```bash
-brew install gtk4 pango cairo glib sqlite3
-# Zig must be a recent master nightly (ziglang.org/download) — Homebrew's
-# `zig` formula tracks a stable release and won't satisfy build.zig.zon.
-zig build run
+cd rust
+cargo app                     # launch the reader (egui/wgpu)
+cargo mh status               # migration/parity dashboard
+cargo test --workspace        # all tests
 ```
 
-The build graph is volatility-split: `zig build stable` builds only the
-reader, `zig build scraper` builds the native interlinear/lexicon companion,
-and `zig build app`/`zig build bundle-stable` packages both without linking
-the scraper into the reader. The companion is launched automatically when
-the reader needs live interlinear data.
+Linux needs the usual windowing/audio dev packages: `libx11-dev libxcursor-dev libxrandr-dev libxi-dev libasound2-dev` (see `.github/workflows/rust.yml`).
 
-### Faster local TTS on Apple Silicon
+## The harness (`mh`)
 
-The normal Python/MLX server remains the default. For the in-process Metal
-backend, build with the native flag and set `tts_backend` in `data/config.json`:
+`mh` = **metanoia harness**, one CLI for building, testing, inspecting and driving the app:
 
-```json
-{"tts_backend":"native"}
-```
+| Command | Does |
+| --- | --- |
+| `cargo mh status` | feature parity table, legacy LOC remaining, % migrated |
+| `cargo mh test` | run every crate's tests and record results |
+| `cargo mh ui <scenario>` | replay a headed UI scenario from `rust/scenarios/` |
+| `cargo mh app launch` then `cargo mh app click "Next chapter"` / `state passage` / `tree` / `screenshot x` / `repl` | drive the running app (agents and humans) |
+| `cargo mh zig` | legacy Zig code still to port |
 
-```bash
-zig build -Dnative-ai=true -Doptimize=ReleaseFast
-zig build run -Dnative-ai=true
-```
-
-Native mode uses the local GGUF files under `vendor/qwentts.cpp/models/` and
-does not need `uv run tools/tts_server.py`. The GGUF files are a separate
-runtime format from the existing MLX/SafeTensors checkpoints; switching back
-to the server is just removing `tts_backend` or setting it to `remote`.
-
-## Linux
-
-Pick whichever fits your distro — same source, no distro-specific build needed:
-
-| Distro | Recommended |
-|---|---|
-| Fedora, Arch, openSUSE, and other non-Debian distros | `Metanoia-x86_64.AppImage` — `chmod +x`, run directly |
-| Any distro with Flatpak | `flatpak install Metanoia.flatpak` |
-| Debian/Ubuntu | `sudo dpkg -i metanoia_*.deb` |
-| Anywhere | `Metanoia-linux-x86_64.tar.gz` — untar, run `install.sh` |
-
-All from the [Latest release](https://github.com/4cecoder/metanoia/releases/tag/latest).
-
-Building from source instead:
-
-```bash
-# Debian/Ubuntu
-sudo apt install libgtk-4-dev libsqlite3-dev
-# Fedora
-sudo dnf install gtk4-devel sqlite-devel
-# Arch
-sudo pacman -S gtk4 sqlite
-# Zig must be a recent master nightly (ziglang.org/download), not your
-# distro's package — build.zig.zon pins an API surface no stable release has.
-zig build run
-```
-
-## Android
-
-Sideload `metanoia-android-*.apk` from the [Latest release](https://github.com/4cecoder/metanoia/releases/tag/latest), or build from `mobile/` with Android Studio / `./gradlew assembleDebug`.
-
-## Project
+## Layout
 
 ```
-src/          → Zig source (kit/ ui library, main.zig, services/)
-mobile/       → Android client (Kotlin, Jetpack Compose)
-packaging/    → Installer/AppImage/Flatpak/DMG build scripts
-docs/         → Architecture docs
-.cache/       → Local dev tools (auto-downloaded, never committed)
-windows_helper/ → C# setup wizard (compiles with built-in Windows csc.exe)
+rust/
+  foundation/  core (canon, refs, stats), assets (packs/OBB), protocol (control + scenarios)
+  data/        db (content + user DB)
+  app/         state (reducer), runtime (effects), telemetry, control (app-control server)
+  adapters/    scrape (BibleHub, BibleGateway, Wikisource)
+  engines/     tts (voices, wav, chunking, remote), qwen (pure-Rust Qwen3-TTS)
+  apps/        desktop (egui), glass (Navier-Stokes liquid glass), ui (design system), jni (Android)
+  tools/       harness (mh), qwen-oracle (parity goldens)
+mobile/        Android Compose UI (Kotlin), bridging to rust/apps/metanoia-jni
+data/          bible.db + reference voices (content pack sources)
+docs/          current docs; docs/legacy/ for the Zig/GTK era
 ```
 
-See [docs/index.md](docs/index.md) for full architecture docs.
+Legacy code still in the tree while parity is reached: `src/` + `build.zig` (Zig/GTK desktop), `aikit/`, Python tools. Don't extend it.
+
+## Downloads
+
+Prebuilt legacy (Zig/GTK) builds remain on the [Latest release](https://github.com/4cecoder/metanoia/releases/tag/latest) until the Rust desktop replaces them.

@@ -25,7 +25,7 @@ The repository already has useful pieces, but they are still joined at the execu
 | macOS packaging | `scripts/create_app_bundle.sh` copies the reader, scraper companion, data, assets, static resources, and `tools/bible_books.json`. | The stable bundle has the volatile scraper payload but no native-AI/model payload. |
 | Tests | `build.zig:346-390` has module, kit, build-config, and executable tests; native tests are opt-in at `build.zig:405-435`. | The native test gate is useful and should remain separate. |
 
-`src/app_state.zig` is not core-stable: it imports GTK, database types, kit widgets, config, and `tts_engine`. It belongs with the application layer, not in a headless core library. This is the important refinement to the broader layering described in `docs/VOLATILITY_REFACTOR.md`.
+`src/app_state.zig` is not core-stable: it imports GTK, database types, kit widgets, config, and `tts_engine`. It belongs with the application layer, not in a headless core library. This is the important refinement to the broader layering described in `docs/legacy/zig-gtk/VOLATILITY_REFACTOR.md`.
 
 Phase 1 implements the reader/scraper side of this boundary. Native TTS is
 still the transitional in-process `-Dnative-ai=true` path; the resident TTS

@@ -55,7 +55,7 @@ Why not just ship LXXM as the default?
   `thee/thou` distracting can toggle `en_lxxm` in the UI; otherwise the text is
   byte-identical scholarship.
 
-Manifest entry (for docs/DB_SHARDING.md next pass)
+Manifest entry (for docs/legacy/zig-gtk/DB_SHARDING.md next pass)
   { file: "verses.lxxm.db", schema: "en_lxxm",
     filter: "verses.version='LXXM'", primacy: "optional",
     license: "PD (Brenton 1851 modernized, deterministic)",

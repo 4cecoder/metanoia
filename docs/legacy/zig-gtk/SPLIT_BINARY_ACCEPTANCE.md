@@ -1,7 +1,7 @@
 # Split-binary acceptance contract
 
 This is the acceptance contract for the volatility split described in
-`docs/VOLATILITY_REFACTOR.md`. It is intentionally written before the build
+`docs/legacy/zig-gtk/VOLATILITY_REFACTOR.md`. It is intentionally written before the build
 graph is changed: a split is complete only when these checks are executable
 and passing.
 

@@ -65,3 +65,7 @@ print_stdout = "warn"
 # Optimize dependencies in dev/test builds (html5ever, rusqlite, wgpu are slow unoptimized).
 [profile.dev.package."*"]
 opt-level = 2
+
+[workspace.lints.cargo]
+# internal crates are declared up front so tiers stay discoverable
+unused_workspace_dependencies = "allow"

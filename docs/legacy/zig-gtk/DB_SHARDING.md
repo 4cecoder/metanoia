@@ -122,7 +122,7 @@ python tools/bible/split_db.py --source data/bible.db --out data/db/ --manifest 
 - `site/src/app/docs/database/page.tsx` — shard diagram (this doc's table) + `manifest.json` viewer.
 - `site/src/app/learn/english/page.tsx` — NKJV trap + Roger's PD English table (this motivates WEB replacing NKJV).
 - `site/src/app/learn/canon/page.tsx` — badges `Primary/Comparison/Buried` map to `manifest.primacy`.
-- `src/kit` docs: `docs/KIT.md` untouched — sharding is `bible_db.zig`, not `kit`.
+- `src/kit` docs: `docs/legacy/zig-gtk/KIT.md` untouched — sharding is `bible_db.zig`, not `kit`.
 
 ## Decision Log
 

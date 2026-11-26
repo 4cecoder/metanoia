@@ -24,10 +24,10 @@ Definitions (Robert C. Martin + build-engineer checklist):
 | **STABLE** | `vendor/ui-kit` — React kit | `vendor/ui-kit/dist/{index.js:106k,index.cjs:121k,styles.css:100k}` (9 files, 728 KB total), `vendor/ui-kit/src:4285` lines, `site/vendor/ui-kit` identical copy | External design-system, versioned separately (`@bytecats/ui-kit@0.2.0`). Site consumes via `file:./vendor/ui-kit` (`site/package.json:14`). Changes only on design-token releases, not app commits. |
 | **STABLE** | `src/kit/` — Zig GTK kit | `src/kit/root.zig:1-44` (44), `src/kit/ffi.zig:1-319` (319), `src/kit/widget.zig:1-595` (595), `src/kit/signal.zig:1-59`, `src/kit/theme.zig:1-94`, `src/kit/util/text.zig:1-143`, `components/*` 155–394 each — total `src/kit:3018` | Decoupled UI library (`build.zig:138-142` `kit_mod`), zero imports of `bible_db`/`app_state`/`services`; pure widget/callback abstractions. Changes only when adding a new component, not per feature. |
 | **STABLE** | `src/gtk.zig` | `src/gtk.zig:1-229` (229) | Raw C FFI declarations, 25 labeled sections; changes only on GTK API churn or Zig nightly FFI syntax change. |
-| **SEMI-STABLE** | `src/bible_db.zig` — DB kernel | `src/bible_db.zig:1-1159` (1159), `src/bible_db.zig:148-172` DDL, `src/bible_db.zig:24-34` mutex, `src/bible_db.zig:83-127` `attachLibraryDb` | Schema + canonical `BIBLE_BOOKS[0..88]:334-422` + `BIBLE_ABBREVIATIONS:436-459`. Changes when adding a source/lexicon column or sharding (`docs/DB_SHARDING.md:148-180` → per-shard DDL). Otherwise queries stable. |
+| **SEMI-STABLE** | `src/bible_db.zig` — DB kernel | `src/bible_db.zig:1-1159` (1159), `src/bible_db.zig:148-172` DDL, `src/bible_db.zig:24-34` mutex, `src/bible_db.zig:83-127` `attachLibraryDb` | Schema + canonical `BIBLE_BOOKS[0..88]:334-422` + `BIBLE_ABBREVIATIONS:436-459`. Changes when adding a source/lexicon column or sharding (`docs/legacy/zig-gtk/DB_SHARDING.md:148-180` → per-shard DDL). Otherwise queries stable. |
 | **SEMI-STABLE** | `src/models/config.zig` | `src/models/config.zig:1-243` (243) | App config + `Config.parseJson`/`save`; changes when a new `tts_backend`/`ot_source`/`bible_tradition` key lands. Touched O(1) per feature, not per commit. |
 | **SEMI-STABLE** | `src/services/*` | `tts_engine.zig:1-354` (354), `llm_engine.zig:1-169` (169), `network_discovery.zig:1-216` (216), `update_checker.zig:1-348` (348) — total 1087 | Capability engines; each isolates a network/processing concern. Changes with new backend or discovery protocol, otherwise closed. |
-| **SEMI-STABLE** | `data/bible.db` + `data/db/*` shards | `data/bible.db:118M` (123318272 B per `git diff`), `docs/DB_SHARDING.md:30-65` → `core.db:100K`, `verses.lxxe.db:18M`, `interlinear.lxx.db:38M`, `interlinear.gnt.db:12M`, `lexicon.db:2M`, `fts.db:8M` (default bundle ~70M) | Content, not code; volatile at import-time, stable at read-time. Sharding makes volatility per-source, not monolithic 118 M rewrite on any import. |
+| **SEMI-STABLE** | `data/bible.db` + `data/db/*` shards | `data/bible.db:118M` (123318272 B per `git diff`), `docs/legacy/zig-gtk/DB_SHARDING.md:30-65` → `core.db:100K`, `verses.lxxe.db:18M`, `interlinear.lxx.db:38M`, `interlinear.gnt.db:12M`, `lexicon.db:2M`, `fts.db:8M` (default bundle ~70M) | Content, not code; volatile at import-time, stable at read-time. Sharding makes volatility per-source, not monolithic 118 M rewrite on any import. |
 | **SEMI-STABLE** | `mobile/` — Kotlin | `mobile/app/src: ~20k` lines, `mobile/app/src/main/java/com/bytecats/metanoia/bible/BibleDatabase.kt:1-258` (258), `BibleManager.kt:1-275` | Separate Gradle build graph; semi-stable because Android UI + AGP version bumps, but isolated from Zig graph. |
 | **VOLATILE** | `site/` — Next.js | `site/src/app/page.tsx:1-~300`, `site/src/app/docs/database/page.tsx`, `site/out:2.9M` (`site/out/index.html:85K`, `site/out/_next/static`) | Content/marketing/docs; changes per doc edit, per `learn/*` page. Build via `bun run build` → `site/out` static export (`site/next.config.ts:9 output:"export"`). Independent artifact (see §4). |
 | **VOLATILE** | `src/native_scraper.zig` | `src/native_scraper.zig:1-1159` (1159) — HTML scanner + `fetchWithRetry` + `scrapeInterlinear/Lexicon` | Network + HTML brittle; changes when BibleHub markup drifts (see “KNOWN BEHAVIORAL NOTE” `native_scraper.zig:12-20`). Should be isolatable as its own binary (see §4). |
@@ -37,7 +37,7 @@ Definitions (Robert C. Martin + build-engineer checklist):
 | **VOLATILE** | `src/ui/` (legacy) | `src/ui/components/*` 68–342, `navigation_dialog.zig:282`, `settings_dialog.zig:583`, `theme.zig:68` — total ~1700 | Pre-`kit` UI; increasingly unused (kit migration ongoing). Volatile legacy — should be sunset, not split. |
 | **INFRA** | `build.zig` | `build.zig:1-448` (448), `build.zig:41-46` graph DSL, `build.zig:179-205` exe, `build.zig:346-390` test graph, `build.zig:405-435` native-ai gates | Build meta-code; volatility proportional to how many concerns it wires. Splits reduce it (see §3). |
 
-**Summary counts:** `src/main.zig` 1528 is the single largest volatile file; `src/kit` 3018 is the largest stable block; `src/bible_db` 1159 is the largest semi-stable schema; `data/bible.db` 118 M dwarfs all code (×70 source size), which is why `docs/DB_SHARDING.md` exists.
+**Summary counts:** `src/main.zig` 1528 is the single largest volatile file; `src/kit` 3018 is the largest stable block; `src/bible_db` 1159 is the largest semi-stable schema; `data/bible.db` 118 M dwarfs all code (×70 source size), which is why `docs/legacy/zig-gtk/DB_SHARDING.md` exists.
 
 ---
 
@@ -238,7 +238,7 @@ Concretely:
 
 | Volatile dimension | Current cost | After sharding / vendoring |
 |---|---|---|
-| **DB content** `data/bible.db:118M` (`src/bible_db.zig:148-172` DDL) | One `git pull` rewrites 118 M even if only `interlinear` LXX→GNT changed; NKJV (copyrighted) ships by default (`docs/DB_SHARDING.md:20-23`). Mobile copies `bible.db.gz` blindly. | `data/db/manifest.json` + 8 shards (`docs/DB_SHARDING.md:31-45`): `core.db:100K`, `verses.lxxe.db:18M`, `interlinear.lxx.db:38M`, `interlinear.gnt.db:12M`, `lexicon.db:2M`, `fts.db:8M` (default bundle ~70 M, `interlinear.mt.db:22M` opt-in `bundle:false`). Zig `ATTACH DATABASE 'data/db/<shard>' AS <schema>` (`docs/DB_SHARDING.md:78-91`) with fallback to `data/bible.db`; `tools/bible/split_db.py` + `VACUUM INTO` (`docs/DB_SHARDING.md:99-107`). Each import touches only one shard file. |
+| **DB content** `data/bible.db:118M` (`src/bible_db.zig:148-172` DDL) | One `git pull` rewrites 118 M even if only `interlinear` LXX→GNT changed; NKJV (copyrighted) ships by default (`docs/legacy/zig-gtk/DB_SHARDING.md:20-23`). Mobile copies `bible.db.gz` blindly. | `data/db/manifest.json` + 8 shards (`docs/legacy/zig-gtk/DB_SHARDING.md:31-45`): `core.db:100K`, `verses.lxxe.db:18M`, `interlinear.lxx.db:38M`, `interlinear.gnt.db:12M`, `lexicon.db:2M`, `fts.db:8M` (default bundle ~70 M, `interlinear.mt.db:22M` opt-in `bundle:false`). Zig `ATTACH DATABASE 'data/db/<shard>' AS <schema>` (`docs/legacy/zig-gtk/DB_SHARDING.md:78-91`) with fallback to `data/bible.db`; `tools/bible/split_db.py` + `VACUUM INTO` (`docs/legacy/zig-gtk/DB_SHARDING.md:99-107`). Each import touches only one shard file. |
 | **Site** `site/src` + `site/out:2.9M` | `site/src/app/page.tsx` etc. change often (docs/marketing), but `site` already has its own `package.json` + `bun.lock` + `site/vendor/ui-kit` — `bun run build` at `.github/workflows/pages.yml:29-35` does not invoke `zig build` at all. | Keep isolation: `site/package.json:14` `"@bytecats/ui-kit":"file:./vendor/ui-kit"` makes site builds independent of root `vendor/`; `site/vendor/ui-kit` now re-included via `.gitignore:132-133` `!site/vendor/ui-kit/**` (after bare `dist/`). Future: replace `site/vendor/ui-kit` copy with `file:../vendor/ui-kit` + single `vendor/ui-kit` source to avoid 728 K duplication — `bun` follows `../` symlinks identically, one dir to keep in sync. |
 
 ---
@@ -288,7 +288,7 @@ bun --cwd site install --frozen-lockfile && bun --cwd site run build  # site/out
 
 ### Step 0 — Land without behavior change (this doc + `.gitignore` fix)
 
-- Commit `docs/VOLATILITY_REFACTOR.md` + `.gitignore` anchored vendor fix. No `build.zig` change, no file moves, no `git push` (per task: DO NOT PUSH).
+- Commit `docs/legacy/zig-gtk/VOLATILITY_REFACTOR.md` + `.gitignore` anchored vendor fix. No `build.zig` change, no file moves, no `git push` (per task: DO NOT PUSH).
 
 ### Step 1 — Add `src/core/root.zig` + `src/services/root.zig` barrels (no file moves, ~40 lines)
 
@@ -400,17 +400,17 @@ No bundle-size or cold-build measurement was re-run for this design-only change;
 | Risk | Mitigation |
 |---|---|
 | `gtk.zig` vs `kit/ffi.zig` duplication (both declare GTK FFI, 229 vs 319 lines) | Keep `gtk.zig` in `core` initially, then merge into `kit/ffi.zig` as a follow-up; dedup frees one FFI surface to maintain. |
-| `app_state.zig` god struct still central (`AppState:145` with 30+ widget refs) | Don’t move wholesale — keep in `core`, then incrementally delegate sidebar/search/status to `kit` callbacks (already underway per `docs/KIT.md` callback pattern). |
+| `app_state.zig` god struct still central (`AppState:145` with 30+ widget refs) | Don’t move wholesale — keep in `core`, then incrementally delegate sidebar/search/status to `kit` callbacks (already underway per `docs/legacy/zig-gtk/KIT.md` callback pattern). |
 | Windows `build.zig:266-302` 11 libs linked per exe — forgetting to link for `metanoia-scraper` | `scraper_exe` links only `sqlite3`+`libc` (no GTK), so no Windows GTK chain needed; verify `zig build -Dtarget=x86_64-windows` still links `metanoia`’s 11 libs exactly as today. |
 | `vendor/ui-kit` drift between `vendor/` and `site/vendor/` copies | Add `scripts/sync-ui-kit.sh` → `cp -r vendor/ui-kit site/vendor/ui-kit` or dedup to `file:../vendor/ui-kit`; CI `pages.yml` should assert `diff -rq vendor/ui-kit site/vendor/ui-kit` is empty if duplicate kept. |
-| `data/db/*.db` shards not yet in version control | Ship `tools/bible/split_db.py` before changing `src/bible_db.zig:83-127` `ATTACH`; `openShardedDb()` falls back to `data/bible.db` if `manifest.json` missing (`docs/DB_SHARDING.md:80-84`). |
+| `data/db/*.db` shards not yet in version control | Ship `tools/bible/split_db.py` before changing `src/bible_db.zig:83-127` `ATTACH`; `openShardedDb()` falls back to `data/bible.db` if `manifest.json` missing (`docs/legacy/zig-gtk/DB_SHARDING.md:80-84`). |
 | `build.zig:41-46` cache does not guarantee cross-machine hits | Caching is per-machine `.zig-cache`; distributed caching via `sccache`/`build.zig` remote would be later (out of scope for this doc). |
 
 ---
 
 ## Checklist (per task)
 
-- [x] Read `docs/DB_SHARDING.md`, `src/bible_db.zig`, `src/main.zig:1-1528`, `src/kit/root.zig:1-44`, `build.zig:1-448`, `mobile/` structure, `aikit/README.md`.
+- [x] Read `docs/legacy/zig-gtk/DB_SHARDING.md`, `src/bible_db.zig`, `src/main.zig:1-1528`, `src/kit/root.zig:1-44`, `build.zig:1-448`, `mobile/` structure, `aikit/README.md`.
 - [x] Produced volatility table with `file:line` + line counts, DB (`118M`) vs site (`site/out:2.9M`) contrast.
 - [x] Drafted `build.zig` library splits: `kit` (stable) / `core` (bible_db+models+gtk+app_state) / `app` (main) / `services` (tts/llm) / `aikit` (`-Dnative-ai`).
 - [x] Proposed split binaries: `metanoia` (main) + `metanoia-scraper` (standalone) + `site/out` (separate artifact) with `build.zig:41-46` graph DSL citation for isolated rebuilds.
@@ -419,4 +419,4 @@ No bundle-size or cold-build measurement was re-run for this design-only change;
 
 ---
 
-*See also:* `docs/DB_SHARDING.md` (per-source DB volatility), `docs/KIT.md` (kit API), `docs/GEMINI.md` (build-engineer IO migration), `CLAUDE.md` (git safety + Zig nightly caveats).
+*See also:* `docs/legacy/zig-gtk/DB_SHARDING.md` (per-source DB volatility), `docs/legacy/zig-gtk/KIT.md` (kit API), `docs/legacy/zig-gtk/GEMINI.md` (build-engineer IO migration), `CLAUDE.md` (git safety + Zig nightly caveats).

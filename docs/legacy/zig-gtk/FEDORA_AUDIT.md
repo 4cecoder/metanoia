@@ -4,7 +4,7 @@ Study of `https://github.com/cybertech99/FedoraBible` cloned to `/tmp/FedoraBibl
 
 > Clone is local at `/tmp/FedoraBible` — `ls -R /tmp/FedoraBible`, `cat /tmp/FedoraBible/README.md`, `cat /tmp/FedoraBible/data/sources/SOURCE.md` are the fastest way to follow along in this doc.
 >
-> **Companion:** `docs/SEPTCHECK_STEALS.md` covers the same study for `https://github.com/4cecoder/septcheck` at `/tmp/septcheck` (39 commits, FastAPI LXX+SBLGNT+Next.js) — the pure-Greek analysis engine to borrow depth from. Start here for Fedora's *app-is-the-site* and licensing; jump there for septcheck's search/analysis/MCP/forensic beats.
+> **Companion:** `docs/legacy/zig-gtk/SEPTCHECK_STEALS.md` covers the same study for `https://github.com/4cecoder/septcheck` at `/tmp/septcheck` (39 commits, FastAPI LXX+SBLGNT+Next.js) — the pure-Greek analysis engine to borrow depth from. Start here for Fedora's *app-is-the-site* and licensing; jump there for septcheck's search/analysis/MCP/forensic beats.
 
 ## 1. Executive Summary
 
@@ -116,7 +116,7 @@ Fedora's `books-meta.js` is the analogue of Metanoia's `BIBLE_BOOKS [82]` + `too
 - **Pages publish dir:** repo root `.` — `/.github/workflows/pages.yml:22-24` `path: .` uploads entire repo so `.well-known/assetlinks.json` is served for Android App Links. Site *is* `index.html` (552 lines) — a developer portal for deep linking, **not** the app itself.
 - **No PWA:** The app is native (Zig/GTK4 desktop + Kotlin Android + iOS Swift). GH Pages only documents `metanoia://` and `https://metanoia.bytecats.codes/bible/...` links.
 - **Design system:** `index.html:10-25` `:root` Tokyo Night (`--bg-primary:#0f1117`, `--accent:#7aa2f7`), `liquid-glass` backdrop-blur 20px, `Inter`+system serif. Sections: `How It Works` (3 cards HTTPS/Custom/Flexible), `Integration Guide` (Kotlin/Web/JS), `Link Examples` table, `Testing` ADB line, `FAQ` 4 cards (not installed/iOS/translations/deuterocanon), `Developer Resources` 3 cards.
-- **Gap:** No onboarding path, no translation table, no architecture notes, no journey/search UI — a new dev lands on deep-link docs with no path to `zig build run` or `docs/MAINTENANCE.md`.
+- **Gap:** No onboarding path, no translation table, no architecture notes, no journey/search UI — a new dev lands on deep-link docs with no path to `zig build run` or `docs/legacy/zig-gtk/MAINTENANCE.md`.
 
 **What to borrow:** Fedora's *information architecture* (translations table, setup one-liner, features grid, data model diagram, PWA/HTTPS gotchas, import guide) and *micro-interactions* (copy buttons, toast, `?` shortcut map, `data-theme` toggle) — but keep Tokyo Night glass identity, not parchment.
 
@@ -160,7 +160,7 @@ Hero (keep current "Deep Link to Bible Verses" but add LXX-first tagline: "Greek
 → Integration Guide (keep, expand with ET: link to LXX vs MT verse numbers)
 → Link Examples (keep)
 → FAQ (expand from 4 to 10 — lift Fedora's HTTPS/PWA gotchas, translation licensing, canon 66→82)
-→ Developer Notes (NEW — curated from docs/MAINTENANCE.md: caching bug postmortem, quick-wins backlog, signal safety)
+→ Developer Notes (NEW — curated from docs/legacy/zig-gtk/MAINTENANCE.md: caching bug postmortem, quick-wins backlog, signal safety)
 → Footer (keep)
 ```
 
@@ -210,7 +210,7 @@ du -sh /tmp/FedoraBible/data/sources/* | sort -h
 
 # Metanoia
 grep -rn "ot_source\|masoretic\|septuagint\|preferred_source" src/ mobile/
-cat docs/MAINTENANCE.md | head -n 100
+cat docs/legacy/zig-gtk/MAINTENANCE.md | head -n 100
 sqlite3 data/bible.db "SELECT version, COUNT(*) FROM verses GROUP BY version"
 sqlite3 data/bible.db "SELECT source, COUNT(*) FROM interlinear GROUP BY source"
 ```

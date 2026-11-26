@@ -43,7 +43,7 @@ mobile/models/
 # data/voices.json — those are tracked as an explicit exception below so
 # release packaging doesn't need a separate data-fetch step. Everything else
 # under data/ (raw/unused dev recordings, scraped html/txt fixtures) stays
-# ignored. See docs/MAINTENANCE.md and docs/PACKAGING.md.
+# ignored. See docs/legacy/zig-gtk/MAINTENANCE.md and docs/PACKAGING.md.
 data/*.db
 !data/bible.db
 data/*.wav

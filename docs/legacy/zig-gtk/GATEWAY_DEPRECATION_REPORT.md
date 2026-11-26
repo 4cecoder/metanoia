@@ -218,7 +218,7 @@ File(sourceVoicePath).copyTo(File(destVoicePath))
 ## Documentation Created
 
 ### 1. Migration Guide
-**File:** `/docs/GATEWAY_MIGRATION.md`  
+**File:** `/docs/legacy/zig-gtk/GATEWAY_MIGRATION.md`  
 **Content:**
 - Comprehensive migration examples
 - Architecture comparison
@@ -228,7 +228,7 @@ File(sourceVoicePath).copyTo(File(destVoicePath))
 - Support channels
 
 ### 2. Implementation Report
-**File:** `/docs/GATEWAY_DEPRECATION_REPORT.md` (this file)  
+**File:** `/docs/legacy/zig-gtk/GATEWAY_DEPRECATION_REPORT.md` (this file)  
 **Content:**
 - Detailed component inventory
 - Migration status tracking

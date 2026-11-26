@@ -104,17 +104,17 @@ search-demo/, verse-context-menu-demo/ — isolated component demos
 forensics/, scenes/, typology/, sermons/ — each an analysis report viewer
 ```
 
-Metanoia's Pages upgrade (`docs/FEDORA_AUDIT.md:7`) should mirror this: one page per study task (Browse Greek, Search, Scene Matches) rather than one page per DB table. The heavy dev onboarding lives in `docs/` — septcheck ships **4** heavy docs plus the north-star eval doc:
+Metanoia's Pages upgrade (`docs/legacy/zig-gtk/FEDORA_AUDIT.md:7`) should mirror this: one page per study task (Browse Greek, Search, Scene Matches) rather than one page per DB table. The heavy dev onboarding lives in `docs/` — septcheck ships **4** heavy docs plus the north-star eval doc:
 
 | Doc | What Metanoia should copy |
 |-----|---------------------------|
-| `docs/architecture.md` (file map + dep graph + data flow + design decisions) | Replace Metanoia's `docs/index.md:44` stub with same 3 diagrams; file map already exists in `docs/MAINTENANCE.md` but without graph. |
+| `docs/architecture.md` (file map + dep graph + data flow + design decisions) | Replace Metanoia's `docs/index.md:44` stub with same 3 diagrams; file map already exists in `docs/legacy/zig-gtk/MAINTENANCE.md` but without graph. |
 | `docs/database.md` (every table/col/index + in-memory indexes + disk cache invalidation via `db_stamp.txt` SHA) | Expand `src/bible_db.zig:129-180` comments into a real doc; document `library.db` split `src/bible_db.zig:83-127`. |
 | `docs/api_reference.md` (every endpoint params + response JSON + `simple` variant) | Document `src/bible_db.zig` `verses`/`interlinear`/`lexicon` query shapes and deep-link scheme `docs/DEEP_LINKING_GUIDE.md:294`. |
 | `docs/mcp.md` (MCP setup, tool table, transliteration guide, workflows) | New doc for `aikit/` + septcheck sidecar; transliteration guide belongs on Pages "Quick Start" alongside Zig nightly. |
-| `docs/design-north-star.md` (eval harness, scoreboard, cycle log, known-noise ordering P1→P4) | The template for Metanoia's `docs/MAINTENANCE.md` quick-wins backlog — turn prose TODOs into measured `eval_gold_pairs.py`-style scoreboard. |
+| `docs/design-north-star.md` (eval harness, scoreboard, cycle log, known-noise ordering P1→P4) | The template for Metanoia's `docs/legacy/zig-gtk/MAINTENANCE.md` quick-wins backlog — turn prose TODOs into measured `eval_gold_pairs.py`-style scoreboard. |
 
-Next.js uses `shadcn/ui` (`components/ui/{badge,button,card,dialog,input,progress,scroll-area,select}.tsx`) — keep Metanoia's GTK `src/kit/` 12-file widget lib (`kit/widget.zig`, `kit/signal.zig`, etc. `docs/KIT.md`) as the desktop analogue, but mirror the *component inventory* (badge for Strong's, progress for warm-start, dialog for confirm-bury-MT, scroll-area for dual-column).
+Next.js uses `shadcn/ui` (`components/ui/{badge,button,card,dialog,input,progress,scroll-area,select}.tsx`) — keep Metanoia's GTK `src/kit/` 12-file widget lib (`kit/widget.zig`, `kit/signal.zig`, etc. `docs/legacy/zig-gtk/KIT.md`) as the desktop analogue, but mirror the *component inventory* (badge for Strong's, progress for warm-start, dialog for confirm-bury-MT, scroll-area for dual-column).
 
 ## 4. Concrete Borrow List (Prioritized for Metanoia's Two Tracks)
 
@@ -133,7 +133,7 @@ Next.js uses `shadcn/ui` (`components/ui/{badge,button,card,dialog,input,progres
 
 ### Track C — Heavy Pages Onboarding (copy septcheck's docs + Fedora's reading polish)
 
-8. **New `docs/architecture.md` + `docs/database.md` + `docs/mcp.md`** modeled on septcheck's 3 heavy docs, content sourced from `docs/MAINTENANCE.md`, `docs/ZIG_DISCOVERIES.md`, `docs/GEMINI.md`, `docs/SIGNAL_SAFETY.md`.
+8. **New `docs/architecture.md` + `docs/database.md` + `docs/mcp.md`** modeled on septcheck's 3 heavy docs, content sourced from `docs/legacy/zig-gtk/MAINTENANCE.md`, `docs/legacy/zig-gtk/ZIG_DISCOVERIES.md`, `docs/legacy/zig-gtk/GEMINI.md`, `docs/legacy/zig-gtk/SIGNAL_SAFETY.md`.
 9. **Single-flow "Find scene matches" demo** (`design-north-star.md: One flow, progressive disclosure`) as the GH Pages hero: paste NT passage → ranked LXX scene candidates with receipts + gold-set badge + expand to per-verse Greek parallels. That's the Fedora `public/index.html` *is-the-reader* idea, but for study.
 10. **Eval scoreboard on Pages** (`eval_gold_pairs.py` → `docs/design-north-star.md:improvement cycle`) — publish typology recall 12/14, beats MRR 0.110, holdout predictions (John 8→Susanna #8, John 4→Gen 23-24 well) as living QA, not marketing.
 
@@ -146,7 +146,7 @@ Next.js uses `shadcn/ui` (`components/ui/{badge,button,card,dialog,input,progres
 ## 6. Suggested Next Edit (Still No Push Without Explicit Ask per CLAUDE.md)
 
 Phase 0 study now covers both clones. Next step is a preview branch that:
-- extends `docs/FEDORA_AUDIT.md:11` plan with this file's Track A items 1–4 (no Python dep),
+- extends `docs/legacy/zig-gtk/FEDORA_AUDIT.md:11` plan with this file's Track A items 1–4 (no Python dep),
 - drafts `index.html` IA from `FEDORA_AUDIT.md:7` but adds septcheck's `/?simple` and tool-manifest callouts,
 - opens `docs/architecture.md` stub from `septcheck/docs/architecture.md` file-map template.
 

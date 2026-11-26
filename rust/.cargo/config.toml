@@ -1,0 +1,5 @@
+[alias]
+# `cargo mh status`, `cargo mh app click "Next chapter"`, ...
+mh = "run -q -p metanoia-harness --"
+# `cargo app` launches the desktop reader
+app = "run -q -p metanoia-desktop --"

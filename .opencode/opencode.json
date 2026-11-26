@@ -10,7 +10,7 @@
       "description": "UI/UX component library source"
     }
   },
-  "instructions": ["docs/AGENTS.md"],
+  "instructions": ["docs/legacy/zig-gtk/AGENTS.md"],
   "agent": {
     "doc-writer": {
       "description": "Improves documentation files in docs/ — grammar, clarity, structure.",
