@@ -13,6 +13,7 @@
 
 pub mod bpe;
 pub mod config;
+pub mod generate;
 pub mod gguf;
 pub mod kv_cache;
 pub mod nn;
@@ -56,5 +57,6 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 pub mod audio;
+pub mod codec;
 pub mod mel;
 pub mod speaker;

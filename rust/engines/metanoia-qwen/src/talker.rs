@@ -14,7 +14,7 @@ use crate::kv_cache::KvCache;
 use crate::nn::{
     dot_f32_ggml, ggml_expf, host_f32, load_dense, load_linear, rms_norm, swiglu, Linear,
 };
-use crate::prompt::{codec_left, codec_prefill, CodecSlot, CodecSpecials};
+use crate::prompt::{codec_left, codec_prefill, inner_text_ids, CodecSlot, CodecSpecials};
 use crate::rope::{MRope, Position};
 use crate::{Error, Result};
 
@@ -94,6 +94,9 @@ pub struct TalkerWeights {
     text_fc2: Linear,
     codec_head: Linear,
     norm: Tensor,
+    /// Acoustic codec tables `code_pred.codec_embd.{g}` for code groups 1..K
+    /// (index `g - 1`). Used for decode inputs and reference-code sums.
+    acoustic_embedding: Vec<Tensor>,
     layers: Vec<TalkerLayer>,
 }
 
@@ -118,6 +121,14 @@ impl TalkerWeights {
         )?;
         let codec_head = load_linear(gguf, "talker.codec_head.weight", None, device)?;
         let norm = load_dense(gguf, "talker.output_norm.weight", device)?;
+        let mut acoustic_embedding = Vec::new();
+        for g in 0..cfg.num_code_groups.saturating_sub(1) {
+            acoustic_embedding.push(load_dense(
+                gguf,
+                &format!("code_pred.codec_embd.{g}.weight"),
+                device,
+            )?);
+        }
         let mut layers = Vec::with_capacity(cfg.num_hidden_layers as usize);
         for l in 0..cfg.num_hidden_layers {
             let p = |s: &str| format!("talker.blk.{l}.{s}");
@@ -143,6 +154,7 @@ impl TalkerWeights {
             text_fc2,
             codec_head,
             norm,
+            acoustic_embedding,
             layers,
         })
     }
@@ -159,8 +171,22 @@ pub struct PrefillEmbeds {
     pub input_embed: Tensor,
     /// `[1, hidden]` projected tts_pad, the overlay used once text runs out.
     pub tts_pad_embed: Tensor,
-    /// `[1, hidden]` trailing overlay for the first generation step (tts_pad in non-ICL mode).
+    /// `[T_trailing, hidden]` text overlay, row `t` added to the decode input after frame `t`
+    /// (`tts_pad` in non-ICL mode, a single row). Past the last row `tts_pad_embed` is used.
     pub trailing_text_hidden: Tensor,
+}
+
+/// Reference clone input for the ICL prefill (`prompt-builder.h`, `icl` branch).
+#[derive(Debug, Clone, Copy)]
+pub struct IclReference<'a> {
+    /// Chat-wrapped reference ids (`prompt::ref_prompt_ids`).
+    pub wrapped_ids: &'a [u32],
+    /// Reference codes, `[num_code_groups, frames]` group-major (`ref-codes` golden layout).
+    pub codes: &'a [u32],
+    /// Number of reference frames.
+    pub frames: usize,
+    /// Speaker x-vector `[hidden]` that replaces the codec row of the speaker slot.
+    pub speaker: &'a [f32],
 }
 
 /// Result of one forward: `(hidden, logits)`.
@@ -206,6 +232,126 @@ impl Talker {
         let w = &self.weights;
         let idx = Tensor::from_vec(ids.to_vec(), ids.len(), w.codec_embedding.device())?;
         Ok(w.codec_embedding.index_select(&idx, 0)?)
+    }
+
+    /// Acoustic-group table `group` (0-based: code group `group + 1`) for `ids`, `[n, hidden]`.
+    pub fn acoustic_embed(&self, group: usize, ids: &[u32]) -> Result<Tensor> {
+        let table = self
+            .weights
+            .acoustic_embedding
+            .get(group)
+            .ok_or_else(|| Error::Config(format!("no acoustic codec table {group}")))?;
+        let idx = Tensor::from_vec(ids.to_vec(), ids.len(), table.device())?;
+        Ok(table.index_select(&idx, 0)?)
+    }
+
+    /// ICL clone prefill (`prompt-builder.h`, `icl` branch, no instruct).
+    ///
+    /// Layout: role text (3) | codec prefill + speaker slot + codec_pad, text stream
+    /// tts_pad..tts_bos (n+1) | aligned block of `1 + frames` rows. The block's text
+    /// stream is `ref_body ++ utt_body ++ tts_eos`; its codec stream is codec_bos followed
+    /// by the 16-group sum of each reference frame. Text rows past the codec length become
+    /// `trailing_text_hidden`; a shorter text stream is padded with tts_pad.
+    pub fn build_icl_prefill(
+        &self,
+        prompt_ids: &[u32],
+        reference: &IclReference,
+        language: Option<u32>,
+        codec: &CodecSpecials,
+        text: &TextSpecials,
+    ) -> Result<PrefillEmbeds> {
+        let hidden = self.weights.cfg.hidden_size as usize;
+        let groups = self.weights.cfg.num_code_groups as usize;
+        if prompt_ids.len() <= 8 || reference.wrapped_ids.len() <= 8 {
+            return Err(Error::Config("ICL prompt too short".into()));
+        }
+        if reference.frames == 0 || reference.codes.len() != groups * reference.frames {
+            return Err(Error::Config(
+                "ICL reference codes have the wrong shape".into(),
+            ));
+        }
+        if reference.speaker.len() != hidden {
+            return Err(Error::Config(
+                "speaker embedding has the wrong length".into(),
+            ));
+        }
+        let utt = inner_text_ids(prompt_ids);
+        let rf = inner_text_ids(reference.wrapped_ids);
+        let frames = reference.frames;
+
+        let special = self.project_text(&[text.tts_bos_id, text.tts_eos_id, text.tts_pad_id])?;
+        let (bos, eos, pad) = (
+            special.narrow(0, 0, 1)?,
+            special.narrow(0, 1, 1)?,
+            special.narrow(0, 2, 1)?,
+        );
+        let device = pad.device().clone();
+        let codec_bos = self.codec_embed(&[codec.bos_id])?;
+
+        // Codec prefix: prefill slots, speaker row, codec_pad. Text: tts_pad.., tts_bos last.
+        let slots = codec_left(
+            &codec_prefill(codec, language, Some(CodecSlot::RefSpeaker)),
+            codec,
+        );
+        let n_left = slots.len();
+        let mut rows = Vec::with_capacity(n_left);
+        for slot in &slots {
+            rows.push(match slot {
+                CodecSlot::Token(id) => self.codec_embed(&[*id])?,
+                CodecSlot::RefSpeaker => {
+                    Tensor::from_slice(reference.speaker, (1, hidden), &device)?
+                }
+            });
+        }
+        let text_left = Tensor::cat(&[pad.repeat((n_left - 1, 1))?, bos.clone()], 0)?;
+        let left = (Tensor::cat(&rows, 0)? + text_left)?;
+        let role = self.project_text(&prompt_ids[0..3])?;
+
+        // Codec stream: codec_bos, then the 16-group sum for each reference frame.
+        let mut sum: Option<Tensor> = None;
+        for g in 0..groups {
+            let ids = &reference.codes[g * frames..(g + 1) * frames];
+            let part = if g == 0 {
+                self.codec_embed(ids)?
+            } else {
+                self.acoustic_embed(g - 1, ids)?
+            };
+            sum = Some(match sum {
+                None => part,
+                Some(s) => (s + part)?,
+            });
+        }
+        let codec_stream = match sum {
+            Some(s) => Tensor::cat(&[codec_bos, s], 0)?,
+            None => return Err(Error::Config("no code groups".into())),
+        };
+
+        // Text stream: projected `ref_body ++ utt_body`, then tts_eos.
+        let mut text_ids = rf.to_vec();
+        text_ids.extend_from_slice(utt);
+        let text_lens = text_ids.len() + 1;
+        let text_stream = Tensor::cat(&[self.project_text(&text_ids)?, eos], 0)?;
+        let t_icl = frames + 1;
+        let (aligned, trailing) = if text_lens >= t_icl {
+            let aligned = text_stream.narrow(0, 0, t_icl)?;
+            let trailing = if text_lens > t_icl {
+                text_stream.narrow(0, t_icl, text_lens - t_icl)?
+            } else {
+                pad.clone()
+            };
+            (aligned, trailing)
+        } else {
+            let aligned = Tensor::cat(&[text_stream, pad.repeat((t_icl - text_lens, 1))?], 0)?;
+            (aligned, pad.clone())
+        };
+        let block = (aligned + codec_stream)?;
+
+        let input_embed = Tensor::cat(&[role, left, block], 0)?;
+        Ok(PrefillEmbeds {
+            input_embed,
+            tts_pad_embed: pad,
+            trailing_text_hidden: trailing,
+        })
     }
 
     /// Input embeddings for the plain (no reference voice, no speaker) prefill.
