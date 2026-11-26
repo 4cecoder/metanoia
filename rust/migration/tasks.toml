@@ -507,14 +507,14 @@ deps = ["CONTENT.tierA"]
 id = "INS1.insights"
 title = "metanoia-insights: insights.db from journal; rings (read/breadth/depth), canon heatmap, layer/language mix, streaks, weekly recap, achievements; Stats tab redesign"
 wave = 8
-status = "todo"
+status = "active"
+owner = "INS1 insights engine"
 
 [[task]]
 id = "SYNC1.core"
 title = "metanoia-sync: op-log + HLC + LWW/add-wins/tombstones + version vectors; convergence property tests; user.db ops table + migration"
 wave = 8
-status = "active"
-owner = "SYNC1 op-log CRDT core"
+status = "done"
 
 [[task]]
 id = "SYNC2.net"

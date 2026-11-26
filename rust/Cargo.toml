@@ -35,6 +35,7 @@ metanoia-control = { path = "app/metanoia-control" }
 metanoia-jni = { path = "apps/metanoia-jni" }
 metanoia-content = { path = "tools/metanoia-content" }
 metanoia-sync = { path = "app/metanoia-sync" }
+metanoia-insights = { path = "app/metanoia-insights" }
 metanoia-qwen = { path = "engines/metanoia-qwen" }
 metanoia-tts = { path = "engines/metanoia-tts" }
 # external
