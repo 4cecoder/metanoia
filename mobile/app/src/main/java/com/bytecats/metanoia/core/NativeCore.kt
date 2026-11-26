@@ -1,0 +1,112 @@
+package com.bytecats.metanoia.core
+
+/**
+ * Receives the wake signal from the Rust core. It runs on a native worker thread,
+ * so do no UI work here. Move to a dispatcher and call [CoreHandle.poll].
+ *
+ * The JNI side calls `onWake()` by name, so R8 must keep this interface (see
+ * docs/ANDROID_RUST_BRIDGE.md, "Release build").
+ */
+fun interface WakeListener {
+    fun onWake()
+}
+
+/**
+ * JNI surface of `libmetanoia_jni.so`. The library loads on first use, not when the
+ * class is initialised, so JVM tests that never open a core never load native code.
+ *
+ * Every Rust function is in `rust/apps/metanoia-jni/src/jni_api.rs`. Logic is in Rust.
+ * The natives take and return JSON strings only.
+ */
+object NativeCore {
+    private const val LIBRARY = "metanoia_jni"
+
+    private val loaded: Boolean by lazy {
+        System.loadLibrary(LIBRARY)
+        true
+    }
+
+    /**
+     * Opens the core. [settingsJson] is the path of the settings file (the name is
+     * historical; the file holds JSON). Missing settings fall back to defaults.
+     *
+     * @throws IllegalStateException when a DB cannot be opened.
+     */
+    fun open(contentDb: String, userDb: String, settingsPath: String): CoreHandle {
+        check(loaded)
+        return CoreHandle(nativeInit(contentDb, userDb, settingsPath))
+    }
+
+    /**
+     * Finds and verifies the OBB packs for [packageName] in [obbDir] and extracts the
+     * content DB into [filesDir] when it is newer. Returns the JSON read by [AssetPacks].
+     * Never throws for a bad pack. Problems are listed in the returned JSON.
+     */
+    fun resolvePacks(obbDir: String, filesDir: String, packageName: String): String {
+        check(loaded)
+        return nativeResolvePacks(obbDir, filesDir, packageName)
+    }
+
+    @JvmStatic
+    private external fun nativeInit(contentDb: String, userDb: String, settingsJson: String): Long
+
+    @JvmStatic
+    private external fun nativeDispatch(handle: Long, actionJson: String)
+
+    @JvmStatic
+    private external fun nativeSnapshot(handle: Long): String
+
+    @JvmStatic
+    private external fun nativePoll(handle: Long): Boolean
+
+    @JvmStatic
+    private external fun nativeSetWaker(handle: Long, callback: WakeListener)
+
+    @JvmStatic
+    private external fun nativeRelease(handle: Long)
+
+    @JvmStatic
+    private external fun nativeResolvePacks(obbDir: String, filesDir: String, packageName: String): String
+
+    /**
+     * One open core. Owns a native thread and a runtime. Call [close] exactly once
+     * (or let the owning [CoreViewModel] do it). Calls after [close] throw IllegalStateException.
+     */
+    class CoreHandle internal constructor(private var handle: Long) : AutoCloseable {
+
+        /** Sends one action (JSON from [CoreAction]). Effects run on the core's workers. */
+        @Synchronized
+        fun dispatch(actionJson: String) {
+            nativeDispatch(live(), actionJson)
+        }
+
+        /** The current `State` as JSON. Parse with [CoreState.fromJson]. */
+        @Synchronized
+        fun snapshotJson(): String = nativeSnapshot(live())
+
+        /** Applies finished worker results. True when the state changed. */
+        @Synchronized
+        fun poll(): Boolean = nativePoll(live())
+
+        /** Registers the wake listener. Replaces any previous one. */
+        @Synchronized
+        fun setWaker(listener: WakeListener) {
+            nativeSetWaker(live(), listener)
+        }
+
+        @Synchronized
+        override fun close() {
+            val h = handle
+            if (h != 0L) {
+                handle = 0L
+                nativeRelease(h)
+            }
+        }
+
+        private fun live(): Long {
+            val h = handle
+            check(h != 0L) { "core handle is closed" }
+            return h
+        }
+    }
+}
