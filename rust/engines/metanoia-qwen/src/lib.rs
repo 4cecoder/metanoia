@@ -1,14 +1,45 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
+//! Pure-Rust Qwen3-TTS engine: 1:1 port of qwentts.cpp, built on candle.
+//!
+//! Modules so far (qwentts.cpp counterparts in parentheses):
+//! - [`utf8`] (`utf8.h`, portable parts)
+//! - [`bpe`] (`bpe.h`): byte-level BPE tokenizer and pre-tokenizer
+//! - [`gguf`] (`gguf-weights.h`): memory-mapped GGUF access and tensor loading
+//! - [`config`] (`talker-weights.h` and codec readers): hyperparameters
+
+pub mod bpe;
+pub mod config;
+pub mod gguf;
+pub mod utf8;
+
+pub use bpe::Tokenizer;
+pub use config::{CodePredictorConfig, CodecConfig, TalkerConfig};
+pub use gguf::{GgufFile, TensorDesc};
+
+/// Errors from GGUF parsing, config validation and tokenizer setup.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("io: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("candle: {0}")]
+    Candle(#[from] candle_core::Error),
+    #[error("gguf: missing metadata key '{0}'")]
+    MissingKey(String),
+    #[error("gguf: metadata key '{key}' has the wrong type: {reason}")]
+    WrongType { key: String, reason: String },
+    #[error("gguf: missing tensor '{0}'")]
+    MissingTensor(String),
+    #[error(
+        "gguf: tensor '{tensor}' ends at byte {end} but the file is {file_size} bytes (truncated?)"
+    )]
+    Truncated {
+        tensor: String,
+        end: u64,
+        file_size: u64,
+    },
+    #[error("tokenizer: {0}")]
+    Tokenizer(String),
+    #[error("config: {0}")]
+    Config(String),
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+pub type Result<T> = std::result::Result<T, Error>;
