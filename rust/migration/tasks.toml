@@ -181,7 +181,7 @@ accept = "mh db chapter NKJV John 3; mh scrape route Tobit; mh state reduce"
 id = "W5.desktop-tabs"
 title = "Desktop tabs/panels: Reader, Search, Notes, Study (interlinear+lexicon), Voice, Settings, Stats"
 wave = 5
-status = "todo"
+status = "done"
 deps = ["W4.desktop-shell"]
 crate = "metanoia-desktop"
 accept = "every tab reachable by label via mh app click"
@@ -315,7 +315,7 @@ accept = "cargo test -p metanoia-glass; glass_demo headed screenshot"
 id = "W5.ui-kit"
 title = "metanoia-ui: Tokyo Night Glass tokens, fonts (Inter/Literata/Noto Hebrew+Greek), components, left rail tabs"
 wave = 5
-status = "todo"
+status = "done"
 deps = ["W4.desktop-shell"]
 crate = "metanoia-ui"
 
@@ -343,8 +343,7 @@ accept = "cargo test -p metanoia-jni; cargo ndk check"
 id = "W6.desktop-glass-tabs"
 title = "Desktop: metanoia-ui kit + glass background + left-rail tabs + control server wiring"
 wave = 6
-status = "active"
-owner = "W6 desktop: glass tabs + UI kit"
+status = "done"
 deps = ["W5.state-v2", "W5.control-server", "W5.glass"]
 
 # ---- Python -> Rust (TDD against each script's real output) ----
@@ -391,3 +390,12 @@ wave = 6
 status = "todo"
 deps = ["PY2.content-db"]
 accept = "cargo deny check (advisories ok); cargo test --workspace"
+
+[[task]]
+id = "W6.control-wiring"
+title = "Wire metanoia-control into desktop (registry tree, injected clicks/keys, in-app screenshots) + offscreen kittest snapshots per tab"
+wave = 6
+status = "active"
+owner = "W6 wire control + snapshots"
+deps = ["W5.control-server", "W6.desktop-glass-tabs"]
+accept = "cargo mh app launch/ping/click/state/tree/screenshot/quit; screens/offscreen/*.png"
