@@ -179,6 +179,38 @@ fn read_codes(path: &Path) -> Vec<[u32; NUM_CODEBOOKS]> {
         .collect()
 }
 
+/// Reads `ref-codes.bin` (int32 ndims, shape `[16, T]`, float32 data, codebook-major) as frames.
+fn read_ref_codes(path: &Path) -> Vec<[u32; NUM_CODEBOOKS]> {
+    let b = std::fs::read(path).unwrap();
+    let nd = i32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize;
+    let dim = |i: usize| {
+        let o = 4 + 4 * i;
+        i32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]) as usize
+    };
+    assert_eq!(nd, 2);
+    let (k, t) = (dim(0), dim(1));
+    assert_eq!(k, NUM_CODEBOOKS, "ref codes must be [16, T]");
+    let data = &b[4 + 4 * nd..];
+    assert_eq!(data.len(), k * t * 4);
+    let val = |i: usize| {
+        f32::from_le_bytes([
+            data[4 * i],
+            data[4 * i + 1],
+            data[4 * i + 2],
+            data[4 * i + 3],
+        ])
+    };
+    (0..t)
+        .map(|ti| {
+            let mut f = [0u32; NUM_CODEBOOKS];
+            for (ki, dst) in f.iter_mut().enumerate() {
+                *dst = val(ki * t + ti) as u32;
+            }
+            f
+        })
+        .collect()
+}
+
 /// sha256 of a file via the system `shasum` (no crypto dependency in this crate).
 fn sha256_file(path: &Path) -> String {
     let out = std::process::Command::new("shasum")
@@ -209,7 +241,14 @@ fn run_golden(case: &str, write_wav: Option<&str>) {
     let load_s = load_t.elapsed().as_secs_f64();
 
     let t0 = Instant::now();
-    let samples = dec.decode(&codes).unwrap();
+    let ref_path = dir.join("ref-codes.bin");
+    let samples = if ref_path.exists() {
+        let refs = read_ref_codes(&ref_path);
+        eprintln!("[{case}] priming with {} reference frames", refs.len());
+        dec.decode_with_reference(&refs, &codes).unwrap()
+    } else {
+        dec.decode(&codes).unwrap()
+    };
     let dec_s = t0.elapsed().as_secs_f64();
     let audio_s = samples.len() as f64 / f64::from(SAMPLE_RATE);
     eprintln!(
@@ -311,5 +350,186 @@ fn golden_decode_plain() {
 #[test]
 #[ignore = "needs the tokenizer GGUF (METANOIA_MODEL_DIR)"]
 fn golden_decode_clone_jordan() {
-    run_golden("clone_jordan", None);
+    run_golden("clone_jordan", Some("qwen_clone_jordan_rust.wav"));
+}
+
+/// Compares intermediate activations with C++ dumps (`QWEN_CPP_STAGE_DIR`, raw f32 files
+/// `quant`, `preconv`, `tfm`, `up`; `preconv` and `up` are channel-major in C++).
+#[test]
+#[ignore = "needs the tokenizer GGUF and C++ stage dumps"]
+fn golden_stage_compare() {
+    let (Some(gguf_path), Ok(dir)) = (codec_gguf_path(), std::env::var("QWEN_CPP_STAGE_DIR"))
+    else {
+        eprintln!("SKIP stage compare");
+        return;
+    };
+    let codes = read_codes(&golden_dir("plain").join("codes-full.bin"));
+    let gguf = GgufFile::open(&gguf_path).unwrap();
+    let dec = CodecDecoder::load(&gguf).unwrap();
+    {
+        // Feed C++'s own pre-conv output to the Rust transformer: isolates the transformer.
+        let raw = std::fs::read(Path::new(&dir).join("preconv.f32")).unwrap();
+        let cm: Vec<f32> = raw
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .collect();
+        let (c, t) = (1024, cm.len() / 1024);
+        let mut tm = vec![0f32; cm.len()];
+        for ti in 0..t {
+            for ci in 0..c {
+                tm[ti * c + ci] = cm[ci * t + ti];
+            }
+        }
+        let trace = dec.debug_transformer(&tm, t).unwrap();
+        let names = [
+            "t_in", "t_l0", "t_l1", "t_l2", "t_l3", "t_l4", "t_l5", "t_l6", "t_l7", "tfm",
+        ];
+        for (name, got) in names.iter().zip(&trace) {
+            let raw = std::fs::read(Path::new(&dir).join(format!("{name}.f32"))).unwrap();
+            let want: Vec<f32> = raw
+                .chunks_exact(4)
+                .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                .collect();
+            let (mut sig, mut err) = (0f64, 0f64);
+            for (g, w) in got.iter().zip(&want) {
+                sig += f64::from(*w) * f64::from(*w);
+                err += f64::from(g - w) * f64::from(g - w);
+            }
+            eprintln!(
+                "[tfm|cpp-preconv {name}] rel_rms_err={:.3e}",
+                (err / sig).sqrt()
+            );
+            if *name == "t_l5" || *name == "tfm" {
+                let c = got.len() / t;
+                let rows: Vec<String> = (0..t)
+                    .map(|ti| {
+                        let n = (0..c)
+                            .filter(|ci| got[ti * c + ci] != want[ti * c + ci])
+                            .count();
+                        format!("{ti}:{n}")
+                    })
+                    .collect();
+                eprintln!("[{name}] differing channels per frame: {}", rows.join(" "));
+            }
+        }
+    }
+    {
+        // C++'s own upsample output through the Rust DAC: isolates the DAC.
+        let raw = std::fs::read(Path::new(&dir).join("up.f32")).unwrap();
+        let cm: Vec<f32> = raw
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .collect();
+        let (c, t) = (1024, cm.len() / 1024);
+        let mut tm = vec![0f32; cm.len()];
+        for ti in 0..t {
+            for ci in 0..c {
+                tm[ti * c + ci] = cm[ci * t + ti];
+            }
+        }
+        let got = dec.debug_dac(&tm, t).unwrap();
+        let ref_path = Path::new(&std::env::var("QWEN_CPP_OUTPUT_AUDIO_DIR").unwrap())
+            .join("plain/dump/output-audio.bin");
+        let rawr = std::fs::read(&ref_path).unwrap();
+        let nd = i32::from_le_bytes([rawr[0], rawr[1], rawr[2], rawr[3]]) as usize;
+        let want: Vec<f32> = rawr[4 + 4 * nd..]
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .collect();
+        let (mut sig, mut err) = (0f64, 0f64);
+        for (g, w) in got.iter().zip(&want) {
+            sig += f64::from(*w) * f64::from(*w);
+            err += f64::from(g - w) * f64::from(g - w);
+        }
+        eprintln!("[dac|cpp-up] SNR={:.2} dB", 10.0 * (sig / err).log10());
+    }
+    for (name, got) in dec.debug_stages(&codes).unwrap() {
+        let raw = std::fs::read(Path::new(&dir).join(format!("{name}.f32"))).unwrap();
+        let mut want: Vec<f32> = raw
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .collect();
+        if name == "preconv" || name == "up" {
+            let c = 1024;
+            let t = want.len() / c;
+            let src = want.clone();
+            for ti in 0..t {
+                for ci in 0..c {
+                    want[ti * c + ci] = src[ci * t + ti];
+                }
+            }
+        }
+        assert_eq!(want.len(), got.len(), "{name} length");
+        let (mut sig, mut err, mut mx) = (0f64, 0f64, 0f32);
+        for (g, w) in got.iter().zip(&want) {
+            sig += f64::from(*w) * f64::from(*w);
+            err += f64::from(g - w) * f64::from(g - w);
+            mx = mx.max((g - w).abs());
+        }
+        eprintln!(
+            "[stage {name}] rel_rms_err={:.3e} max_abs_err={mx:.3e}",
+            (err / sig).sqrt()
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs the tokenizer GGUF and C++ stage dumps"]
+fn golden_upsample_compare() {
+    let (Some(gguf_path), Ok(dir)) = (codec_gguf_path(), std::env::var("QWEN_CPP_STAGE_DIR"))
+    else {
+        return;
+    };
+    let gguf = GgufFile::open(&gguf_path).unwrap();
+    let dec = CodecDecoder::load(&gguf).unwrap();
+    let rd = |n: &str| -> Vec<f32> {
+        std::fs::read(Path::new(&dir).join(format!("{n}.f32")))
+            .unwrap()
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .collect()
+    };
+    let tfm = rd("tfm");
+    let t = tfm.len() / 1024;
+    let stages = dec.debug_upsample_block0(&tfm, t).unwrap();
+    let names = ["u_tc0", "u_dw1", "u_ln3", "u_pw1_4", "u_gelu5", "u_pw2_6"];
+    for (nm, got) in names.iter().zip(&stages) {
+        let want = rd(nm);
+        let t2 = 2 * t;
+        let c = got.len() / t2;
+        let chan_major = nm.starts_with("u_tc") || nm.starts_with("u_dw");
+        let (mut sig, mut err, mut nd) = (0f64, 0f64, 0usize);
+        for ti in 0..t2 {
+            for ci in 0..c {
+                let w = if chan_major {
+                    want[ci * t2 + ti]
+                } else {
+                    want[ti * c + ci]
+                };
+                let g = got[ti * c + ci];
+                if g != w {
+                    nd += 1;
+                }
+                sig += f64::from(w) * f64::from(w);
+                err += f64::from(g - w) * f64::from(g - w);
+            }
+        }
+        eprintln!(
+            "[block0 {nm}] rel_rms_err={:.3e} differing={nd}",
+            (err / sig.max(1e-30)).sqrt()
+        );
+    }
+    let got = dec.debug_upsample(&tfm, t).unwrap();
+    let cm = rd("up");
+    let tt = cm.len() / 1024;
+    let (mut sig, mut err) = (0f64, 0f64);
+    for ti in 0..tt {
+        for ci in 0..1024 {
+            let w = f64::from(cm[ci * tt + ti]);
+            let g = f64::from(got[ti * 1024 + ci]);
+            sig += w * w;
+            err += (g - w) * (g - w);
+        }
+    }
+    eprintln!("[upsample] rel_rms_err={:.3e}", (err / sig).sqrt());
 }

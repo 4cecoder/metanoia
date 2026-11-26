@@ -16,10 +16,12 @@
 
 use candle_core::quantized::{GgmlDType, QTensor};
 use candle_core::{DType, Device, Tensor};
+use rayon::prelude::*;
 
+use super::exact::{dot_generic_f32, matmul_f16_nt, matmul_f32_nt};
 use crate::config::{CodecConfig, CodecDecoderConfig};
 use crate::gguf::GgufFile;
-use crate::nn::Linear;
+use crate::nn::{f16_to_f32, f32_to_f16, ggml_expf, Linear};
 use crate::{Error, Result};
 
 /// Samples per code frame (12.5 Hz frames at 24 kHz).
@@ -35,6 +37,8 @@ const CONVNEXT_KERNEL: usize = 7;
 const CONVNEXT_EPS: f32 = 1e-6;
 /// Denominator guard of SnakeBeta's inverse beta (`1 / (exp(beta) + 1e-9)`).
 const SNAKE_BETA_EPS: f32 = 1e-9;
+/// Default buffered-decode chunk: 24 s at 12.5 frames/s.
+const DEFAULT_CHUNK_FRAMES: usize = 300;
 /// Number of upsampling blocks (each 2x) before the DAC stack.
 const UPSAMPLE_BLOCKS: usize = 2;
 /// Upsampling factor of each upsample block.
@@ -169,11 +173,26 @@ fn layer_norm_rows(x: &[f32], c: usize, gain: &[f32], bias: &[f32], eps: f32) ->
     out
 }
 
-/// Exact tanh-approximated GELU, as ggml's `gelu`.
+/// Rounds an f32 to the nearest f16 (ties to even) and back, as the hardware `__fp16` cast.
+#[inline]
+fn round_f16(x: f32) -> f32 {
+    f16_to_f32(f32_to_f16(x))
+}
+
+/// GELU as ggml's CPU backend evaluates it (`GGML_GELU_FP16`): the input is rounded to f16,
+/// the tanh-approximated GELU of that value is rounded to f16 again (a 64K-entry table),
+/// saturating to 0 below -10 and to `x` above 10.
 fn gelu(x: f32) -> f32 {
     const SQRT_2_OVER_PI: f32 = 0.797_884_6;
     const COEF_A: f32 = 0.044_715;
-    0.5 * x * (1.0 + (SQRT_2_OVER_PI * x * (1.0 + COEF_A * x * x)).tanh())
+    if x <= -10.0 {
+        return 0.0;
+    }
+    if x >= 10.0 {
+        return x;
+    }
+    let v = round_f16(x);
+    round_f16(0.5 * v * (1.0 + (SQRT_2_OVER_PI * v * (1.0 + COEF_A * v * v)).tanh()))
 }
 
 /// SiLU, `x / (1 + exp(-x))`.
@@ -305,6 +324,243 @@ pub fn snake(x: &[f32], c: usize, a: &[f32], inv_b: &[f32]) -> Result<Frames> {
         .collect())
 }
 
+/// Rows processed per GEMM call (bounds the im2col scratch).
+const ROW_CHUNK: usize = 4096;
+
+/// Rounds every element to f16 precision (ggml's `im2col` writes F16 activations).
+fn round_f16_vec(x: &[f32]) -> Vec<f32> {
+    x.par_iter().map(|v| round_f16(*v)).collect()
+}
+
+/// `a [m, k] x w^T` with `w` stored `[n, k]`; returns `[m, n]` row-major (candle gemm, threaded).
+fn matmul_nt(a: Vec<f32>, m: usize, k: usize, w: &Tensor) -> Result<Frames> {
+    let at = Tensor::from_vec(a, (m, k), &Device::Cpu)?;
+    let y = at.matmul(&w.t()?)?;
+    Ok(y.flatten_all()?.to_vec1::<f32>()?)
+}
+
+/// Adds a per-channel bias in parallel.
+fn add_bias_par(x: &mut [f32], c: usize, bias: &[f32]) {
+    let rows = (8192 / c).max(1);
+    x.par_chunks_mut(c * rows)
+        .for_each(|blk| add_bias(blk, c, bias));
+}
+
+/// Causal Conv1d (stride 1) as ggml runs it: F16 weights and F16 im2col activations,
+/// f32 accumulation (GEMM over `[k * ic]`), bias added afterwards.
+#[derive(Debug)]
+struct ConvF16 {
+    /// `[oc, k * ic]`, tap-major within a row, F16-rounded.
+    w: Tensor,
+    /// Channel-major host copy of the weights, kept only for the bit-exact path.
+    w_flat: Option<Vec<f32>>,
+    bias: Vec<f32>,
+    ic: usize,
+    oc: usize,
+    k: usize,
+    dilation: usize,
+}
+
+impl ConvF16 {
+    /// `w` is PyTorch `[oc, ic, k]`.
+    fn new(
+        w: &[f32],
+        oc: usize,
+        ic: usize,
+        k: usize,
+        dilation: usize,
+        bias: Vec<f32>,
+        exact: bool,
+    ) -> Result<Self> {
+        if w.len() != oc * ic * k || bias.len() != oc {
+            return Err(Error::Config(format!(
+                "conv weight of length {} is not [{oc}, {ic}, {k}]",
+                w.len()
+            )));
+        }
+        let mut p = vec![0f32; oc * k * ic];
+        for o in 0..oc {
+            for i in 0..ic {
+                for j in 0..k {
+                    p[(o * k + j) * ic + i] = round_f16(w[(o * ic + i) * k + j]);
+                }
+            }
+        }
+        Ok(Self {
+            w: Tensor::from_vec(p.clone(), (oc, k * ic), &Device::Cpu)?,
+            // ggml's im2col row order is channel-major (`ic * k + tap`): PyTorch's own layout.
+            w_flat: exact.then(|| w.iter().map(|v| round_f16(*v)).collect()),
+            bias,
+            ic,
+            oc,
+            k,
+            dilation,
+        })
+    }
+
+    fn forward(&self, x: &[f32], t: usize) -> Result<Frames> {
+        dims_check(x.len(), t, self.ic)?;
+        let (ic, k, d) = (self.ic, self.k, self.dilation);
+        let pad = (k - 1) * d;
+        let xr = round_f16_vec(x);
+        let mut out = Vec::with_capacity(t * self.oc);
+        // The bit-exact path depends on the whole product's row count: one chunk.
+        let chunk = if self.w_flat.is_some() { t } else { ROW_CHUNK };
+        for n0 in (0..t).step_by(chunk) {
+            let n1 = (n0 + chunk).min(t);
+            let rows = n1 - n0;
+            let col = if self.w_flat.is_some() {
+                let mut col = vec![0f32; rows * k * ic];
+                col.par_chunks_mut(k * ic).enumerate().for_each(|(r, row)| {
+                    let n = n0 + r;
+                    for j in 0..k {
+                        let src = n + j * d;
+                        if src >= pad {
+                            let s = src - pad;
+                            for i in 0..ic {
+                                row[i * k + j] = xr[s * ic + i];
+                            }
+                        }
+                    }
+                });
+                col
+            } else if k == 1 {
+                xr[n0 * ic..n1 * ic].to_vec()
+            } else {
+                let mut col = vec![0f32; rows * k * ic];
+                col.par_chunks_mut(k * ic).enumerate().for_each(|(r, row)| {
+                    let n = n0 + r;
+                    for j in 0..k {
+                        let src = n + j * d;
+                        if src >= pad {
+                            let s = src - pad;
+                            row[j * ic..(j + 1) * ic].copy_from_slice(&xr[s * ic..(s + 1) * ic]);
+                        }
+                    }
+                });
+                col
+            };
+            let mut y = match &self.w_flat {
+                Some(wf) => matmul_f16_nt(&col, rows, k * ic, wf, self.oc),
+                None => matmul_nt(col, rows, k * ic, &self.w)?,
+            };
+            add_bias_par(&mut y, self.oc, &self.bias);
+            out.extend_from_slice(&y);
+        }
+        Ok(out)
+    }
+}
+
+/// Causal ConvTranspose1d as ggml runs it: f32 GEMM into `[k * oc]` columns, col2im
+/// overlap-add, right trim, then bias.
+#[derive(Debug)]
+struct TConv {
+    /// `[k * oc, ic]`, row `j * oc + o`.
+    w: Tensor,
+    /// Host copy of `w`, kept only for the bit-exact path.
+    w_flat: Option<Vec<f32>>,
+    bias: Vec<f32>,
+    ic: usize,
+    oc: usize,
+    k: usize,
+    stride: usize,
+    trim: usize,
+}
+
+impl TConv {
+    /// `w` is PyTorch `[ic, oc, k]`.
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        w: &[f32],
+        ic: usize,
+        oc: usize,
+        k: usize,
+        stride: usize,
+        trim: usize,
+        bias: Vec<f32>,
+        exact: bool,
+    ) -> Result<Self> {
+        if w.len() != ic * oc * k || bias.len() != oc || stride == 0 || k < stride || trim > k {
+            return Err(Error::Config(format!(
+                "transposed conv weight of length {} is not [{ic}, {oc}, {k}]",
+                w.len()
+            )));
+        }
+        let mut p = vec![0f32; k * oc * ic];
+        for i in 0..ic {
+            for o in 0..oc {
+                for j in 0..k {
+                    p[(j * oc + o) * ic + i] = w[(i * oc + o) * k + j];
+                }
+            }
+        }
+        Ok(Self {
+            w: Tensor::from_vec(p.clone(), (k * oc, ic), &Device::Cpu)?,
+            w_flat: exact.then_some(p),
+            bias,
+            ic,
+            oc,
+            k,
+            stride,
+            trim,
+        })
+    }
+
+    fn forward(&self, x: &[f32], t: usize) -> Result<Frames> {
+        dims_check(x.len(), t, self.ic)?;
+        let (ic, oc, k, stride) = (self.ic, self.oc, self.k, self.stride);
+        let keep = (t - 1) * stride + k - self.trim;
+        let mut out = vec![0f32; keep * oc];
+        let frames = if self.w_flat.is_some() {
+            t
+        } else {
+            (ROW_CHUNK / 2).max(1)
+        };
+        for n0 in (0..t).step_by(frames) {
+            let n1 = (n0 + frames).min(t);
+            let col = match &self.w_flat {
+                Some(wf) => matmul_f32_nt(&x[n0 * ic..n1 * ic], n1 - n0, ic, wf, k * oc),
+                None => matmul_nt(x[n0 * ic..n1 * ic].to_vec(), n1 - n0, ic, &self.w)?,
+            };
+            let r0 = n0 * stride;
+            let r1 = keep.min((n1 - 1) * stride + k);
+            if r0 >= r1 {
+                continue;
+            }
+            out[r0 * oc..r1 * oc]
+                .par_chunks_mut(oc)
+                .enumerate()
+                .for_each(|(idx, row)| {
+                    let r = r0 + idx;
+                    let nmax = (r / stride).min(n1 - 1);
+                    let nmin = if r >= k { (r - k) / stride + 1 } else { 0 }.max(n0);
+                    for n in nmin..=nmax {
+                        let j = r - n * stride;
+                        let base = (n - n0) * k * oc + j * oc;
+                        for (d, s) in row.iter_mut().zip(&col[base..base + oc]) {
+                            *d += s;
+                        }
+                    }
+                });
+        }
+        add_bias_par(&mut out, oc, &self.bias);
+        Ok(out)
+    }
+}
+
+/// SnakeBeta in place, parallel over rows.
+fn snake_inplace(x: &mut [f32], c: usize, p: &SnakeParams) {
+    let rows = (8192 / c).max(1);
+    x.par_chunks_mut(c * rows).for_each(|blk| {
+        for row in blk.chunks_exact_mut(c) {
+            for (v, (ai, bi)) in row.iter_mut().zip(p.a.iter().zip(&p.inv_b)) {
+                let s = (ai * *v).sin();
+                *v += s * s * bi;
+            }
+        }
+    });
+}
+
 /// Folded SnakeBeta parameters, computed once at load time.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SnakeParams {
@@ -366,15 +622,16 @@ struct Quantizer {
     num_semantic: usize,
     sem_codebooks: Vec<Vec<f32>>,
     aco_codebooks: Vec<Vec<f32>>,
-    sem_proj: Linear,
-    aco_proj: Linear,
+    /// `[hidden, dim]` projection weights (F32 in the GGUF).
+    sem_proj: Vec<f32>,
+    aco_proj: Vec<f32>,
 }
 
 impl Quantizer {
     /// `codes` is `[t, 16]` frame-major. Returns `[t, hidden]`.
     fn decode(&self, codes: &[[u32; NUM_CODEBOOKS]], hidden: usize) -> Result<Frames> {
         let t = codes.len();
-        let group = |books: &[Vec<f32>], first: usize, proj: &Linear| -> Result<Frames> {
+        let group = |books: &[Vec<f32>], first: usize, proj: &[f32]| -> Result<Frames> {
             let mut sum = vec![0f32; t * self.dim];
             for (k, book) in books.iter().enumerate() {
                 for (n, frame) in codes.iter().enumerate() {
@@ -391,7 +648,7 @@ impl Quantizer {
                     }
                 }
             }
-            linear(proj, &sum, t)
+            Ok(matmul_f32_nt(&sum, t, self.dim, proj, hidden))
         };
         let sem = group(&self.sem_codebooks, 0, &self.sem_proj)?;
         let aco = group(&self.aco_codebooks, self.num_semantic, &self.aco_proj)?;
@@ -436,29 +693,39 @@ struct Transformer {
     output_bias: Vec<f32>,
 }
 
-/// NEOX-style rotary embedding applied in place to `[t, heads * head_dim]`, position = frame index.
+/// NEOX rotary embedding applied in place to `[t, heads * head_dim]`, position = frame index.
+/// Same arithmetic as ggml `rope_cache_init` + `rotate_pairs`: the angle of pair `i` is the
+/// running f32 product `pos * theta_scale^i`, `cosf`/`sinf` of it, fused rotation.
 fn rope_neox(x: &mut [f32], t: usize, heads: usize, head_dim: usize, theta: f32) {
     let half = head_dim / 2;
     let d = heads * head_dim;
-    let freqs: Vec<f32> = (0..half)
-        .map(|i| theta.powf(-((2 * i) as f32) / head_dim as f32))
-        .collect();
+    let theta_scale = theta.powf(-2.0 / head_dim as f32);
     for n in 0..t {
+        let mut ang = n as f32;
+        let cs: Vec<(f32, f32)> = (0..half)
+            .map(|_| {
+                let (s, c) = (ang.sin(), ang.cos());
+                ang *= theta_scale;
+                (c, s)
+            })
+            .collect();
         for h in 0..heads {
             let base = n * d + h * head_dim;
-            for (i, f) in freqs.iter().enumerate() {
-                let ang = n as f32 * f;
-                let (s, c) = ang.sin_cos();
+            for (i, (c, s)) in cs.iter().enumerate() {
                 let x0 = x[base + i];
                 let x1 = x[base + i + half];
-                x[base + i] = x0 * c - x1 * s;
-                x[base + i + half] = x0 * s + x1 * c;
+                x[base + i] = x0.mul_add(*c, -(x1 * s));
+                x[base + i + half] = x0.mul_add(*s, x1 * c);
             }
         }
     }
 }
 
-/// Causal attention over a sliding window of `window` frames (keys `q - window + 1 ..= q`).
+/// Causal attention over a sliding window of `window` frames (keys `q - window + 1 ..= q`),
+/// with ggml's accumulation order. Scores are `mul_mat(K, Q)` over `head_dim` and the value
+/// sum is `mul_mat(V^T, softmax)` over all `t` keys, each a `ggml_vec_dot_f32`. The softmax
+/// follows `ggml_soft_max_ext`
+/// (`ggml_v_expf`, four-wide chunked f64 sum, multiply by the reciprocal).
 fn attention(
     q: &[f32],
     k: &[f32],
@@ -471,36 +738,67 @@ fn attention(
     let d = heads * head_dim;
     let scale = 1.0 / (head_dim as f32).sqrt();
     let mut out = vec![0f32; t * d];
-    for h in 0..heads {
-        for tq in 0..t {
-            let lo = (tq + 1).saturating_sub(window);
+    out.par_chunks_mut(d).enumerate().for_each(|(tq, orow)| {
+        let lo = (tq + 1).saturating_sub(window);
+        let mut vcol = vec![0f32; t];
+        let mut p = vec![0f32; t];
+        for h in 0..heads {
             let qrow = &q[tq * d + h * head_dim..tq * d + (h + 1) * head_dim];
-            let mut scores: Vec<f32> = (lo..=tq)
-                .map(|tk| dot(qrow, &k[tk * d + h * head_dim..tk * d + (h + 1) * head_dim]) * scale)
-                .collect();
-            let max = scores.iter().fold(f32::NEG_INFINITY, |m, s| m.max(*s));
-            let mut sum = 0f32;
-            for s in scores.iter_mut() {
-                *s = (*s - max).exp();
-                sum += *s;
+            p.iter_mut().for_each(|x| *x = 0.0);
+            for tk in lo..=tq {
+                let krow = &k[tk * d + h * head_dim..tk * d + (h + 1) * head_dim];
+                p[tk] = dot_generic_f32(qrow, krow) * scale;
             }
-            let orow = &mut out[tq * d + h * head_dim..tq * d + (h + 1) * head_dim];
-            for (idx, tk) in (lo..=tq).enumerate() {
-                let p = scores[idx] / sum;
-                let vrow = &v[tk * d + h * head_dim..tk * d + (h + 1) * head_dim];
-                for (o, vv) in orow.iter_mut().zip(vrow) {
-                    *o += p * vv;
+            let max = p[lo..=tq].iter().fold(f32::NEG_INFINITY, |m, s| m.max(*s));
+            for s in p[lo..=tq].iter_mut() {
+                *s = ggml_expf(*s - max);
+            }
+            let mut sum = 0f64;
+            for c in (0..=tq).step_by(4) {
+                let at = |i: usize| if i >= lo && i <= tq { p[i] } else { 0.0 };
+                sum += f64::from((at(c) + at(c + 1)) + (at(c + 2) + at(c + 3)));
+            }
+            let inv = (1.0f64 / sum) as f32;
+            for s in p[lo..=tq].iter_mut() {
+                *s *= inv;
+            }
+            for (dd, o) in orow[h * head_dim..(h + 1) * head_dim]
+                .iter_mut()
+                .enumerate()
+            {
+                for (tk, vc) in vcol.iter_mut().enumerate() {
+                    *vc = if tk >= lo && tk <= tq {
+                        v[tk * d + h * head_dim + dd]
+                    } else {
+                        0.0
+                    };
                 }
+                // Masked keys carry probability 0 and add nothing; zero-fill keeps lane order.
+                let pr: &[f32] = &p;
+                *o = dot_generic_f32(&vcol, pr);
             }
         }
-    }
+    });
     out
 }
 
 impl Transformer {
     fn forward(&self, x: &[f32], t: usize) -> Result<Frames> {
+        self.forward_traced(x, t, None)
+    }
+
+    /// Forward pass; when `trace` is set, the input projection and every layer output are pushed.
+    fn forward_traced(
+        &self,
+        x: &[f32],
+        t: usize,
+        mut trace: Option<&mut Vec<Frames>>,
+    ) -> Result<Frames> {
         let mut h = linear(&self.input_proj, x, t)?;
         add_bias(&mut h, self.hidden, &self.input_bias);
+        if let Some(tr) = trace.as_deref_mut() {
+            tr.push(h.clone());
+        }
         for layer in &self.layers {
             let ln1 = rms_norm_rows(&h, self.hidden, &layer.input_norm, self.eps);
             let mut q = linear(&layer.q, &ln1, t)?;
@@ -535,6 +833,9 @@ impl Transformer {
             for (hv, mv) in h.iter_mut().zip(&m) {
                 *hv += mv;
             }
+            if let Some(tr) = trace.as_deref_mut() {
+                tr.push(h.clone());
+            }
         }
         let h = rms_norm_rows(&h, self.hidden, &self.norm, self.eps);
         let mut y = linear(&self.output_proj, &h, t)?;
@@ -559,30 +860,51 @@ struct ConvNext {
 
 impl ConvNext {
     fn forward(&self, x: &[f32], t: usize, c: usize) -> Result<Frames> {
-        // Depthwise conv: each channel is its own 1-in 1-out conv with k=7.
+        self.forward_traced(x, t, c, None)
+    }
+
+    fn forward_traced(
+        &self,
+        x: &[f32],
+        t: usize,
+        c: usize,
+        mut trace: Option<&mut Vec<Frames>>,
+    ) -> Result<Frames> {
+        let mut tap = |v: &[f32]| {
+            if let Some(tr) = trace.as_deref_mut() {
+                tr.push(v.to_vec());
+            }
+        };
+        // Depthwise conv (ggml: F16 weights, F16 im2col activations, f32 accumulation).
+        let xr = round_f16_vec(x);
         let mut y = vec![0f32; t * c];
         let pad = CONVNEXT_KERNEL - 1;
-        for ch in 0..c {
-            let w = &self.dw_w[ch * CONVNEXT_KERNEL..(ch + 1) * CONVNEXT_KERNEL];
-            for n in 0..t {
-                let mut acc = self.dw_b[ch];
+        y.par_chunks_mut(c).enumerate().for_each(|(n, row)| {
+            for (ch, yv) in row.iter_mut().enumerate() {
+                let w = &self.dw_w[ch * CONVNEXT_KERNEL..(ch + 1) * CONVNEXT_KERNEL];
+                // ggml sums the seven f32 products in f64 (`ggml_vec_dot_f16` leftovers).
+                let mut acc = 0f64;
                 for (j, wj) in w.iter().enumerate() {
-                    let src = n as isize + j as isize - pad as isize;
-                    if src >= 0 {
-                        acc += wj * x[src as usize * c + ch];
+                    if n + j >= pad {
+                        acc += f64::from(wj * xr[(n + j - pad) * c + ch]);
                     }
                 }
-                y[n * c + ch] = acc;
+                *yv = acc as f32 + self.dw_b[ch];
             }
-        }
+        });
+        tap(&y);
         let y = layer_norm_rows(&y, c, &self.norm_w, &self.norm_b, CONVNEXT_EPS);
+        tap(&y);
         let mut y = linear(&self.pw1, &y, t)?;
         add_bias(&mut y, self.pw1_b.len(), &self.pw1_b);
+        tap(&y);
         for v in y.iter_mut() {
             *v = gelu(*v);
         }
+        tap(&y);
         let mut y = linear(&self.pw2, &y, t)?;
         add_bias(&mut y, c, &self.pw2_b);
+        tap(&y);
         for row in y.chunks_exact_mut(c) {
             for (v, g) in row.iter_mut().zip(&self.gamma) {
                 *v *= g;
@@ -599,35 +921,28 @@ impl ConvNext {
 #[derive(Debug)]
 struct ResUnit {
     act1: SnakeParams,
-    conv1_w: Vec<f32>,
-    conv1_b: Vec<f32>,
+    conv1: ConvF16,
     act2: SnakeParams,
-    conv2_w: Vec<f32>,
-    conv2_b: Vec<f32>,
-    dilation: usize,
+    conv2: ConvF16,
 }
 
 /// One DAC upsampling block: snake, causal transposed conv, three residual units.
 #[derive(Debug)]
 struct DacBlock {
     snake: SnakeParams,
-    tconv_w: Vec<f32>,
-    tconv_b: Vec<f32>,
+    tconv: TConv,
     in_ch: usize,
     out_ch: usize,
-    stride: usize,
     res: Vec<ResUnit>,
 }
 
 /// DAC acoustic decoder.
 #[derive(Debug)]
 struct Dac {
-    pre_w: Vec<f32>,
-    pre_b: Vec<f32>,
+    pre: ConvF16,
     blocks: Vec<DacBlock>,
     snake_post: SnakeParams,
-    post_w: Vec<f32>,
-    post_b: Vec<f32>,
+    post: ConvF16,
 }
 
 /// Full codec decoder: codes `[T, 16]` to `T * 1920` samples at 24 kHz.
@@ -635,10 +950,9 @@ struct Dac {
 pub struct CodecDecoder {
     cfg: CodecDecoderConfig,
     quantizer: Quantizer,
-    pre_conv_w: Vec<f32>,
-    pre_conv_b: Vec<f32>,
+    pre_conv: ConvF16,
     transformer: Transformer,
-    upsample_tconv: Vec<(Vec<f32>, Vec<f32>)>,
+    upsample_tconv: Vec<TConv>,
     upsample_convnext: Vec<ConvNext>,
     dac: Dac,
 }
@@ -679,8 +993,8 @@ impl CodecDecoder {
             num_semantic: num_sem,
             sem_codebooks: quant_books("tok_dec.vq_first", num_sem)?,
             aco_codebooks: quant_books("tok_dec.vq_rest", num_aco)?,
-            sem_proj: load_linear_2d(gguf, "tok_dec.vq_first.output_proj.weight")?,
-            aco_proj: load_linear_2d(gguf, "tok_dec.vq_rest.output_proj.weight")?,
+            sem_proj: f32_tensor(gguf, "tok_dec.vq_first.output_proj.weight", hidden * dim)?,
+            aco_proj: f32_tensor(gguf, "tok_dec.vq_rest.output_proj.weight", hidden * dim)?,
         };
 
         let hid = cfg.hidden_size as usize;
@@ -690,8 +1004,15 @@ impl CodecDecoder {
         if cfg.num_key_value_heads as usize != heads {
             return Err(Error::Config("codec transformer expects no GQA".into()));
         }
-        let pre_conv_w = f32_tensor(gguf, "tok_dec.pre_conv.weight", hidden * 3 * latent)?;
-        let pre_conv_b = f32_tensor(gguf, "tok_dec.pre_conv.bias", latent)?;
+        let pre_conv = ConvF16::new(
+            &f32_tensor(gguf, "tok_dec.pre_conv.weight", hidden * 3 * latent)?,
+            latent,
+            hidden,
+            3,
+            1,
+            f32_tensor(gguf, "tok_dec.pre_conv.bias", latent)?,
+            true,
+        )?;
 
         let mut layers = Vec::with_capacity(cfg.num_hidden_layers as usize);
         for l in 0..cfg.num_hidden_layers as usize {
@@ -730,20 +1051,29 @@ impl CodecDecoder {
         let mut upsample_convnext = Vec::with_capacity(UPSAMPLE_BLOCKS);
         for i in 0..UPSAMPLE_BLOCKS {
             let p = format!("tok_dec.upsample.{i}");
-            upsample_tconv.push((
-                f32_tensor(
+            upsample_tconv.push(TConv::new(
+                &f32_tensor(
                     gguf,
                     &format!("{p}.conv.weight"),
                     latent * latent * UPSAMPLE_RATIO,
                 )?,
+                latent,
+                latent,
+                UPSAMPLE_RATIO,
+                UPSAMPLE_RATIO,
+                0,
                 f32_tensor(gguf, &format!("{p}.conv.bias"), latent)?,
-            ));
+                true,
+            )?);
             upsample_convnext.push(ConvNext {
                 dw_w: f32_tensor(
                     gguf,
                     &format!("{p}.dwconv.weight"),
                     latent * CONVNEXT_KERNEL,
-                )?,
+                )?
+                .into_iter()
+                .map(round_f16)
+                .collect(),
                 dw_b: f32_tensor(gguf, &format!("{p}.dwconv.bias"), latent)?,
                 norm_w: f32_tensor(gguf, &format!("{p}.norm.weight"), latent)?,
                 norm_b: f32_tensor(gguf, &format!("{p}.norm.bias"), latent)?,
@@ -756,12 +1086,19 @@ impl CodecDecoder {
         }
 
         let ch = DAC_CHANNELS;
-        let dac_pre_w = f32_tensor(
-            gguf,
-            "tok_dec.dec.0.conv.weight",
-            ch[0] * latent * CONVNEXT_KERNEL,
+        let dac_pre = ConvF16::new(
+            &f32_tensor(
+                gguf,
+                "tok_dec.dec.0.conv.weight",
+                ch[0] * latent * CONVNEXT_KERNEL,
+            )?,
+            ch[0],
+            latent,
+            CONVNEXT_KERNEL,
+            1,
+            f32_tensor(gguf, "tok_dec.dec.0.conv.bias", ch[0])?,
+            false,
         )?;
-        let dac_pre_b = f32_tensor(gguf, "tok_dec.dec.0.conv.bias", ch[0])?;
         let mut blocks = Vec::with_capacity(DAC_STRIDES.len());
         for (i, &stride) in DAC_STRIDES.iter().enumerate() {
             let in_ch = ch[i];
@@ -773,42 +1110,67 @@ impl CodecDecoder {
                 let rp = format!("{p}.res.{r}");
                 res.push(ResUnit {
                     act1: load_snake(gguf, &format!("{rp}.act1"), out_ch)?,
-                    conv1_w: f32_tensor(
-                        gguf,
-                        &format!("{rp}.conv1.weight"),
-                        out_ch * out_ch * CONVNEXT_KERNEL,
+                    conv1: ConvF16::new(
+                        &f32_tensor(
+                            gguf,
+                            &format!("{rp}.conv1.weight"),
+                            out_ch * out_ch * CONVNEXT_KERNEL,
+                        )?,
+                        out_ch,
+                        out_ch,
+                        CONVNEXT_KERNEL,
+                        dilation,
+                        f32_tensor(gguf, &format!("{rp}.conv1.bias"), out_ch)?,
+                        false,
                     )?,
-                    conv1_b: f32_tensor(gguf, &format!("{rp}.conv1.bias"), out_ch)?,
                     act2: load_snake(gguf, &format!("{rp}.act2"), out_ch)?,
-                    conv2_w: f32_tensor(gguf, &format!("{rp}.conv2.weight"), out_ch * out_ch)?,
-                    conv2_b: f32_tensor(gguf, &format!("{rp}.conv2.bias"), out_ch)?,
-                    dilation,
+                    conv2: ConvF16::new(
+                        &f32_tensor(gguf, &format!("{rp}.conv2.weight"), out_ch * out_ch)?,
+                        out_ch,
+                        out_ch,
+                        1,
+                        1,
+                        f32_tensor(gguf, &format!("{rp}.conv2.bias"), out_ch)?,
+                        false,
+                    )?,
                 });
             }
             blocks.push(DacBlock {
                 snake: load_snake(gguf, &format!("{p}.snake"), in_ch)?,
-                tconv_w: f32_tensor(gguf, &format!("{p}.conv_t.weight"), in_ch * out_ch * kernel)?,
-                tconv_b: f32_tensor(gguf, &format!("{p}.conv_t.bias"), out_ch)?,
+                tconv: TConv::new(
+                    &f32_tensor(gguf, &format!("{p}.conv_t.weight"), in_ch * out_ch * kernel)?,
+                    in_ch,
+                    out_ch,
+                    kernel,
+                    stride,
+                    kernel - stride,
+                    f32_tensor(gguf, &format!("{p}.conv_t.bias"), out_ch)?,
+                    false,
+                )?,
                 in_ch,
                 out_ch,
-                stride,
                 res,
             });
         }
         let dac = Dac {
-            pre_w: dac_pre_w,
-            pre_b: dac_pre_b,
+            pre: dac_pre,
             blocks,
             snake_post: load_snake(gguf, "tok_dec.dec.5.snake", ch[4])?,
-            post_w: f32_tensor(gguf, "tok_dec.dec.6.conv.weight", ch[4] * CONVNEXT_KERNEL)?,
-            post_b: f32_tensor(gguf, "tok_dec.dec.6.conv.bias", 1)?,
+            post: ConvF16::new(
+                &f32_tensor(gguf, "tok_dec.dec.6.conv.weight", ch[4] * CONVNEXT_KERNEL)?,
+                1,
+                ch[4],
+                CONVNEXT_KERNEL,
+                1,
+                f32_tensor(gguf, "tok_dec.dec.6.conv.bias", 1)?,
+                false,
+            )?,
         };
 
         Ok(Self {
             cfg,
             quantizer,
-            pre_conv_w,
-            pre_conv_b,
+            pre_conv,
             transformer,
             upsample_tconv,
             upsample_convnext,
@@ -821,8 +1183,9 @@ impl CodecDecoder {
         &self.cfg
     }
 
-    /// Decodes `codes` (frame-major, `T` rows of 16 codebook ids) to `T * 1920` samples in [-1, 1].
-    pub fn decode(&self, codes: &[[u32; NUM_CODEBOOKS]]) -> Result<Vec<f32>> {
+    /// One-shot decode of `codes` (frame-major, `T` rows of 16 codebook ids) to `T * 1920`
+    /// samples in [-1, 1]: `pipeline_codec_decode` of qwentts.cpp.
+    pub fn decode_offline(&self, codes: &[[u32; NUM_CODEBOOKS]]) -> Result<Vec<f32>> {
         let t0 = codes.len();
         if t0 == 0 {
             return Err(Error::Config("cannot decode zero frames".into()));
@@ -832,96 +1195,18 @@ impl CodecDecoder {
 
         // RVQ -> pre-conv (causal k=3, hidden -> latent) -> transformer.
         let q = self.quantizer.decode(codes, hidden)?;
-        let mut h = causal_conv1d(
-            &q,
-            t0,
-            hidden,
-            &self.pre_conv_w,
-            latent,
-            3,
-            1,
-            Some(&self.pre_conv_b),
-        )?;
+        let mut h = self.pre_conv.forward(&q, t0)?;
         h = self.transformer.forward(&h, t0)?;
         let mut t = t0;
 
         // Upsampling: 2 x (causal transposed conv k=2 s=2, ConvNeXt).
-        for (i, (w, b)) in self.upsample_tconv.iter().enumerate() {
-            h = conv_transpose1d(
-                &h,
-                t,
-                latent,
-                w,
-                latent,
-                UPSAMPLE_RATIO,
-                UPSAMPLE_RATIO,
-                0,
-                b,
-            )?;
+        for (tc, cn) in self.upsample_tconv.iter().zip(&self.upsample_convnext) {
+            h = tc.forward(&h, t)?;
             t *= UPSAMPLE_RATIO;
-            h = self.upsample_convnext[i].forward(&h, t, latent)?;
+            h = cn.forward(&h, t, latent)?;
         }
 
-        // DAC decoder.
-        let dac = &self.dac;
-        let ch = DAC_CHANNELS;
-        h = causal_conv1d(
-            &h,
-            t,
-            latent,
-            &dac.pre_w,
-            ch[0],
-            CONVNEXT_KERNEL,
-            1,
-            Some(&dac.pre_b),
-        )?;
-        for blk in &dac.blocks {
-            h = snake(&h, blk.in_ch, &blk.snake.a, &blk.snake.inv_b)?;
-            let kernel = 2 * blk.stride;
-            let trim = kernel - blk.stride;
-            h = conv_transpose1d(
-                &h,
-                t,
-                blk.in_ch,
-                &blk.tconv_w,
-                blk.out_ch,
-                kernel,
-                blk.stride,
-                trim,
-                &blk.tconv_b,
-            )?;
-            t *= blk.stride;
-            for ru in &blk.res {
-                let c = blk.out_ch;
-                let skip = h.clone();
-                let a = snake(&h, c, &ru.act1.a, &ru.act1.inv_b)?;
-                let a = causal_conv1d(
-                    &a,
-                    t,
-                    c,
-                    &ru.conv1_w,
-                    c,
-                    CONVNEXT_KERNEL,
-                    ru.dilation,
-                    Some(&ru.conv1_b),
-                )?;
-                let a = snake(&a, c, &ru.act2.a, &ru.act2.inv_b)?;
-                let a = causal_conv1d(&a, t, c, &ru.conv2_w, c, 1, 1, Some(&ru.conv2_b))?;
-                h = skip.iter().zip(&a).map(|(s, v)| s + v).collect();
-            }
-        }
-        let c_last = ch[4];
-        h = snake(&h, c_last, &dac.snake_post.a, &dac.snake_post.inv_b)?;
-        h = causal_conv1d(
-            &h,
-            t,
-            c_last,
-            &dac.post_w,
-            1,
-            CONVNEXT_KERNEL,
-            1,
-            Some(&dac.post_b),
-        )?;
+        h = self.run_dac(h, t)?;
 
         if h.len() != t0 * HOP_LENGTH {
             return Err(Error::Config(format!(
@@ -931,6 +1216,153 @@ impl CodecDecoder {
             )));
         }
         Ok(h.into_iter().map(|v| v.clamp(-1.0, 1.0)).collect())
+    }
+
+    /// DAC acoustic decoder over upsampled `[t, 1024]` activations; returns `t * 480` samples.
+    fn run_dac(&self, mut h: Frames, mut t: usize) -> Result<Frames> {
+        let dac = &self.dac;
+        h = dac.pre.forward(&h, t)?;
+        for blk in &dac.blocks {
+            snake_inplace(&mut h, blk.in_ch, &blk.snake);
+            h = blk.tconv.forward(&h, t)?;
+            t *= blk.tconv.stride;
+            let c = blk.out_ch;
+            for ru in &blk.res {
+                let mut a = h.clone();
+                snake_inplace(&mut a, c, &ru.act1);
+                let mut a = ru.conv1.forward(&a, t)?;
+                snake_inplace(&mut a, c, &ru.act2);
+                let a = ru.conv2.forward(&a, t)?;
+                h.par_iter_mut()
+                    .zip(a.par_iter())
+                    .for_each(|(s, v)| *s += v);
+            }
+        }
+        snake_inplace(&mut h, DAC_CHANNELS[4], &dac.snake_post);
+        dac.post.forward(&h, t)
+    }
+
+    /// Runs only the DAC on C++'s upsample output (parity debugging); clamped like `decode`.
+    pub fn debug_dac(&self, up: &[f32], t: usize) -> Result<Vec<f32>> {
+        Ok(self
+            .run_dac(up.to_vec(), t)?
+            .into_iter()
+            .map(|v| v.clamp(-1.0, 1.0))
+            .collect())
+    }
+
+    /// Intermediate activations for parity debugging: `(name, data)` for the quantizer
+    /// (`[t, 512]`), pre-conv (`[t, 1024]`), transformer (`[t, 1024]`) and upsample
+    /// (`[4t, 1024]`) outputs, all time-first.
+    pub fn debug_stages(
+        &self,
+        codes: &[[u32; NUM_CODEBOOKS]],
+    ) -> Result<Vec<(&'static str, Vec<f32>)>> {
+        let t0 = codes.len();
+        let hidden = self.cfg.vq_hidden_dim as usize;
+        let latent = self.cfg.latent_dim as usize;
+        let q = self.quantizer.decode(codes, hidden)?;
+        let pre = self.pre_conv.forward(&q, t0)?;
+        let tfm = self.transformer.forward(&pre, t0)?;
+        let mut h = tfm.clone();
+        let mut t = t0;
+        for (tc, cn) in self.upsample_tconv.iter().zip(&self.upsample_convnext) {
+            h = tc.forward(&h, t)?;
+            t *= UPSAMPLE_RATIO;
+            h = cn.forward(&h, t, latent)?;
+        }
+        Ok(vec![
+            ("quant", q),
+            ("preconv", pre),
+            ("tfm", tfm),
+            ("up", h),
+        ])
+    }
+
+    /// First upsample block on `[t, 1024]` transformer output with every ConvNeXt stage:
+    /// `[tconv, dw, ln, pw1, gelu, pw2, block]`, all time-first.
+    pub fn debug_upsample_block0(&self, x: &[f32], t: usize) -> Result<Vec<Vec<f32>>> {
+        let latent = self.cfg.latent_dim as usize;
+        let tc = self.upsample_tconv[0].forward(x, t)?;
+        let mut trace = vec![tc.clone()];
+        let out = self.upsample_convnext[0].forward_traced(
+            &tc,
+            t * UPSAMPLE_RATIO,
+            latent,
+            Some(&mut trace),
+        )?;
+        trace.push(out);
+        Ok(trace)
+    }
+
+    /// Runs only the upsample stage on `[t, 1024]` transformer output (parity debugging).
+    pub fn debug_upsample(&self, x: &[f32], t: usize) -> Result<Vec<f32>> {
+        let latent = self.cfg.latent_dim as usize;
+        let mut h = x.to_vec();
+        let mut t = t;
+        for (tc, cn) in self.upsample_tconv.iter().zip(&self.upsample_convnext) {
+            h = tc.forward(&h, t)?;
+            t *= UPSAMPLE_RATIO;
+            h = cn.forward(&h, t, latent)?;
+        }
+        Ok(h)
+    }
+
+    /// Runs only the transformer on `[t, 1024]` input (parity debugging).
+    pub fn debug_transformer(&self, x: &[f32], t: usize) -> Result<Vec<Vec<f32>>> {
+        let mut trace = Vec::new();
+        let out = self.transformer.forward_traced(x, t, Some(&mut trace))?;
+        trace.push(out);
+        Ok(trace)
+    }
+
+    /// Chunked decode with rolling left context, `codec_chunked_decode` of qwentts.cpp
+    /// (default chunk 24 s = 300 frames, left context `2 * sliding_window` frames).
+    pub fn decode(&self, codes: &[[u32; NUM_CODEBOOKS]]) -> Result<Vec<f32>> {
+        let left_ctx = 2 * self.cfg.sliding_window as usize;
+        self.decode_chunked(codes, DEFAULT_CHUNK_FRAMES, left_ctx)
+    }
+
+    /// Chunked decode with explicit chunk size and left-context length (in frames).
+    pub fn decode_chunked(
+        &self,
+        codes: &[[u32; NUM_CODEBOOKS]],
+        chunk_frames: usize,
+        left_ctx: usize,
+    ) -> Result<Vec<f32>> {
+        let total = codes.len();
+        if total == 0 {
+            return Err(Error::Config("cannot decode zero frames".into()));
+        }
+        let chunk = chunk_frames.max(1);
+        let mut out = Vec::with_capacity(total * HOP_LENGTH);
+        let mut start = 0;
+        while start < total {
+            let end = (start + chunk).min(total);
+            let ctx = if start > left_ctx { left_ctx } else { start };
+            let wav = self.decode_offline(&codes[start - ctx..end])?;
+            out.extend_from_slice(&wav[ctx * HOP_LENGTH..]);
+            start = end;
+        }
+        Ok(out)
+    }
+
+    /// In-context-learning clone decode: the tail of the reference codes (at most the left
+    /// context) primes the decoder, then its samples are stripped
+    /// (`tts_slot_complete` in qwentts.cpp `pipeline-tts.cpp`).
+    pub fn decode_with_reference(
+        &self,
+        ref_codes: &[[u32; NUM_CODEBOOKS]],
+        codes: &[[u32; NUM_CODEBOOKS]],
+    ) -> Result<Vec<f32>> {
+        let left_ctx = 2 * self.cfg.sliding_window as usize;
+        let seed = ref_codes.len().min(left_ctx);
+        let mut all = Vec::with_capacity(seed + codes.len());
+        all.extend_from_slice(&ref_codes[ref_codes.len() - seed..]);
+        all.extend_from_slice(codes);
+        let mut audio = self.decode_chunked(&all, DEFAULT_CHUNK_FRAMES, left_ctx)?;
+        audio.drain(..seed * HOP_LENGTH);
+        Ok(audio)
     }
 }
 

@@ -2850,6 +2850,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "thiserror 2.0.21",
+ "unicode-normalization-alignments",
 ]
 
 [[package]]
@@ -2949,6 +2950,7 @@ version = "0.1.0"
 dependencies = [
  "jni 0.21.1",
  "metanoia-assets",
+ "metanoia-db",
  "metanoia-runtime",
  "serde_json",
  "tempfile",
