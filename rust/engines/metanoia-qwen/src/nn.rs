@@ -337,15 +337,111 @@ pub fn rms_norm(x: &Tensor, weight: &Tensor, eps: f32) -> Result<Tensor> {
     Ok(Tensor::from_vec(out, dims, &Device::Cpu)?.to_device(x.device())?)
 }
 
-/// `x * sigmoid(x)`.
-pub fn silu(x: &Tensor) -> Result<Tensor> {
-    let denom = (x.neg()?.exp()? + 1.0)?;
-    Ok(x.broadcast_div(&denom)?)
+/// ggml's `ggml_v_expf` constants, as exact f32 bit patterns of the C literals.
+const LOG2E: f32 = f32::from_bits(0x3fb8_aa3b); // 0x1.715476p+0
+const LN2_HI: f32 = f32::from_bits(0x3f31_7200); // 0x1.62e4p-1
+const LN2_LO: f32 = f32::from_bits(0x35bf_be8e); // 0x1.7f7d1cp-20
+const P_A: f32 = f32::from_bits(0x3f7f_fff6); // 0x1.ffffecp-1
+const P_B: f32 = f32::from_bits(0x3eff_fedb); // 0x1.fffdb6p-2
+const P_C: f32 = f32::from_bits(0x3e2a_af33); // 0x1.555e66p-3
+const P_D: f32 = f32::from_bits(0x3d2b_9f17); // 0x1.573e2ep-5
+const P_E: f32 = f32::from_bits(0x3c07_2010); // 0x1.0e4020p-7
+
+/// `ggml_v_expf` (ggml-cpu/vec.h, NEON): ggml's exp polynomial. ggml's softmax and
+/// SiLU call it on arm64, so the oracle's values come from this function, not libm.
+/// Each NEON select becomes the per-element branch with the same condition.
+pub fn ggml_expf(x: f32) -> f32 {
+    let r = f32::from_bits(0x4b40_0000); // 0x1.8p23
+    let z = x.mul_add(LOG2E, r); // fma(x, log2(e), r)
+    let n = z - r;
+    let b = (-n).mul_add(LN2_LO, (-n).mul_add(LN2_HI, x));
+    let e = z.to_bits() << 23;
+    let k = f32::from_bits(e.wrapping_add(0x3f80_0000));
+    let c = n.abs() > 126.0;
+    let u = b * b;
+    let p1 = P_C.mul_add(b, P_B);
+    let p2 = P_E.mul_add(b, P_D);
+    let p3 = p2.mul_add(u, p1);
+    let j = p3.mul_add(u, P_A * b);
+    if !c {
+        return j.mul_add(k, k);
+    }
+    let d: u32 = if n <= 0.0 { 0x8200_0000 } else { 0 };
+    let s1 = f32::from_bits(d.wrapping_add(0x7f00_0000));
+    let s2 = f32::from_bits(e.wrapping_sub(d));
+    if n.abs() > 192.0 {
+        s1 * s1
+    } else {
+        s2.mul_add(j, s2) * s1
+    }
 }
 
-/// SwiGLU gate: `silu(gate) * up`, same as ggml `swiglu_split`.
+/// `x / (1 + ggml_expf(-x))`, as ggml's NEON `ggml_v_silu`.
+pub fn ggml_silu(x: f32) -> f32 {
+    x / (1.0 + ggml_expf(-x))
+}
+
+/// SiLU over a tensor, computed on the host with [`ggml_silu`].
+pub fn silu(x: &Tensor) -> Result<Tensor> {
+    let dims = x.dims().to_vec();
+    let v = host_f32(x)?;
+    let out: Vec<f32> = v.into_iter().map(ggml_silu).collect();
+    Ok(Tensor::from_vec(out, dims, x.device())?)
+}
+
+/// SwiGLU: `silu(gate) * up` (ggml `swiglu_split`), computed on the host.
 pub fn swiglu(gate: &Tensor, up: &Tensor) -> Result<Tensor> {
-    Ok(silu(gate)?.broadcast_mul(up)?)
+    let dims = gate.dims().to_vec();
+    let g = host_f32(gate)?;
+    let u = host_f32(up)?;
+    let out: Vec<f32> = g
+        .into_iter()
+        .zip(u)
+        .map(|(a, b)| ggml_silu(a) * b)
+        .collect();
+    Ok(Tensor::from_vec(out, dims, gate.device())?)
+}
+
+/// Row-major f32 copy of a tensor on the host.
+pub fn host_f32(x: &Tensor) -> Result<Vec<f32>> {
+    Ok(x.to_device(&Device::Cpu)?
+        .to_dtype(candle_core::DType::F32)?
+        .flatten_all()?
+        .to_vec1::<f32>()?)
+}
+
+/// `ggml_vec_dot_f32` for lengths that are multiples of 4 (NEON, GGML_F32_STEP 16):
+/// four accumulators of four lanes fed by 16-element steps, reduced as
+/// `vaddvq((s0 + s2) + (s1 + s3))`. Leftover 4-wide chunks go to accumulator 0.
+pub fn dot_f32_ggml(x: &[f32], y: &[f32]) -> f32 {
+    let n = x.len().min(y.len());
+    let np = n & !15;
+    let mut sum = [[0f32; 4]; 4];
+    for i in (0..np).step_by(16) {
+        for (j, acc) in sum.iter_mut().enumerate() {
+            for (q, a) in acc.iter_mut().enumerate() {
+                let idx = i + 4 * j + q;
+                *a = x[idx].mul_add(y[idx], *a);
+            }
+        }
+    }
+    let np2 = n & !3;
+    for i in (np..np2).step_by(4) {
+        for (q, a) in sum[0].iter_mut().enumerate() {
+            *a = x[i + q].mul_add(y[i + q], *a);
+        }
+    }
+    let mut lanes = [0f32; 4];
+    for q in 0..4 {
+        let x0 = sum[0][q] + sum[2][q];
+        let x1 = sum[1][q] + sum[3][q];
+        lanes[q] = x0 + x1;
+    }
+    let mut sumf = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+    for i in np2..n {
+        sumf += x[i] * y[i];
+    }
+    sumf
 }
 
 /// Softmax over the last axis (max-subtracted for stability).
@@ -372,6 +468,25 @@ mod tests {
         for (g, w) in got.iter().zip(want) {
             assert!((g - w).abs() <= tol, "got {got:?}, want {want:?}");
         }
+    }
+
+    #[test]
+    fn ggml_expf_tracks_libm_exp_and_saturates() {
+        // ggml_v_expf is a ~1 ulp polynomial: it must agree with libm exp over the
+        // range softmax and SiLU reach, and underflow to 0 for large negatives.
+        let mut worst = 0f64;
+        let mut x = -87.0f32;
+        while x <= 60.0 {
+            let got = f64::from(ggml_expf(x));
+            let want = f64::from(x).exp();
+            worst = worst.max(((got - want) / want).abs());
+            x += 0.0137;
+        }
+        assert!(worst < 1e-6, "worst relative error {worst}");
+        assert_eq!(ggml_expf(f32::NEG_INFINITY), 0.0);
+        assert_eq!(ggml_expf(-200.0), 0.0);
+        assert!((ggml_silu(0.0)).abs() < 1e-12);
+        assert!((ggml_silu(1.0) - 0.731_058_6).abs() < 1e-6);
     }
 
     #[test]

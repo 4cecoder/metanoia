@@ -415,6 +415,14 @@ fn talker_layers_vs_cpp_dump() {
                 }
             }
         }
+        if i == 0 {
+            let per_row: Vec<String> = row_err
+                .iter()
+                .enumerate()
+                .map(|(r, e)| format!("{r}:{e:.1e}"))
+                .collect();
+            eprintln!("[layers] l0 per-row max_abs_err: {}", per_row.join(" "));
+        }
         let first_bad = row_err.iter().position(|e| *e > 1e-3);
         eprintln!(
             "[layers] l{i:2}: max_abs_err={:.6} worst_row={} first_row_over_1e-3={:?} row_errs[0,1,last]={:.2e},{:.2e},{:.2e}",

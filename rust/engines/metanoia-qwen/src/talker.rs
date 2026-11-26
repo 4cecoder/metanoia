@@ -11,7 +11,9 @@ use candle_core::{Device, Tensor};
 use crate::config::TalkerConfig;
 use crate::gguf::GgufFile;
 use crate::kv_cache::KvCache;
-use crate::nn::{load_dense, load_linear, rms_norm, softmax_last, swiglu, Linear};
+use crate::nn::{
+    dot_f32_ggml, ggml_expf, host_f32, load_dense, load_linear, rms_norm, swiglu, Linear,
+};
 use crate::prompt::{codec_left, codec_prefill, CodecSlot, CodecSpecials};
 use crate::rope::{MRope, Position};
 use crate::{Error, Result};
@@ -379,31 +381,61 @@ fn layer_forward(
     Ok((x + layer.down.forward(&mlp)?)?)
 }
 
-/// Causal GQA attention. `q` is `[nq, T, hd]`, `k`/`v` are `[nkv, S, hd]` with
-/// `S = start + T`. Query row `i` may see keys `0..=start+i`. Query head `h`
-/// reads kv head `h / group`.
+/// Causal GQA attention in the arithmetic order of the oracle's F32 chain
+/// (`talker_attn_f32`, ggml CPU kernels on arm64):
+/// - QK^T: `ggml_vec_dot_f32` over `head_dim`, then `scores * (1/sqrt(hd))`.
+/// - softmax (`ggml_compute_forward_soft_max_f32`): max over the row, `ggml_v_expf`
+///   of `s - max`, sums of exp in chunks of four (`vaddvq`) accumulated in f64, then
+///   every probability times `(f32)(1/sum)`. Keys past the causal limit are `-inf`
+///   (exp 0), so the padded window adds nothing and only the chunk grid matters.
+/// - softmax * V: llamafile tinyBLAS, four lanes fed by keys `k % 4`, fused
+///   multiply-add in key order, reduced as `(l0 + l1) + (l2 + l3)`.
+///
+/// `q` is `[nq, T, hd]`, `k`/`v` are `[nkv, S, hd]` with `S = start + T`. Query row
+/// `i` may see keys `0..=start+i`. Query head `h` reads kv head `h / group`.
 fn attention(q: &Tensor, k: &Tensor, v: &Tensor, group: usize, start: usize) -> Result<Tensor> {
     let (nq, t, hd) = q.dims3()?;
-    let (nkv, s, _) = k.dims3()?;
-    let k = k
-        .unsqueeze(1)?
-        .expand((nkv, group, s, hd))?
-        .reshape((nq, s, hd))?;
-    let v = v
-        .unsqueeze(1)?
-        .expand((nkv, group, s, hd))?
-        .reshape((nq, s, hd))?;
-    let mut scores = (q.matmul(&k.transpose(1, 2)?)? * (1.0 / (hd as f64).sqrt()))?;
-    if t > 1 {
-        let mut mask = vec![0f32; t * s];
+    let (_nkv, s, _) = k.dims3()?;
+    let qv = host_f32(q)?;
+    let kv = host_f32(k)?;
+    let vv = host_f32(v)?;
+    let scale = 1.0f32 / (hd as f32).sqrt();
+    let mut out = vec![0f32; nq * t * hd];
+    for h in 0..nq {
+        let kvh = h / group;
         for i in 0..t {
-            for j in (start + i + 1)..s {
-                mask[i * s + j] = f32::NEG_INFINITY;
+            let allowed = start + i + 1;
+            let qrow = &qv[(h * t + i) * hd..(h * t + i + 1) * hd];
+            let mut p: Vec<f32> = (0..allowed)
+                .map(|key| {
+                    let krow = &kv[(kvh * s + key) * hd..(kvh * s + key + 1) * hd];
+                    dot_f32_ggml(qrow, krow) * scale
+                })
+                .collect();
+            let max = p.iter().fold(f32::NEG_INFINITY, |m, &x| m.max(x));
+            for x in p.iter_mut() {
+                *x = ggml_expf(*x - max);
+            }
+            let at = |idx: usize| if idx < allowed { p[idx] } else { 0.0 };
+            let mut sum = 0f64;
+            for c in (0..allowed).step_by(4) {
+                let chunk = (at(c) + at(c + 1)) + (at(c + 2) + at(c + 3));
+                sum += f64::from(chunk);
+            }
+            let inv = (1.0f64 / sum) as f32;
+            for x in p.iter_mut() {
+                *x *= inv;
+            }
+            let dst = &mut out[(h * t + i) * hd..(h * t + i + 1) * hd];
+            for (d, o) in dst.iter_mut().enumerate() {
+                let mut acc = [0f32; 4];
+                for (key, &w) in p.iter().enumerate() {
+                    let val = vv[(kvh * s + key) * hd + d];
+                    acc[key % 4] = w.mul_add(val, acc[key % 4]);
+                }
+                *o = (acc[0] + acc[1]) + (acc[2] + acc[3]);
             }
         }
-        let mask = Tensor::from_vec(mask, (t, s), q.device())?;
-        scores = scores.broadcast_add(&mask)?;
     }
-    let probs = softmax_last(&scores)?;
-    Ok(probs.matmul(&v)?)
+    Ok(Tensor::from_vec(out, (nq, t, hd), q.device())?)
 }

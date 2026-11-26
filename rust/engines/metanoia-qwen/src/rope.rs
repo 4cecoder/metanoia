@@ -4,14 +4,17 @@
 //! interleaved flag, freq base) and the half-split ("NEOX") pairing used by
 //! `talker-forward.h`: element `i` is rotated with element `i + head_dim/2`.
 //!
-//! Each rotary frequency `j` (0 <= j < head_dim/2) takes its angle from one of
-//! three position axes. With `interleaved` the axis map is:
+//! Each rotary pair `j` (0 <= j < head_dim/2) takes its angle from one of three
+//! position axes. With `interleaved` the axis map is:
 //! - axis 1 (height) when `j % 3 == 1 && j < 3 * section[1]`,
 //! - axis 2 (width) when `j % 3 == 2 && j < 3 * section[2]`,
 //! - axis 0 (temporal) otherwise.
 //!
-//! The TTS talker feeds the same index on all three axes, so the result equals
-//! plain 1D NEOX RoPE at freq base `theta`. The tests pin both facts.
+//! Arithmetic matches ggml-cpu `rope_cache_init` / `rotate_pairs` (f32 throughout):
+//! `theta_scale = powf(freq_base, -2/n_dims)`, the angle of pair `j` is the
+//! running product `theta_0 = pos`, `theta_{j+1} = theta_j * theta_scale`, and
+//! `cos`/`sin` are the libm `cosf`/`sinf` of that angle. The TTS talker feeds the
+//! same index on all three axes, so the result is plain 1D NEOX RoPE.
 
 use candle_core::{Device, Tensor};
 
@@ -23,14 +26,27 @@ pub type Position = [u32; 3];
 #[derive(Debug, Clone)]
 pub struct MRope {
     head_dim: usize,
-    inv_freq: Vec<f32>,
+    theta_scale: f32,
     section: [usize; 3],
     interleaved: bool,
 }
 
+/// ggml's running angle sequence for one position: `theta_j = start * scale^j`, built
+/// by repeated multiplication in f32 exactly like `ggml_rope_cache_init`.
+fn theta_chain(start: f32, scale: f32, n: usize) -> Vec<f32> {
+    let mut theta = start;
+    (0..n)
+        .map(|_| {
+            let out = theta;
+            theta *= scale;
+            out
+        })
+        .collect()
+}
+
 impl MRope {
     /// `section` sizes count rotary pairs (they sum to `head_dim / 2`). All-zero
-    /// sections mean "no multimodal split": every frequency uses axis 0.
+    /// sections mean "no multimodal split": every pair uses axis 0.
     pub fn new(head_dim: usize, theta: f32, section: [u32; 3], interleaved: bool) -> Result<Self> {
         if head_dim == 0 || head_dim % 2 != 0 {
             return Err(Error::Config(format!(
@@ -45,18 +61,15 @@ impl MRope {
                 "mrope sections {section:?} sum to {total}, expected {half}"
             )));
         }
-        let inv_freq = (0..half)
-            .map(|j| theta.powf(-(2.0 * j as f32) / head_dim as f32))
-            .collect();
         Ok(Self {
             head_dim,
-            inv_freq,
+            theta_scale: theta.powf(-2.0f32 / head_dim as f32),
             section,
             interleaved,
         })
     }
 
-    /// Position axis (0 = t, 1 = h, 2 = w) that supplies the angle for frequency `j`.
+    /// Position axis (0 = t, 1 = h, 2 = w) that supplies the angle for pair `j`.
     pub fn axis_for_freq(&self, j: usize) -> usize {
         if self.section.iter().sum::<usize>() == 0 {
             return 0;
@@ -81,28 +94,9 @@ impl MRope {
         }
     }
 
-    /// cos and sin tables, each `[T, 1, head_dim/2]`, for the given positions.
-    pub fn tables(&self, positions: &[Position], device: &Device) -> Result<(Tensor, Tensor)> {
-        let half = self.inv_freq.len();
-        let mut cos = Vec::with_capacity(positions.len() * half);
-        let mut sin = Vec::with_capacity(positions.len() * half);
-        for pos in positions {
-            for (j, freq) in self.inv_freq.iter().enumerate() {
-                let angle = pos[self.axis_for_freq(j)] as f32 * freq;
-                cos.push(angle.cos());
-                sin.push(angle.sin());
-            }
-        }
-        let shape = (positions.len(), 1, half);
-        Ok((
-            Tensor::from_vec(cos, shape, device)?,
-            Tensor::from_vec(sin, shape, device)?,
-        ))
-    }
-
     /// Rotates `x` of shape `[T, heads, head_dim]`; `positions` has one entry per row `T`.
     pub fn apply(&self, x: &Tensor, positions: &[Position]) -> Result<Tensor> {
-        let (t, _heads, d) = x.dims3()?;
+        let (t, heads, d) = x.dims3()?;
         if d != self.head_dim {
             return Err(Error::Config(format!(
                 "rope input head_dim {d} != {}",
@@ -116,16 +110,28 @@ impl MRope {
             )));
         }
         let half = d / 2;
-        let (cos, sin) = self.tables(positions, x.device())?;
-        let x1 = x.narrow(2, 0, half)?;
-        let x2 = x.narrow(2, half, half)?;
-        let o1 = x1
-            .broadcast_mul(&cos)?
-            .broadcast_sub(&x2.broadcast_mul(&sin)?)?;
-        let o2 = x2
-            .broadcast_mul(&cos)?
-            .broadcast_add(&x1.broadcast_mul(&sin)?)?;
-        Ok(Tensor::cat(&[o1, o2], 2)?)
+        let mut v = x.to_device(&Device::Cpu)?.flatten_all()?.to_vec1::<f32>()?;
+        for (ti, pos) in positions.iter().enumerate() {
+            let chains: Vec<Vec<f32>> = (0..3)
+                .map(|a| theta_chain(pos[a] as f32, self.theta_scale, half))
+                .collect();
+            let (cos, sin): (Vec<f32>, Vec<f32>) = (0..half)
+                .map(|j| {
+                    let angle = chains[self.axis_for_freq(j)][j];
+                    (angle.cos(), angle.sin())
+                })
+                .unzip();
+            for h in 0..heads {
+                let base = (ti * heads + h) * d;
+                for j in 0..half {
+                    let x0 = v[base + j];
+                    let x1 = v[base + half + j];
+                    v[base + j] = x0 * cos[j] - x1 * sin[j];
+                    v[base + half + j] = x0 * sin[j] + x1 * cos[j];
+                }
+            }
+        }
+        Ok(Tensor::from_vec(v, (t, heads, d), x.device())?)
     }
 }
 
@@ -164,6 +170,12 @@ mod tests {
     }
 
     #[test]
+    fn theta_chain_is_running_product() {
+        let c = theta_chain(3.0, 0.5, 4);
+        assert_eq!(c, [3.0, 1.5, 0.75, 0.375]);
+    }
+
+    #[test]
     fn rejects_bad_sections_and_head_dim() {
         assert!(MRope::new(128, 1e6, [24, 20, 19], true).is_err());
         assert!(MRope::new(7, 1e6, [0, 0, 0], true).is_err());
@@ -172,7 +184,7 @@ mod tests {
     #[test]
     fn interleaved_rope_matches_hand_computed_values() {
         // head_dim 4, theta 1e4: inv_freq = [1, 0.01]; sections [1, 1, 0] pick
-        // freq 0 from t=2 and freq 1 from h=3 (w=5 is unused).
+        // pair 0 from t=2 and pair 1 from h=3 (w=5 is unused).
         // angles 2.0 and 0.03; x = [1, 2 | 3, 4] (x1 | x2).
         // out1 = x1*cos - x2*sin, out2 = x2*cos + x1*sin.
         let r = MRope::new(4, 1e4, [1, 1, 0], true).unwrap();
@@ -184,7 +196,7 @@ mod tests {
 
     #[test]
     fn three_section_case_matches_hand_computed_values() {
-        // head_dim 6, sections [1, 1, 1]: freqs take t=3, h=5, w=7 respectively.
+        // head_dim 6, sections [1, 1, 1]: pairs take t=3, h=5, w=7 respectively.
         let r = MRope::new(6, 1e4, [1, 1, 1], true).unwrap();
         let x = Tensor::from_vec(vec![1f32, 2., 3., 4., 5., 6.], (1, 1, 6), &Device::Cpu).unwrap();
         let y = r.apply(&x, &[[3, 5, 7]]).unwrap();
