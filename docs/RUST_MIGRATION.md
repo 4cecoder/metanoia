@@ -505,9 +505,7 @@ Deferred until the baseline passes its use cases: the Fathers and later layers, 
 
 ## Transcription engine: pure Rust, fast (founder 2026-11-26; STT back in scope)
 
-- **Crate:** `engines/metanoia-asr`, the same engine on desktop and Android (JNI). It uses **Whisper** on candle (pure Rust; candle-transformers' Whisper is MIT/Apache) with quantized GGUF weights. The model tier is picked by device:
-  - desktop: `large-v3-turbo` Q5/Q8, or `distil-large-v3`
-  - phone: `base`/`small` Q8, or distil-small
+- **Crate:** `engines/metanoia-asr`, the same engine on desktop and Android (JNI). It uses **Whisper** on candle (pure Rust; candle-transformers' Whisper is MIT/Apache) with quantized GGUF weights. **Default model: Whisper tiny (Q8, ~40 MB) on all devices** (founder 2026-11-26). `base` is an optional upgrade (used for the TTS WER gate), and larger tiers stay optional. A founder-suggested alternative ("Photon Two", pending clarification: possibly NVIDIA Parakeet TDT 0.6B v2) is to be evaluated against tiny on WER and RTF.
   - A **Moonshine** (MIT) backend is evaluated as the low-latency phone option.
 - **Features:** transcript plus **word-level timestamps** (DTW over cross-attention, as whisper.cpp does) for the clip editor, VAD-gated chunking, language detection, initial-prompt biasing (e.g. scripture names), and streaming partial results while recording.
 - **Uses:**
