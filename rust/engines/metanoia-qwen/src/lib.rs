@@ -8,13 +8,19 @@
 //! - [`prompt`] (`prompt-builder.h`): talker prompt id sequences
 //! - [`philox`] (`philox.h`): Philox4x32-10 uniform PRNG
 //! - [`sampling`] (`sampling.h`, `sampling-graph.h`): repetition penalty, temperature, top-k, top-p, multinomial
+//! - [`kv_cache`] (`kv-cache.h`), [`rope`] (M-RoPE), [`nn`] (RMSNorm, SwiGLU, QMatMul linear)
+//! - [`talker`] (`talker-weights.h`, `talker-forward.h`, prompt-builder prefill layout)
 
 pub mod bpe;
 pub mod config;
 pub mod gguf;
+pub mod kv_cache;
+pub mod nn;
 pub mod philox;
 pub mod prompt;
+pub mod rope;
 pub mod sampling;
+pub mod talker;
 pub mod utf8;
 
 pub use bpe::Tokenizer;
