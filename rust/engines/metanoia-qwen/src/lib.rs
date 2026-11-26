@@ -60,3 +60,4 @@ pub mod audio;
 pub mod codec;
 pub mod mel;
 pub mod speaker;
+pub mod code_predictor;
