@@ -164,8 +164,7 @@ accept = "mh app launch; mh app click 'Next chapter'; mh app state passage.chapt
 id = "W5.mh-tasks"
 title = "mh tasks board + mh agents (live worker list) + mh deps (tier rule check)"
 wave = 5
-status = "active"
-owner = "W6 mh tasks/deps/doctor/agents"
+status = "done"
 crate = "metanoia-harness"
 accept = "mh tasks; mh deps"
 
@@ -207,10 +206,10 @@ accept = "mh qa --headed --minutes 5 produces report + regressions/"
 
 [[task]]
 id = "W6.qwen-talker"
-title = "KV cache + talker forward"
+title = "KV cache + talker forward + decode; teacher-forced parity (>=98% code agreement)"
 wave = 6
 status = "active"
-owner = "W6 qwen talker forward + KV"
+owner = "W6 qwen decode + teacher-forced"
 deps = ["W4.qwen-bpe", "W4.qwen-oracle"]
 crate = "metanoia-qwen"
 
@@ -226,7 +225,8 @@ crate = "metanoia-qwen"
 id = "W6.qwen-speaker"
 title = "Mel + speaker encoder (x-vector)"
 wave = 6
-status = "todo"
+status = "active"
+owner = "W6 qwen mel + speaker encoder"
 deps = ["W4.qwen-oracle"]
 crate = "metanoia-qwen"
 
@@ -353,15 +353,15 @@ deps = ["W5.state-v2", "W5.control-server", "W5.glass"]
 id = "PY1.content-import"
 title = "metanoia-content: import_web.py + import_brenton_septuagint.py + modernize_brenton.py (golden: rows produced from the same source files)"
 wave = 6
-status = "active"
-owner = "PY1 content import port (TDD)"
+status = "done"
 crate = "metanoia-content"
 
 [[task]]
 id = "PY2.content-db"
 title = "metanoia-content: split_db.py + migrate_add_interlinear_source.py + FTS build + content pack build (via metanoia-assets)"
 wave = 6
-status = "todo"
+status = "active"
+owner = "PY2 split_db + FTS + content pack"
 deps = ["PY1.content-import"]
 crate = "metanoia-content"
 
