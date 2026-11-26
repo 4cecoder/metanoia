@@ -607,3 +607,9 @@ title = "ASR integrations: auto-transcript in clip editor (desktop + Android), w
 wave = 9
 status = "todo"
 deps = ["ASR1.engine", "VOICE.capture"]
+
+[[task]]
+id = "XPLAT.parity"
+title = "Cross-platform parity: Mac is the local bench; same scenarios + state-snapshot equality on macOS, Linux (CI + beasty headed), Windows (CI), Android (mh app --target android); engine determinism tests (TTS codes, speaker embedding, ASR transcript, search hits) identical across platforms; CI matrix adds windows-latest; packaging .app/DMG, MSI, AppImage"
+wave = 9
+status = "todo"

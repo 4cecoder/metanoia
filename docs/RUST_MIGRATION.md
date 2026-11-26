@@ -520,3 +520,16 @@ Deferred until the baseline passes its use cases: the Fathers and later layers, 
   - Word timestamps within 60 ms median.
 - **Speed targets:** desktop RTF ≤ 0.05 (Metal) or ≤ 0.15 (CPU); Pixel 9 RTF ≤ 0.5 with base/small Q8 (shares the int8 `sdot` kernels with the TTS perf work).
 - Models ship in the models pack (`main.*.obb` / `models-<ver>.pack`), separate from content.
+
+## Cross-platform parity (founder 2026-11-26)
+
+The founder's **MacBook is the primary bench**: every engine (reader, search, TTS/clone, ASR, sync, insights) must run locally there first.
+
+- **Windows/Linux PC and Android** must match it.
+- **The same scenarios** run on every platform, and their end-of-scenario **state snapshots** must be equal.
+- **Engine determinism tests** compare outputs across platforms:
+  - TTS codes for a fixed seed
+  - the speaker embedding
+  - the ASR transcript
+  - FTS hits
+- **CI** covers macOS, Linux and Windows. Android runs on the Pixel via `mh app --target android`.
