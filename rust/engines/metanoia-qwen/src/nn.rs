@@ -1,32 +1,280 @@
-//! Neural-net primitives on candle tensors: RMSNorm, SwiGLU, softmax and a
-//! linear layer over quantized (`QMatMul`) weights. Compute is F32 on the
-//! tensor's device; Q8_0 weights stay quantized and go through candle's
-//! quantized matmul.
+//! Neural-net primitives on candle tensors: RMSNorm, SwiGLU, softmax and linear
+//! layers.
+//!
+//! Q8_0 linears use [`q8_matmul`], a pure-Rust reproduction of the ggml CPU path
+//! the qwentts.cpp oracle runs on Apple Silicon: activations are quantized per
+//! 32-block with `quantize_row_q8_0` (NEON: `d = amax/127` in f32, `id = 1/d`,
+//! `qs = round_ties_even(x * id)`, `d` stored as fp16), and each dot product is
+//! `ggml_vec_dot_q8_0_q8_0` (NEON dotprod branch: four int lanes per block,
+//! lanes accumulated in f32 with `vmlaq_n_f32`, even and odd blocks in separate
+//! accumulators, final `vaddvq` reduction). Other dtypes use candle's `QMatMul`.
 
-use candle_core::quantized::{QMatMul, QTensor};
+use candle_core::quantized::{GgmlDType, QMatMul, QTensor};
 use candle_core::{Device, Module, Tensor};
 
 use crate::gguf::GgufFile;
-use crate::Result;
+use crate::{Error, Result};
 
-/// `y = x W^T + b` with `W` kept in its storage type (Q8_0 or dense).
-#[derive(Debug, Clone)]
+/// Values per ggml quantization block.
+pub const QK8_0: usize = 32;
+/// Bytes per stored Q8_0 block: fp16 scale + 32 int8.
+const Q8_0_BLOCK_BYTES: usize = 34;
+
+/// Exact fp16 bits to f32.
+pub fn f16_to_f32(h: u16) -> f32 {
+    let sign = u32::from(h >> 15) << 31;
+    let exp = u32::from((h >> 10) & 0x1f);
+    let mant = u32::from(h & 0x3ff);
+    let bits = if exp == 0 {
+        if mant == 0 {
+            sign
+        } else {
+            // Subnormal: mant * 2^-24, exact in f32.
+            let v = mant as f32 * (1.0 / 16_777_216.0);
+            return if sign != 0 { -v } else { v };
+        }
+    } else if exp == 31 {
+        sign | 0x7f80_0000 | (mant << 13)
+    } else {
+        sign | ((exp + 112) << 23) | (mant << 13)
+    };
+    f32::from_bits(bits)
+}
+
+/// f32 to fp16 bits, round to nearest, ties to even (matches the ARM `FCVT` used by ggml).
+pub fn f32_to_f16(x: f32) -> u16 {
+    let b = x.to_bits();
+    let sign = ((b >> 16) & 0x8000) as u16;
+    let exp = ((b >> 23) & 0xff) as i32;
+    let mant = b & 0x007f_ffff;
+    if exp == 0xff {
+        return sign | 0x7c00 | if mant != 0 { 0x200 } else { 0 };
+    }
+    if exp == 0 {
+        // f32 zero or subnormal: far below the fp16 subnormal range.
+        return sign;
+    }
+    let e = exp - 112; // biased fp16 exponent when the result is normal
+    if e <= 0 {
+        // fp16 subnormal: q = full * 2^(exp - 126), rounded to nearest even.
+        let shift = 126 - exp;
+        if shift > 25 {
+            return sign;
+        }
+        let full = mant | 0x0080_0000;
+        let shift = shift as u32;
+        let mut q = full >> shift;
+        let rem = full & ((1u32 << shift) - 1);
+        let half = 1u32 << (shift - 1);
+        if rem > half || (rem == half && q & 1 == 1) {
+            q += 1;
+        }
+        return sign | q as u16;
+    }
+    let mut m = mant >> 13;
+    let rem = mant & 0x1fff;
+    let mut e = e as u32;
+    if rem > 0x1000 || (rem == 0x1000 && m & 1 == 1) {
+        m += 1;
+        if m == 0x400 {
+            m = 0;
+            e += 1;
+        }
+    }
+    if e >= 31 {
+        return sign | 0x7c00;
+    }
+    sign | ((e as u16) << 10) | m as u16
+}
+
+/// One quantized activation block: scale (already rounded to fp16) and 32 int8 values.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Q8Block {
+    /// The fp16 scale, stored as its exact f32 value.
+    pub d: f32,
+    pub qs: [i8; QK8_0],
+}
+
+/// `quantize_row_q8_0` (ARM NEON path of ggml-cpu/arch/arm/quants.c). `x.len()` must be a multiple of 32.
+pub fn quantize_row_q8_0(x: &[f32]) -> Result<Vec<Q8Block>> {
+    if x.len() % QK8_0 != 0 {
+        return Err(Error::Config(format!(
+            "q8_0 row length {} is not a multiple of {QK8_0}",
+            x.len()
+        )));
+    }
+    Ok(x.chunks_exact(QK8_0)
+        .map(|blk| {
+            let amax = blk.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+            let d = amax / 127.0;
+            let id = if d != 0.0 { 1.0 / d } else { 0.0 };
+            let mut qs = [0i8; QK8_0];
+            for (q, v) in qs.iter_mut().zip(blk) {
+                *q = (v * id).round_ties_even() as i8;
+            }
+            Q8Block {
+                d: f16_to_f32(f32_to_f16(d)),
+                qs,
+            }
+        })
+        .collect())
+}
+
+/// Dot product of one stored weight row (34-byte blocks) with one quantized
+/// activation row, in the exact accumulation order of `ggml_vec_dot_q8_0_q8_0`
+/// (NEON dotprod branch).
+fn vec_dot_q8_0(w_row: &[u8], x: &[Q8Block]) -> f32 {
+    let nb = x.len();
+    let block_scale = |ib: usize| -> f32 {
+        let o = ib * Q8_0_BLOCK_BYTES;
+        f16_to_f32(u16::from_le_bytes([w_row[o], w_row[o + 1]]))
+    };
+    let qs = |ib: usize| -> &[u8] {
+        let o = ib * Q8_0_BLOCK_BYTES + 2;
+        &w_row[o..o + QK8_0]
+    };
+    // Lane j of a block is the int sum of elements {4j..4j+3} and {16+4j..16+4j+3}.
+    let lane_sums = |wq: &[u8], xq: &[i8; QK8_0]| -> [i32; 4] {
+        let mut p = [0i32; 4];
+        for (j, pj) in p.iter_mut().enumerate() {
+            for k in 0..4 {
+                let a = 4 * j + k;
+                let b = 16 + 4 * j + k;
+                *pj += i32::from(wq[a] as i8) * i32::from(xq[a])
+                    + i32::from(wq[b] as i8) * i32::from(xq[b]);
+            }
+        }
+        p
+    };
+    let mut sum_even = [0f32; 4];
+    let mut sum_odd = [0f32; 4];
+    let pairs = nb / 2 * 2;
+    for (ib, xb) in x.iter().enumerate().take(pairs) {
+        let scale = block_scale(ib) * xb.d;
+        let acc = if ib % 2 == 0 {
+            &mut sum_even
+        } else {
+            &mut sum_odd
+        };
+        for (a, p) in acc.iter_mut().zip(lane_sums(qs(ib), &xb.qs)) {
+            *a = (p as f32).mul_add(scale, *a);
+        }
+    }
+    // vaddvq_f32 on each accumulator: (v0 + v1) + (v2 + v3).
+    let hsum = |v: [f32; 4]| (v[0] + v[1]) + (v[2] + v[3]);
+    let mut sumf = hsum(sum_even) + hsum(sum_odd);
+    // Scalar tail for an odd block count (ggml's trailing loop).
+    for (ib, xb) in x.iter().enumerate().skip(pairs) {
+        let isum: i32 = qs(ib)
+            .iter()
+            .zip(&xb.qs)
+            .map(|(a, b)| i32::from(*a as i8) * i32::from(*b))
+            .sum();
+        sumf = (isum as f32).mul_add(block_scale(ib) * xb.d, sumf);
+    }
+    sumf
+}
+
+/// `y = x W^T` for a Q8_0 weight `[out, in]` and activations `x` `[rows, in]`, both
+/// quantized as ggml does. Returns `[rows, out]` F32 on `x`'s device.
+pub fn q8_matmul(w: &QTensor, x: &Tensor) -> Result<Tensor> {
+    if w.dtype() != GgmlDType::Q8_0 {
+        return Err(Error::Config(format!(
+            "q8_matmul needs Q8_0, got {:?}",
+            w.dtype()
+        )));
+    }
+    let (out, inn) = w.shape().dims2()?;
+    let (rows, xin) = x.dims2()?;
+    if xin != inn || inn % QK8_0 != 0 {
+        return Err(Error::Config(format!(
+            "q8_matmul shape mismatch: weight [{out}, {inn}] vs activations [{rows}, {xin}]"
+        )));
+    }
+    let data = w.data()?;
+    let row_bytes = inn / QK8_0 * Q8_0_BLOCK_BYTES;
+    let xv = x
+        .to_device(&Device::Cpu)?
+        .to_dtype(candle_core::DType::F32)?
+        .flatten_all()?
+        .to_vec1::<f32>()?;
+    let xq: Vec<Vec<Q8Block>> = xv
+        .chunks_exact(inn)
+        .map(quantize_row_q8_0)
+        .collect::<Result<_>>()?;
+    // Output rows are split across threads; each output element is independent.
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .clamp(1, 8);
+    let per = out.div_ceil(threads).max(1);
+    // Layout while computing: [out, rows]; transposed to [rows, out] at the end.
+    let mut yt = vec![0f32; out * rows];
+    let data_ref: &[u8] = &data;
+    let xq_ref = &xq;
+    std::thread::scope(|scope| {
+        for (ci, chunk) in yt.chunks_mut(per * rows).enumerate() {
+            scope.spawn(move || {
+                for (ri, row_out) in chunk.chunks_mut(rows).enumerate() {
+                    let r = ci * per + ri;
+                    let wrow = &data_ref[r * row_bytes..(r + 1) * row_bytes];
+                    for (c, dst) in row_out.iter_mut().enumerate() {
+                        *dst = vec_dot_q8_0(wrow, &xq_ref[c]);
+                    }
+                }
+            });
+        }
+    });
+    let mut y = vec![0f32; rows * out];
+    for r in 0..out {
+        for c in 0..rows {
+            y[c * out + r] = yt[r * rows + c];
+        }
+    }
+    Ok(Tensor::from_vec(y, (rows, out), &Device::Cpu)?.to_device(x.device())?)
+}
+
+enum Weight {
+    /// Q8_0 storage, computed with [`q8_matmul`].
+    Q8(Box<QTensor>),
+    /// Any other storage type, computed by candle's quantized matmul.
+    Other(QMatMul),
+}
+
+/// `y = x W^T + b` with `W` kept in its storage type.
 pub struct Linear {
-    weight: QMatMul,
+    weight: Weight,
     bias: Option<Tensor>,
+}
+
+impl std::fmt::Debug for Linear {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let kind = match &self.weight {
+            Weight::Q8(q) => format!("Q8_0 {:?}", q.shape().dims()),
+            Weight::Other(_) => "other".to_string(),
+        };
+        f.debug_struct("Linear")
+            .field("weight", &kind)
+            .field("bias", &self.bias.is_some())
+            .finish()
+    }
 }
 
 impl Linear {
     pub fn new(weight: QTensor, bias: Option<Tensor>) -> Result<Self> {
-        Ok(Self {
-            weight: QMatMul::from_qtensor(weight)?,
-            bias,
-        })
+        let weight = if weight.dtype() == GgmlDType::Q8_0 {
+            Weight::Q8(Box::new(weight))
+        } else {
+            Weight::Other(QMatMul::from_qtensor(weight)?)
+        };
+        Ok(Self { weight, bias })
     }
 
     /// `x` is `[rows, in]`; the result is `[rows, out]`.
     pub fn forward(&self, x: &Tensor) -> Result<Tensor> {
-        let y = self.weight.forward(x)?;
+        let y = match &self.weight {
+            Weight::Q8(q) => q8_matmul(q, x)?,
+            Weight::Other(m) => m.forward(x)?,
+        };
         match &self.bias {
             Some(b) => Ok(y.broadcast_add(b)?),
             None => Ok(y),
@@ -54,12 +302,39 @@ pub fn load_dense(gguf: &GgufFile, name: &str, device: &Device) -> Result<Tensor
     Ok(gguf.load_qtensor(name, device)?.dequantize(device)?)
 }
 
-/// RMSNorm over the last axis: `x / sqrt(mean(x^2) + eps) * weight`.
+/// RMSNorm over the last axis, same arithmetic as ggml `rms_norm` followed by `mul`:
+/// `sum` of `x*x` (each product in f32, accumulated in f64 like `ggml_float`),
+/// `mean = (f32)(sum / n)`, `scale = 1 / sqrtf(mean + eps)` in f32, then
+/// `(x * scale) * weight` in f32.
 pub fn rms_norm(x: &Tensor, weight: &Tensor, eps: f32) -> Result<Tensor> {
-    let last = x.rank() - 1;
-    let mean_sq = x.sqr()?.mean_keepdim(last)?;
-    let inv = (mean_sq + f64::from(eps))?.powf(-0.5)?;
-    Ok(x.broadcast_mul(&inv)?.broadcast_mul(weight)?)
+    let dims = x.dims().to_vec();
+    let n = *dims
+        .last()
+        .ok_or_else(|| Error::Config("rms_norm on a scalar".into()))?;
+    let xv = x
+        .to_device(&Device::Cpu)?
+        .to_dtype(candle_core::DType::F32)?
+        .flatten_all()?
+        .to_vec1::<f32>()?;
+    let wv = weight
+        .to_device(&Device::Cpu)?
+        .to_dtype(candle_core::DType::F32)?
+        .flatten_all()?
+        .to_vec1::<f32>()?;
+    if wv.len() != n || n == 0 {
+        return Err(Error::Config(format!(
+            "rms_norm gain {} vs width {n}",
+            wv.len()
+        )));
+    }
+    let mut out = Vec::with_capacity(xv.len());
+    for row in xv.chunks_exact(n) {
+        let sum: f64 = row.iter().map(|v| f64::from(v * v)).sum();
+        let mean = (sum / n as f64) as f32;
+        let scale = 1.0f32 / (mean + eps).sqrt();
+        out.extend(row.iter().zip(&wv).map(|(v, w)| (v * scale) * w));
+    }
+    Ok(Tensor::from_vec(out, dims, &Device::Cpu)?.to_device(x.device())?)
 }
 
 /// `x * sigmoid(x)`.
@@ -86,7 +361,6 @@ pub fn softmax_last(x: &Tensor) -> Result<Tensor> {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
-    use candle_core::quantized::GgmlDType;
     use candle_core::DType;
 
     fn values(t: &Tensor) -> Vec<f32> {
@@ -109,7 +383,6 @@ mod tests {
         let inv = 1.0f32 / (7.5f32 + 1e-6).sqrt();
         let want = [inv, inv * 2.0 * 0.5, inv * 3.0 * 2.0, -(inv * 4.0)];
         assert_close(&values(&y), &want, 1e-6);
-        // Without gain the output has unit mean square.
         let ones = Tensor::ones(4, DType::F32, &Device::Cpu).unwrap();
         let plain = values(&rms_norm(&x, &ones, 0.0).unwrap());
         let ms: f32 = plain.iter().map(|v| v * v).sum::<f32>() / 4.0;
@@ -142,8 +415,115 @@ mod tests {
     }
 
     #[test]
-    fn linear_applies_weight_transpose_and_bias() {
-        // Weight [out=2, in=3] as candle stores it; y = x W^T + b.
+    fn f16_conversions_round_trip_and_round_ties_to_even() {
+        assert_eq!(f32_to_f16(1.0), 0x3c00);
+        assert_eq!(f32_to_f16(-2.0), 0xc000);
+        assert_eq!(f32_to_f16(0.0), 0x0000);
+        assert_eq!(f16_to_f32(0x3c00), 1.0);
+        assert_eq!(f16_to_f32(0x0001), 2f32.powi(-24));
+        assert_eq!(f16_to_f32(0x7bff), 65504.0);
+        // 1 + 2^-11 is exactly halfway between 1 and 1 + 2^-10: ties to even gives 1.
+        assert_eq!(f32_to_f16(1.0 + 2f32.powi(-11)), 0x3c00);
+        // 1 + 3 * 2^-11 is halfway between 1+2^-10 (odd) and 1+2^-9 (even): gives 1 + 2^-9.
+        assert_eq!(f32_to_f16(1.0 + 3.0 * 2f32.powi(-11)), 0x3c02);
+        // 0.05 in fp16: 0x2A66 = 614/1024 mantissa, value 0.04998779296875.
+        assert_eq!(f32_to_f16(0.05), 0x2a66);
+        assert_eq!(f16_to_f32(0x2a66), 0.049_987_793_f32);
+        assert_eq!(f32_to_f16(70000.0), 0x7c00);
+        // Largest value below the fp16 minimum normal rounds into the subnormal range.
+        assert_eq!(f32_to_f16(2f32.powi(-24) * 0.5), 0x0000);
+        assert_eq!(f32_to_f16(2f32.powi(-24) * 0.75), 0x0001);
+    }
+
+    #[test]
+    fn quantize_row_matches_hand_computed_blocks() {
+        // Block 0: amax = 127 so d = 1 and id = 1. Values 2.5, 3.5, -2.5, 0.5, 1.5 tie
+        // at .5 and round to even: 2, 4, -2, 0, 2 (roundf would give 3, 4, -3, 1, 2).
+        let mut b0 = [0f32; 32];
+        b0[0] = 127.0;
+        b0[1] = 2.5;
+        b0[2] = 3.5;
+        b0[3] = -2.5;
+        b0[4] = 0.5;
+        b0[5] = 1.5;
+        // Block 1: all zero, so d = 0, id = 0, every q = 0.
+        let mut x = b0.to_vec();
+        x.extend([0f32; 32]);
+        let q = quantize_row_q8_0(&x).unwrap();
+        assert_eq!(q.len(), 2);
+        assert_eq!(q[0].d, 1.0);
+        assert_eq!(&q[0].qs[..6], &[127, 2, 4, -2, 0, 2]);
+        assert!(q[0].qs[6..].iter().all(|v| *v == 0));
+        assert_eq!(q[1].d, 0.0);
+        assert!(q[1].qs.iter().all(|v| *v == 0));
+    }
+
+    #[test]
+    fn quantize_row_scale_is_fp16_rounded_and_ids_use_f32_d() {
+        // amax = 6.35: d = 6.35 / 127 = 0.05 (f32), stored as fp16 0x2a66.
+        // id = 1 / d (f32). x = 6.35 gives x * id = 127 (or 126.99999..) -> 127.
+        let mut x = [0f32; 32];
+        x[0] = 6.35;
+        x[1] = -6.35;
+        x[2] = 0.05;
+        let q = quantize_row_q8_0(&x).unwrap();
+        assert_eq!(q[0].d, f16_to_f32(0x2a66));
+        assert_eq!(q[0].qs[0], 127);
+        assert_eq!(q[0].qs[1], -127);
+        // 0.05 * id is ~1.0 -> 1
+        assert_eq!(q[0].qs[2], 1);
+        assert!(quantize_row_q8_0(&[1.0; 31]).is_err());
+    }
+
+    fn q8_weight(rows: &[Vec<f32>]) -> QTensor {
+        let inn = rows[0].len();
+        let flat: Vec<f32> = rows.iter().flatten().copied().collect();
+        let t = Tensor::from_vec(flat, (rows.len(), inn), &Device::Cpu).unwrap();
+        QTensor::quantize(&t, GgmlDType::Q8_0).unwrap()
+    }
+
+    #[test]
+    fn q8_matmul_matches_dense_reference_within_quant_error() {
+        // 3 outputs, 64 inputs, 2 activation rows: compare with the float product.
+        let w_rows: Vec<Vec<f32>> = (0..3)
+            .map(|r| {
+                (0..64)
+                    .map(|i| ((i * 7 + r * 13) % 23) as f32 / 11.0 - 1.0)
+                    .collect()
+            })
+            .collect();
+        let qw = q8_weight(&w_rows);
+        let xv: Vec<f32> = (0..128)
+            .map(|i| ((i * 5) % 17) as f32 / 8.0 - 1.0)
+            .collect();
+        let x = Tensor::from_vec(xv.clone(), (2, 64), &Device::Cpu).unwrap();
+        let y = values(&q8_matmul(&qw, &x).unwrap());
+        for c in 0..2 {
+            for r in 0..3 {
+                let want: f32 = (0..64).map(|i| w_rows[r][i] * xv[c * 64 + i]).sum();
+                let got = y[c * 3 + r];
+                assert!((got - want).abs() < 0.05, "got {got}, want {want}");
+            }
+        }
+    }
+
+    #[test]
+    fn q8_dot_with_single_block_matches_hand_value() {
+        // Weight row: one block, d = 0.5, qs = 1..=32. Activation: one block, d = 2.0,
+        // qs = 2 for all 32. Sum of qs_w * qs_x = 2 * (1+...+32) = 1056.
+        // Scale = 0.5 * 2.0 = 1.0, so the dot is 1056.
+        let mut row = Vec::new();
+        row.extend(f32_to_f16(0.5).to_le_bytes());
+        row.extend((1..=32).map(|v: i8| v as u8));
+        let x = [Q8Block {
+            d: 2.0,
+            qs: [2; 32],
+        }];
+        assert_eq!(vec_dot_q8_0(&row, &x), 1056.0);
+    }
+
+    #[test]
+    fn linear_applies_weight_transpose_and_bias_for_dense_weights() {
         let w = Tensor::from_vec(vec![1f32, 0., 0., 0., 1., 2.], (2, 3), &Device::Cpu).unwrap();
         let q = QTensor::quantize(&w, GgmlDType::F32).unwrap();
         let b = Tensor::from_vec(vec![10f32, -1.0], 2, &Device::Cpu).unwrap();

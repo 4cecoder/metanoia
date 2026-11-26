@@ -344,3 +344,81 @@ fn talker_bisect_layers() {
         );
     }
 }
+
+/// Per-layer, all-rows comparison against the C++ oracle dump
+/// (`talker-layer-prefill-l{l}.bin`, written with QWEN_DUMP_DIR). Set
+/// `QWEN_LAYER_DUMP_DIR` to the dump directory. Prints max_abs_err per layer and the worst row.
+#[test]
+#[ignore = "needs the real GGUF models and a QWEN_LAYER_DUMP_DIR from the oracle"]
+fn talker_layers_vs_cpp_dump() {
+    let dir = PathBuf::from(std::env::var("QWEN_LAYER_DUMP_DIR").expect("QWEN_LAYER_DUMP_DIR"));
+    let mut l = load();
+    let (embeds, _) = prefill_embeds(&l);
+    let t_ctx = embeds.input_embed.dim(0).unwrap();
+    let n = l.cfg.num_hidden_layers as usize;
+    let mut cache = KvCache::new(
+        n,
+        l.cfg.num_key_value_heads as usize,
+        l.cfg.head_dim as usize,
+        MAX_SEQ,
+        &Device::Cpu,
+    )
+    .unwrap();
+    // Input embeddings, all rows, against the oracle dump.
+    let emb_bytes = std::fs::read(dir.join("talker-input-embed.bin")).expect("input embed dump");
+    let emb_want: Vec<f32> = emb_bytes[4 + 4 * 2..]
+        .chunks_exact(4)
+        .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+        .collect();
+    let emb_got = flat(&embeds.input_embed);
+    let hidden0 = l.cfg.hidden_size as usize;
+    for r in 0..t_ctx {
+        let e = max_abs_err(
+            &emb_got[r * hidden0..(r + 1) * hidden0],
+            &emb_want[r * hidden0..(r + 1) * hidden0],
+        );
+        if e > 0.0 {
+            eprintln!("[input] row {r}: max_abs_err={e:.3e}");
+        }
+    }
+    let taps: Vec<usize> = (0..n).collect();
+    let t0 = Instant::now();
+    let (_, outs) = l
+        .talker
+        .forward_traced(&embeds.input_embed, &positions(0..t_ctx), &mut cache, &taps)
+        .unwrap();
+    eprintln!(
+        "[layers] prefill with taps: {:.1} ms",
+        t0.elapsed().as_secs_f64() * 1e3
+    );
+    let hidden = l.cfg.hidden_size as usize;
+    for (i, t) in outs.iter().enumerate() {
+        let bytes =
+            std::fs::read(dir.join(format!("talker-layer-prefill-l{i}.bin"))).expect("dump");
+        let i32_at = |o: usize| i32::from_le_bytes(bytes[o..o + 4].try_into().unwrap());
+        let nd = i32_at(0) as usize;
+        let shape: Vec<usize> = (0..nd).map(|k| i32_at(4 + 4 * k) as usize).collect();
+        assert_eq!(shape, [t_ctx, hidden]);
+        let want: Vec<f32> = bytes[4 + 4 * nd..]
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        let got = flat(t);
+        let mut worst = (0usize, 0f32);
+        let mut row_err = vec![0f32; t_ctx];
+        for r in 0..t_ctx {
+            for c in 0..hidden {
+                let e = (got[r * hidden + c] - want[r * hidden + c]).abs();
+                row_err[r] = row_err[r].max(e);
+                if e > worst.1 {
+                    worst = (r, e);
+                }
+            }
+        }
+        let first_bad = row_err.iter().position(|e| *e > 1e-3);
+        eprintln!(
+            "[layers] l{i:2}: max_abs_err={:.6} worst_row={} first_row_over_1e-3={:?} row_errs[0,1,last]={:.2e},{:.2e},{:.2e}",
+            worst.1, worst.0, first_bad, row_err[0], row_err[1], row_err[t_ctx - 1]
+        );
+    }
+}

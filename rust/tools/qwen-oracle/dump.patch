@@ -124,3 +124,42 @@
          if ((int) ref_ids.size() < 8) {
              fprintf(stderr, "[Prompt] FATAL: ref_text tokenized too short (%d tokens)\n", (int) ref_ids.size());
              return false;
+
+--- a/src/talker-forward.h	2026-11-26 16:03:16
++++ b/src/talker-forward.h	2026-11-26 16:03:16
+@@ -318,10 +318,17 @@
+     const bool                        record_taps = (dump_dir != NULL) && (n_past == 0);
+     struct ggml_tensor *              h           = x_in;
+     std::vector<struct ggml_tensor *> taps(TALKER_N_BISECT_LAYERS, NULL);
++    // QWEN_DUMP_DIR oracle dump: every layer output of the prefill, [T, hidden].
++    std::vector<struct ggml_tensor *> all_taps((size_t) n_layers, NULL);
+     for (int l = 0; l < n_layers; l++) {
+         h = talker_layer_forward(gctx, tw, tw->layers[(size_t) l], h, pos_in, mask_in, rows_in,
+                                  kv_cache_k(kv, kv_set, l), kv_cache_v(kv, kv_set, l), T, n_kv_pad, use_flash_attn,
+                                  clamp_fp16, gf);
++        if (dump_dir != NULL && n_past == 0) {
++            all_taps[(size_t) l] = h;
++            ggml_set_output(h);
++            ggml_build_forward_expand(gf, h);
++        }
+         if (record_taps && talker_is_bisect_layer(l)) {
+             for (int i = 0; i < TALKER_N_BISECT_LAYERS; i++) {
+                 if (TALKER_BISECT_LAYERS[i] == l) {
+@@ -434,6 +441,17 @@
+         }
+         ggml_backend_tensor_get(h_final, buf.data(), 0, buf.size() * sizeof(float));
+         debug_dump_2d(&d, "talker-hidden-prefill-final", buf.data(), T, hidden);
++    }
++    if (dump_dir != NULL && n_past == 0) {
++        DebugDumper d;
++        debug_init(&d, dump_dir);
++        std::vector<float> buf((size_t) T * (size_t) hidden);
++        for (int l = 0; l < n_layers; l++) {
++            ggml_backend_tensor_get(all_taps[(size_t) l], buf.data(), 0, buf.size() * sizeof(float));
++            char name[64];
++            snprintf(name, sizeof(name), "talker-layer-prefill-l%d", l);
++            debug_dump_2d(&d, name, buf.data(), T, hidden);
++        }
+     }
+ 
+     // Pull the last position logits, the only per step readback on the
