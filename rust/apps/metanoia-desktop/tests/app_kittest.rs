@@ -5,12 +5,13 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use egui::Role;
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 use metanoia_desktop::catalog::Catalog;
 use metanoia_desktop::DesktopApp;
 use metanoia_runtime::{Paths, Runtime};
-use metanoia_state::{Action, Job, Passage};
+use metanoia_state::{Action, GlassQuality, Job, Passage, Tab};
 
 fn content_db() -> PathBuf {
     PathBuf::from(concat!(
@@ -74,4 +75,97 @@ fn next_chapter_button_opens_john_3_and_verse_16_is_labelled() {
         value.contains("For God so loved"),
         "verse 16 text was {value:?}"
     );
+}
+
+fn harness_for(data_dir: &std::path::Path) -> Harness<'static, DesktopApp> {
+    harness_sized(data_dir, egui::vec2(1440.0, 900.0))
+}
+
+fn harness_sized(data_dir: &std::path::Path, size: egui::Vec2) -> Harness<'static, DesktopApp> {
+    let app = build_app(data_dir);
+    Harness::builder().with_size(size).build_ui_state(
+        |ui, app: &mut DesktopApp| {
+            app.logic();
+            app.show(ui);
+        },
+        app,
+    )
+}
+
+#[test]
+fn every_rail_tab_switches_the_active_tab() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let mut harness = harness_for(data_dir.path());
+    harness.run();
+    let tabs = [
+        (Tab::Search, "Search"),
+        (Tab::Study, "Study"),
+        (Tab::Notes, "Notes"),
+        (Tab::Library, "Library"),
+        (Tab::Voice, "Voice"),
+        (Tab::Stats, "Stats"),
+        (Tab::Settings, "Settings"),
+        (Tab::Reader, "Reader"),
+    ];
+    for (tab, label) in tabs {
+        harness.get_by_role_and_label(Role::Tab, label).click();
+        harness.run();
+        assert_eq!(
+            harness.state().state().active_tab,
+            tab,
+            "after clicking {label}"
+        );
+    }
+}
+
+#[test]
+fn hovering_verse_16_then_highlight_annotates_it() {
+    let data_dir = tempfile::tempdir().unwrap();
+    // Verse 16 sits below the first screen of John 3, so use a tall window.
+    let mut harness = harness_sized(data_dir.path(), egui::vec2(1440.0, 2600.0));
+    harness.state_mut().dispatch(Action::Navigate {
+        passage: Passage::new("NKJV", "John", 3, None),
+    });
+    settle(&mut harness, "John", 3);
+
+    harness.get_by_label("Verse 16").hover();
+    harness.run();
+    harness.get_by_label("Highlight verse 16").click();
+    harness.run();
+    for _ in 0..200 {
+        harness.state_mut().wait_idle(Duration::from_millis(50));
+        harness.run_steps(1);
+        if harness
+            .state()
+            .state()
+            .annotations
+            .highlights
+            .contains_key(&16)
+        {
+            break;
+        }
+    }
+    let highlights = &harness.state().state().annotations.highlights;
+    assert!(
+        highlights.contains_key(&16),
+        "highlights were {highlights:?}"
+    );
+}
+
+#[test]
+fn glass_quality_in_settings_persists_to_state_and_file() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let mut harness = harness_for(data_dir.path());
+    harness.run();
+    harness.get_by_role_and_label(Role::Tab, "Settings").click();
+    harness.run();
+    harness.get_by_label("Glass quality");
+    harness.get_by_label("Static").click();
+    harness.run();
+    assert_eq!(
+        harness.state().state().settings.glass_quality,
+        GlassQuality::Static
+    );
+    let saved = std::fs::read_to_string(data_dir.path().join("settings.json")).unwrap();
+    assert!(saved.contains("\"static\""), "settings.json was {saved}");
 }

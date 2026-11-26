@@ -3,6 +3,7 @@
 pub mod app;
 pub mod catalog;
 pub mod format;
+pub mod glass;
 pub mod paths;
 pub mod theme;
 pub mod views;

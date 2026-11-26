@@ -71,7 +71,11 @@ fn main() -> ExitCode {
     let result = eframe::run_native(
         "Metanoia",
         options,
-        Box::new(move |cc| Ok(Box::new(DesktopApp::new(runtime, catalog, &cc.egui_ctx)))),
+        Box::new(move |cc| {
+            let mut app = DesktopApp::new(runtime, catalog, &cc.egui_ctx);
+            app.attach_render_state(cc.wgpu_render_state.clone());
+            Ok(Box::new(app))
+        }),
     );
     match result {
         Ok(()) => ExitCode::SUCCESS,

@@ -1,18 +1,32 @@
 //! `DesktopApp`: owns the runtime and renders `State`. Every interaction is an `Action`.
 
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use egui::Ui;
+use egui::{CentralPanel, Context, Frame, Key, LayerId, Modifiers, Rect, Ui};
+use metanoia_glass::{Glass, GlassConfig, Quality};
 use metanoia_runtime::Runtime;
-use metanoia_state::{Action, State};
+use metanoia_state::{Action, GlassQuality, State, Tab};
+use metanoia_ui::glass_panel;
+use metanoia_ui::tokens::{radius, space};
 
 use crate::catalog::Catalog;
+use crate::glass::GlassPanels;
 use crate::theme;
-use crate::views;
+use crate::views::{self, TABS};
+
+/// Seconds between `Tick` actions (read-time clock and stats refresh).
+const TICK: Duration = Duration::from_secs(1);
 
 pub struct DesktopApp {
     runtime: Runtime,
     catalog: Catalog,
+    /// wgpu state from eframe. `None` when the renderer is not wgpu; the UI then paints frosted fallbacks.
+    render_state: Option<eframe::egui_wgpu::RenderState>,
+    glass: Option<Glass>,
+    /// Quality and reduce-motion the current `glass` was built with.
+    glass_key: Option<(GlassQuality, bool)>,
+    glass_error: Option<String>,
+    last_tick: Option<Instant>,
 }
 
 impl std::fmt::Debug for DesktopApp {
@@ -20,7 +34,9 @@ impl std::fmt::Debug for DesktopApp {
         f.debug_struct("DesktopApp")
             .field("runtime", &self.runtime)
             .field("catalog", &self.catalog)
-            .finish()
+            .field("glass", &self.glass.is_some())
+            .field("glass_error", &self.glass_error)
+            .finish_non_exhaustive()
     }
 }
 
@@ -28,7 +44,7 @@ impl DesktopApp {
     /// Wires the runtime waker to `ctx` and opens the initial passage. The state default
     /// (Genesis 1, NKJV) is used when the catalog has that version; otherwise the first
     /// version and its first book are used.
-    pub fn new(mut runtime: Runtime, catalog: Catalog, ctx: &egui::Context) -> Self {
+    pub fn new(mut runtime: Runtime, catalog: Catalog, ctx: &Context) -> Self {
         let waker = ctx.clone();
         runtime.set_waker(move || waker.request_repaint());
         let mut passage = runtime.state().passage.clone();
@@ -44,12 +60,33 @@ impl DesktopApp {
             }
         }
         runtime.dispatch(Action::Navigate { passage });
-        Self { runtime, catalog }
+        Self {
+            runtime,
+            catalog,
+            render_state: None,
+            glass: None,
+            glass_key: None,
+            glass_error: None,
+            last_tick: None,
+        }
     }
 
-    /// Applies completed background results. Runs once per frame before `show`.
+    /// Gives the app the wgpu render state. The glass background is built from it on the first frame.
+    pub fn attach_render_state(&mut self, render_state: Option<eframe::egui_wgpu::RenderState>) {
+        self.render_state = render_state;
+        self.glass_key = None;
+    }
+
+    /// Applies completed background results and sends the clock tick. Runs once per frame before `show`.
     pub fn logic(&mut self) {
         self.runtime.poll();
+        let due = self.last_tick.is_none_or(|t| t.elapsed() >= TICK);
+        if due {
+            self.last_tick = Some(Instant::now());
+            self.dispatch(Action::Tick {
+                now_ms: now_millis(),
+            });
+        }
     }
 
     /// Sends an action through the runtime. The only way the UI changes state.
@@ -69,6 +106,16 @@ impl DesktopApp {
         &self.runtime
     }
 
+    /// The glass background, when the GPU backend could build it.
+    pub fn glass(&self) -> Option<&Glass> {
+        self.glass.as_ref()
+    }
+
+    /// Why the glass background is not drawing, if it failed to start.
+    pub fn glass_error(&self) -> Option<&str> {
+        self.glass_error.as_deref()
+    }
+
     /// Blocks up to `timeout` until no runtime work is in flight, then applies results.
     pub fn wait_idle(&mut self, timeout: Duration) -> bool {
         let idle = self.runtime.run_until_idle(timeout);
@@ -76,28 +123,161 @@ impl DesktopApp {
         idle
     }
 
+    /// Rebuilds the glass when its quality or reduce-motion setting changed.
+    fn sync_glass(&mut self) {
+        let settings = &self.runtime.state().settings;
+        let key = (settings.glass_quality, settings.reduce_motion);
+        if self.glass_key == Some(key) {
+            return;
+        }
+        self.glass_key = Some(key);
+        let Some(render_state) = self.render_state.as_ref() else {
+            self.glass = None;
+            return;
+        };
+        let quality = match key.0 {
+            GlassQuality::Off => Quality::Off,
+            GlassQuality::Static => Quality::Static,
+            GlassQuality::Fluid => Quality::Fluid,
+        };
+        let cfg = GlassConfig {
+            quality,
+            reduce_motion: key.1,
+            ..GlassConfig::default()
+        };
+        match Glass::new(render_state, cfg) {
+            Ok(glass) => {
+                self.glass = Some(glass);
+                self.glass_error = None;
+            }
+            Err(err) => {
+                self.glass = None;
+                self.glass_error = Some(err.to_string());
+            }
+        }
+    }
+
     /// Renders the whole window. Collects the user's actions, then dispatches them.
     pub fn show(&mut self, ui: &mut Ui) {
-        theme::apply(
-            ui.ctx(),
-            self.runtime.state().settings.english_font_size as f32,
-        );
+        let ctx = ui.ctx().clone();
+        self.sync_glass();
+        let settings = self.runtime.state().settings.clone();
+        theme::apply(&ctx, &settings);
+        ctx.request_repaint_after(TICK);
+        if let Some(glass) = self.glass.as_mut() {
+            glass.begin_frame(&ctx);
+        }
+
         let mut actions: Vec<Action> = Vec::new();
         {
             let state = self.runtime.state();
-            views::top_bar::show(ui, state, &self.catalog, &mut actions);
-            views::status::show(ui, state, self.runtime.last_error());
-            views::search::show(ui, state, &mut actions);
-            views::reader::show(ui, state, &mut actions);
+            keyboard(&ctx, state, &mut actions);
+            let mut sink = GlassPanels {
+                glass: self.glass.as_mut(),
+            };
+            views::top_bar::show(ui, state, &self.catalog, &mut sink, &mut actions);
+            views::status::show(ui, state, self.runtime.last_error(), &mut sink);
+            views::rail::show(ui, state, &mut sink, &mut actions);
+            if state.inspector_open {
+                views::inspector::show(ui, state, &mut sink, &mut actions);
+            }
+            central(ui, state, &self.catalog, &mut sink, &mut actions);
         }
         for action in actions {
             self.dispatch(action);
         }
+        if let Some(text) = self.runtime.take_clipboard() {
+            if let Ok(mut clipboard) = arboard::Clipboard::new() {
+                // A failed clipboard write is not fatal; the verse text stays readable in the reader.
+                let _ = clipboard.set_text(text);
+            }
+        }
+
+        match self.glass.as_mut() {
+            Some(glass) => glass.paint_background(&ctx),
+            None => {
+                let fill = theme::palette(&settings).bg_deep;
+                ctx.layer_painter(LayerId::background())
+                    .rect_filled(ctx.content_rect(), 0.0, fill);
+            }
+        }
     }
 }
 
+/// Reader keyboard shortcuts. Typing in a field suppresses the plain-key ones.
+fn keyboard(ctx: &Context, state: &State, actions: &mut Vec<Action>) {
+    if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::K)) {
+        ctx.memory_mut(|m| m.request_focus(views::top_bar::search_id()));
+    }
+    let number_keys = [
+        Key::Num1,
+        Key::Num2,
+        Key::Num3,
+        Key::Num4,
+        Key::Num5,
+        Key::Num6,
+        Key::Num7,
+        Key::Num8,
+    ];
+    for (key, (tab, _, _)) in number_keys.into_iter().zip(TABS) {
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, key)) {
+            actions.push(Action::SwitchTab { tab });
+        }
+    }
+    if !ctx.egui_wants_keyboard_input() {
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowLeft)) {
+            actions.push(Action::PrevChapter);
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowRight)) {
+            actions.push(Action::NextChapter);
+        }
+    }
+    if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+        if state.inspector_open {
+            actions.push(Action::ToggleInspector);
+        } else if state.search_open {
+            actions.push(Action::CloseSearch);
+        }
+    }
+}
+
+/// The central glass card: the reading column on the Reader tab, the other tabs' content otherwise.
+fn central(
+    ui: &mut Ui,
+    state: &State,
+    catalog: &Catalog,
+    sink: &mut GlassPanels<'_>,
+    actions: &mut Vec<Action>,
+) {
+    CentralPanel::default().frame(Frame::NONE).show(ui, |ui| {
+        let area = ui.max_rect().shrink2(egui::vec2(space::LG, space::SM));
+        let width = area.width().min(760.0);
+        let rect = Rect::from_center_size(area.center(), egui::vec2(width, area.height()));
+        glass_panel(ui, sink, rect, radius::PANEL, |ui| match state.active_tab {
+            Tab::Reader => views::reader::content(ui, state, actions),
+            Tab::Search => views::search::content(ui, state, actions),
+            Tab::Study => views::study::content(ui, state, actions),
+            Tab::Notes => views::notes::content(ui, state, actions),
+            Tab::Library => views::library::content(ui, state, actions),
+            Tab::Voice => views::voice::content(ui, state, actions),
+            Tab::Stats => views::stats::content(ui, state, actions),
+            Tab::Settings => {
+                let versions = catalog.versions().to_vec();
+                views::settings::content(ui, state, &versions, actions);
+            }
+        });
+    });
+}
+
+fn now_millis() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
 impl eframe::App for DesktopApp {
-    fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, _ctx: &Context, _frame: &mut eframe::Frame) {
         self.logic();
     }
 

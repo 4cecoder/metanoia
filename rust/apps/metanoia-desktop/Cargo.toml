@@ -15,7 +15,10 @@ metanoia-core = { workspace = true }
 metanoia-db = { workspace = true }
 metanoia-state = { workspace = true }
 metanoia-runtime = { workspace = true }
+metanoia-ui = { workspace = true }
+metanoia-glass = { workspace = true }
 serde_json = { workspace = true }
+arboard = "3"
 eframe = { version = "0.37.0", default-features = false, features = ["wgpu", "accesskit", "default_fonts", "wayland", "x11"] }
 egui = "0.37.0"
 

@@ -1,61 +1,47 @@
-//! Left panel with search results. Hidden until a search has been submitted.
+//! Search tab: results of the last submitted query. Clicking one opens its verse.
 
-use egui::{Panel, RichText, ScrollArea, Ui};
+use egui::{RichText, ScrollArea, Ui};
 use metanoia_state::{Action, Job, State};
+use metanoia_ui::tokens::{size, space};
+use metanoia_ui::{section_header, set_label};
 
 use crate::format::passage_title;
-use crate::theme;
 
-pub fn show(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
-    if matches!(state.search, Job::Idle) {
-        return;
-    }
-    Panel::left("search_results")
-        .resizable(true)
-        .default_size(320.0)
-        .show(ui, |ui| {
+pub fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
+    section_header(ui, "Search");
+    ui.add_space(space::SM);
+    match &state.search {
+        Job::Idle => {
+            ui.label("Type in the search field at the top and press Enter.");
+        }
+        Job::Loading => {
             ui.horizontal(|ui| {
-                ui.heading("Results");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Close").clicked() {
-                        actions.push(Action::SetSearchQuery {
-                            query: String::new(),
-                        });
-                        actions.push(Action::SubmitSearch);
+                ui.spinner();
+                ui.label("Searching...");
+            });
+        }
+        Job::Failed(err) => {
+            let p = metanoia_ui::current_palette(ui.ctx());
+            ui.label(RichText::new(format!("Search failed: {err}")).color(p.danger));
+        }
+        Job::Ready(hits) if hits.is_empty() => {
+            ui.label("No matches.");
+        }
+        Job::Ready(hits) => {
+            ui.label(RichText::new(format!("{} results", hits.len())).size(size::SM));
+            ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for (index, hit) in hits.iter().enumerate() {
+                        let title = passage_title(&hit.passage);
+                        let row = ui.selectable_label(false, format!("{title}\n{}", hit.text));
+                        set_label(&row, egui::Role::ListItem, &title);
+                        if row.clicked() {
+                            actions.push(Action::OpenSearchHit { index });
+                        }
+                        ui.add_space(space::XS);
                     }
                 });
-            });
-            ui.separator();
-            match &state.search {
-                Job::Idle => {}
-                Job::Loading => {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label("Searching...");
-                    });
-                }
-                Job::Failed(err) => {
-                    ui.label(RichText::new(format!("Search failed: {err}")).color(theme::RED));
-                }
-                Job::Ready(hits) if hits.is_empty() => {
-                    ui.label(RichText::new("No matches").color(theme::FG_DIM));
-                }
-                Job::Ready(hits) => {
-                    ScrollArea::vertical()
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            for hit in hits {
-                                let title = passage_title(&hit.passage);
-                                let row =
-                                    ui.selectable_label(false, format!("{title}\n{}", hit.text));
-                                if row.clicked() {
-                                    actions.push(Action::Navigate {
-                                        passage: hit.passage.clone(),
-                                    });
-                                }
-                            }
-                        });
-                }
-            }
-        });
+        }
+    }
 }
