@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod support;
 
 use std::cell::Cell;
@@ -9,7 +10,9 @@ use support::*;
 #[test]
 fn dispatch_returns_effects_and_updates_state() {
     let mut store = Store::new(State::default(), Box::new(TestCanon::new()));
-    let effects = store.dispatch(Action::Navigate { passage: p("John", 3, None) });
+    let effects = store.dispatch(Action::Navigate {
+        passage: p("John", 3, None),
+    });
     assert_eq!(effects, vec![Effect::LoadChapter(p("John", 3, None))]);
     assert_eq!(store.state().passage.book, "John");
 }
@@ -30,7 +33,9 @@ fn subscribers_notified_only_when_state_changes() {
 #[test]
 fn snapshot_json_parses_back_to_state() {
     let mut store = Store::new(State::default(), Box::new(TestCanon::new()));
-    store.dispatch(Action::SetSearchQuery { query: "grace".into() });
+    store.dispatch(Action::SetSearchQuery {
+        query: "grace".into(),
+    });
     let json = store.snapshot_json().unwrap();
     let back: State = serde_json::from_str(&json).unwrap();
     assert_eq!(&back, store.state());

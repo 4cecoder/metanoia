@@ -83,11 +83,19 @@ const DEUTERO: &[Canon] = &[C, O, E];
 const ETH_ONLY: &[Canon] = &[E];
 
 use BookSection as S;
-use TextTradition as T;
 use Testament as Te;
+use TextTradition as T;
 
 /// (name, chapters, testament, canons, tradition, section, is_apocrypha)
-type Spec = (&'static str, u32, Testament, &'static [Canon], TextTradition, BookSection, bool);
+type Spec = (
+    &'static str,
+    u32,
+    Testament,
+    &'static [Canon],
+    TextTradition,
+    BookSection,
+    bool,
+);
 
 #[rustfmt::skip]
 const SPECS: &[Spec] = &[
@@ -194,15 +202,19 @@ pub fn books() -> &'static [BibleBook] {
     BOOKS.get_or_init(|| {
         SPECS
             .iter()
-            .map(|&(name, chapters, testament, canons, text_tradition, section, is_apocrypha)| BibleBook {
-                name: name.to_string(),
-                chapters,
-                testament,
-                is_apocrypha,
-                canons: canons.iter().copied().collect(),
-                text_tradition,
-                section,
-            })
+            .map(
+                |&(name, chapters, testament, canons, text_tradition, section, is_apocrypha)| {
+                    BibleBook {
+                        name: name.to_string(),
+                        chapters,
+                        testament,
+                        is_apocrypha,
+                        canons: canons.iter().copied().collect(),
+                        text_tradition,
+                        section,
+                    }
+                },
+            )
             .collect()
     })
 }
@@ -214,24 +226,79 @@ pub fn find_book(name: &str) -> Option<&'static BibleBook> {
 
 /// Abbreviation to canonical name. Keys are lowercase, no spaces.
 pub const BIBLE_ABBREVIATIONS: &[(&str, &str)] = &[
-    ("gen", "Genesis"), ("ex", "Exodus"), ("lev", "Leviticus"), ("num", "Numbers"), ("deut", "Deuteronomy"),
-    ("josh", "Joshua"), ("judg", "Judges"), ("ruth", "Ruth"), ("1sam", "1Samuel"), ("2sam", "2Samuel"),
-    ("1ki", "1Kings"), ("2ki", "2Kings"), ("1chr", "1Chronicles"), ("2chr", "2Chronicles"), ("ezr", "Ezra"),
-    ("neh", "Nehemiah"), ("ps", "Psalms"), ("prov", "Proverbs"), ("eccl", "Ecclesiastes"), ("song", "SongofSolomon"),
-    ("isa", "Isaiah"), ("jer", "Jeremiah"), ("lam", "Lamentations"), ("eze", "Ezekiel"), ("dan", "Daniel"),
-    ("hos", "Hosea"), ("joe", "Joel"), ("am", "Amos"), ("oba", "Obadiah"), ("jon", "Jonah"), ("mic", "Micah"),
-    ("nah", "Nahum"), ("hab", "Habakkuk"), ("zep", "Zephaniah"), ("hag", "Haggai"), ("zec", "Zechariah"), ("mal", "Malachi"),
-    ("matt", "Matthew"), ("mk", "Mark"), ("lk", "Luke"), ("jn", "John"), ("act", "Acts"), ("rom", "Romans"),
-    ("1cor", "1Corinthians"), ("2cor", "2Corinthians"), ("gal", "Galatians"), ("eph", "Ephesians"), ("phi", "Philippians"),
-    ("col", "Colossians"), ("1the", "1Thessalonians"), ("2the", "2Thessalonians"), ("1tim", "1Timothy"), ("2tim", "2Timothy"),
-    ("tit", "Titus"), ("phm", "Philemon"), ("heb", "Hebrews"), ("jam", "James"), ("1pet", "1Peter"), ("2pet", "2Peter"),
-    ("1jn", "1John"), ("2jn", "2John"), ("3jn", "3John"), ("jud", "Jude"), ("rev", "Revelation"),
+    ("gen", "Genesis"),
+    ("ex", "Exodus"),
+    ("lev", "Leviticus"),
+    ("num", "Numbers"),
+    ("deut", "Deuteronomy"),
+    ("josh", "Joshua"),
+    ("judg", "Judges"),
+    ("ruth", "Ruth"),
+    ("1sam", "1Samuel"),
+    ("2sam", "2Samuel"),
+    ("1ki", "1Kings"),
+    ("2ki", "2Kings"),
+    ("1chr", "1Chronicles"),
+    ("2chr", "2Chronicles"),
+    ("ezr", "Ezra"),
+    ("neh", "Nehemiah"),
+    ("ps", "Psalms"),
+    ("prov", "Proverbs"),
+    ("eccl", "Ecclesiastes"),
+    ("song", "SongofSolomon"),
+    ("isa", "Isaiah"),
+    ("jer", "Jeremiah"),
+    ("lam", "Lamentations"),
+    ("eze", "Ezekiel"),
+    ("dan", "Daniel"),
+    ("hos", "Hosea"),
+    ("joe", "Joel"),
+    ("am", "Amos"),
+    ("oba", "Obadiah"),
+    ("jon", "Jonah"),
+    ("mic", "Micah"),
+    ("nah", "Nahum"),
+    ("hab", "Habakkuk"),
+    ("zep", "Zephaniah"),
+    ("hag", "Haggai"),
+    ("zec", "Zechariah"),
+    ("mal", "Malachi"),
+    ("matt", "Matthew"),
+    ("mk", "Mark"),
+    ("lk", "Luke"),
+    ("jn", "John"),
+    ("act", "Acts"),
+    ("rom", "Romans"),
+    ("1cor", "1Corinthians"),
+    ("2cor", "2Corinthians"),
+    ("gal", "Galatians"),
+    ("eph", "Ephesians"),
+    ("phi", "Philippians"),
+    ("col", "Colossians"),
+    ("1the", "1Thessalonians"),
+    ("2the", "2Thessalonians"),
+    ("1tim", "1Timothy"),
+    ("2tim", "2Timothy"),
+    ("tit", "Titus"),
+    ("phm", "Philemon"),
+    ("heb", "Hebrews"),
+    ("jam", "James"),
+    ("1pet", "1Peter"),
+    ("2pet", "2Peter"),
+    ("1jn", "1John"),
+    ("2jn", "2John"),
+    ("3jn", "3John"),
+    ("jud", "Jude"),
+    ("rev", "Revelation"),
 ];
 
 /// Canonical book name for an abbreviation (case-insensitive).
 pub fn book_for_abbreviation(abbr: &str) -> Option<&'static str> {
     let key = abbr.to_lowercase();
-    BIBLE_ABBREVIATIONS.iter().find(|(a, _)| *a == key).map(|(_, b)| *b)
+    BIBLE_ABBREVIATIONS
+        .iter()
+        .find(|(a, _)| *a == key)
+        .map(|(_, b)| *b)
 }
 
 /// Strong's-number language prefix, derived from the book table.
@@ -273,12 +340,18 @@ impl BibleBook {
             "Universal".into()
         } else if c.contains(&Canon::Ethiopian) && !c.contains(&Canon::Catholic) {
             "Ethiopian Only".into()
-        } else if c.contains(&Canon::Catholic) && c.contains(&Canon::Orthodox) && !c.contains(&Canon::Protestant) {
+        } else if c.contains(&Canon::Catholic)
+            && c.contains(&Canon::Orthodox)
+            && !c.contains(&Canon::Protestant)
+        {
             "Catholic & Orthodox".into()
         } else if c.contains(&Canon::Orthodox) && !c.contains(&Canon::Protestant) {
             "Orthodox".into()
         } else {
-            c.iter().map(|k| format!("{k:?}")).collect::<Vec<_>>().join(" & ")
+            c.iter()
+                .map(|k| format!("{k:?}"))
+                .collect::<Vec<_>>()
+                .join(" & ")
         }
     }
 
@@ -312,27 +385,81 @@ fn section_order(section: BookSection) -> &'static [&'static str] {
     match section {
         S::Pentateuch => &["Genesis", "Exodus", "Leviticus", "Numbers", "Deuteronomy"],
         S::Historical => &[
-            "Joshua", "Judges", "Ruth", "1Samuel", "2Samuel", "1Kings", "2Kings",
-            "1Chronicles", "2Chronicles", "Ezra", "Nehemiah", "Esther",
+            "Joshua",
+            "Judges",
+            "Ruth",
+            "1Samuel",
+            "2Samuel",
+            "1Kings",
+            "2Kings",
+            "1Chronicles",
+            "2Chronicles",
+            "Ezra",
+            "Nehemiah",
+            "Esther",
         ],
         S::Deuterocanonical => &["Tobit", "Judith", "1Maccabees", "2Maccabees"],
-        S::Wisdom => &["Job", "Psalms", "Proverbs", "Ecclesiastes", "SongofSolomon", "Wisdom", "Sirach", "Baruch"],
+        S::Wisdom => &[
+            "Job",
+            "Psalms",
+            "Proverbs",
+            "Ecclesiastes",
+            "SongofSolomon",
+            "Wisdom",
+            "Sirach",
+            "Baruch",
+        ],
         S::MajorProphets => &["Isaiah", "Jeremiah", "Lamentations", "Ezekiel", "Daniel"],
         S::MinorProphets => &[
-            "Hosea", "Joel", "Amos", "Obadiah", "Jonah", "Micah", "Nahum", "Habakkuk",
-            "Zephaniah", "Haggai", "Zechariah", "Malachi",
+            "Hosea",
+            "Joel",
+            "Amos",
+            "Obadiah",
+            "Jonah",
+            "Micah",
+            "Nahum",
+            "Habakkuk",
+            "Zephaniah",
+            "Haggai",
+            "Zechariah",
+            "Malachi",
         ],
         S::EthiopianCanon => &[
-            "Enoch", "Jubilees", "1Meqabyan", "2Meqabyan", "3Meqabyan", "Tegsas",
-            "SirateTsion", "Tizaz", "Gitsiw", "Abtilis", "1Dominos", "2Dominos", "Qalementos", "Didasqalia",
+            "Enoch",
+            "Jubilees",
+            "1Meqabyan",
+            "2Meqabyan",
+            "3Meqabyan",
+            "Tegsas",
+            "SirateTsion",
+            "Tizaz",
+            "Gitsiw",
+            "Abtilis",
+            "1Dominos",
+            "2Dominos",
+            "Qalementos",
+            "Didasqalia",
         ],
         S::Gospels => &["Matthew", "Mark", "Luke", "John"],
         S::Acts => &["Acts"],
         S::PaulineEpistles => &[
-            "Romans", "1Corinthians", "2Corinthians", "Galatians", "Ephesians", "Philippians",
-            "Colossians", "1Thessalonians", "2Thessalonians", "1Timothy", "2Timothy", "Titus", "Philemon",
+            "Romans",
+            "1Corinthians",
+            "2Corinthians",
+            "Galatians",
+            "Ephesians",
+            "Philippians",
+            "Colossians",
+            "1Thessalonians",
+            "2Thessalonians",
+            "1Timothy",
+            "2Timothy",
+            "Titus",
+            "Philemon",
         ],
-        S::GeneralEpistles => &["Hebrews", "James", "1Peter", "2Peter", "1John", "2John", "3John", "Jude"],
+        S::GeneralEpistles => &[
+            "Hebrews", "James", "1Peter", "2Peter", "1John", "2John", "3John", "Jude",
+        ],
         S::Apocalyptic => &["Revelation"],
     }
 }
@@ -341,11 +468,17 @@ pub fn filter_by_canon<'a>(books: &'a [BibleBook], canons: &[Canon]) -> Vec<&'a 
     if canons.is_empty() {
         return books.iter().collect();
     }
-    books.iter().filter(|b| canons.iter().any(|c| b.canons.contains(c))).collect()
+    books
+        .iter()
+        .filter(|b| canons.iter().any(|c| b.canons.contains(c)))
+        .collect()
 }
 
 pub fn filter_by_tradition(books: &[BibleBook], tradition: TextTradition) -> Vec<&BibleBook> {
-    books.iter().filter(|b| b.text_tradition == tradition).collect()
+    books
+        .iter()
+        .filter(|b| b.text_tradition == tradition)
+        .collect()
 }
 
 pub fn filter_by_section(books: &[BibleBook], section: BookSection) -> Vec<&BibleBook> {
@@ -365,8 +498,14 @@ pub fn group_by_section(books: &[BibleBook]) -> BTreeMap<BookSection, Vec<&Bible
 }
 
 /// Books in any of `canons`, sorted by canonical order.
-pub fn in_canonical_order_for<'a>(books: &'a [BibleBook], canons: &BTreeSet<Canon>) -> Vec<&'a BibleBook> {
-    let mut out: Vec<&BibleBook> = books.iter().filter(|b| canons.iter().any(|c| b.canons.contains(c))).collect();
+pub fn in_canonical_order_for<'a>(
+    books: &'a [BibleBook],
+    canons: &BTreeSet<Canon>,
+) -> Vec<&'a BibleBook> {
+    let mut out: Vec<&BibleBook> = books
+        .iter()
+        .filter(|b| canons.iter().any(|c| b.canons.contains(c)))
+        .collect();
     out.sort_by_key(|b| b.canonical_order());
     out
 }
@@ -392,7 +531,10 @@ pub fn ethiopian_preset() -> BTreeSet<Canon> {
 }
 
 /// Preset for user preferences. Ethiopian wins over apocrypha when both are set.
-pub fn canon_preset_from_preferences(show_apocrypha: bool, show_ethiopian: bool) -> BTreeSet<Canon> {
+pub fn canon_preset_from_preferences(
+    show_apocrypha: bool,
+    show_ethiopian: bool,
+) -> BTreeSet<Canon> {
     if show_ethiopian {
         ethiopian_preset()
     } else if show_apocrypha {

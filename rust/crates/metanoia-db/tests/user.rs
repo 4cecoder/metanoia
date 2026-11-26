@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! User-data DB (`user.db`) tests: schema versioning, CRUD per table, and the
 //! one-time import from the legacy on-device `bible.db`.
 //!
@@ -73,7 +74,8 @@ fn newer_schema_than_supported_is_rejected() {
     let path = dir.path().join("user.db");
     {
         let c = Connection::open(&path).unwrap();
-        c.pragma_update(None, "user_version", SCHEMA_VERSION + 1).unwrap();
+        c.pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+            .unwrap();
     }
     let err = UserDb::open(&path).unwrap_err();
     assert!(
@@ -97,7 +99,10 @@ fn notes_crud_newest_first_per_verse() {
     assert_eq!(contents, vec!["second", "first"]);
     assert_eq!(notes[0].id, b);
     assert_eq!(notes[1].id, a);
-    assert_eq!((notes[0].book.as_str(), notes[0].chapter, notes[0].verse), ("John", 3, 16));
+    assert_eq!(
+        (notes[0].book.as_str(), notes[0].chapter, notes[0].verse),
+        ("John", 3, 16)
+    );
 
     assert!(db.delete_note(a).unwrap());
     assert!(!db.delete_note(a).unwrap());
@@ -169,7 +174,9 @@ fn favorites_save_replaces_and_delete() {
 #[test]
 fn vocab_crud() {
     let (_dir, db) = fresh();
-    let id = db.add_vocab("agape", "grc", Some("G26"), Some("love")).unwrap();
+    let id = db
+        .add_vocab("agape", "grc", Some("G26"), Some("love"))
+        .unwrap();
     db.add_vocab("shalom", "heb", None, None).unwrap();
 
     let list = db.vocab().unwrap();
@@ -196,10 +203,16 @@ fn reading_progress_and_events() {
     assert_eq!(completed.get("John"), Some(&1));
     assert_eq!(completed.get("Genesis"), Some(&1));
 
-    assert_eq!(db.most_read_books(5).unwrap(), vec![("John".to_string(), 2), ("Genesis".to_string(), 1)]);
+    assert_eq!(
+        db.most_read_books(5).unwrap(),
+        vec![("John".to_string(), 2), ("Genesis".to_string(), 1)]
+    );
     let hot = db.hot_chapters(1).unwrap();
     assert_eq!(hot.len(), 1);
-    assert_eq!((hot[0].book.as_str(), hot[0].chapter, hot[0].count), ("John", 3, 2));
+    assert_eq!(
+        (hot[0].book.as_str(), hot[0].chapter, hot[0].count),
+        ("John", 3, 2)
+    );
 
     assert_eq!(db.reading_event_count_since(2_000).unwrap(), 2);
     assert_eq!(db.first_read_timestamp().unwrap(), Some(1_000));
@@ -212,7 +225,10 @@ fn reading_time_accumulates_and_ignores_non_positive() {
     db.add_reading_time("John", 3, 30).unwrap();
     db.add_reading_time("John", 3, 0).unwrap();
     db.add_reading_time("John", 3, -5).unwrap();
-    assert_eq!(db.chapter_reading_times("John").unwrap().get(&3), Some(&120));
+    assert_eq!(
+        db.chapter_reading_times("John").unwrap().get(&3),
+        Some(&120)
+    );
     assert!(db.chapter_reading_times("Romans").unwrap().is_empty());
 }
 
@@ -248,12 +264,19 @@ fn import_copies_all_user_rows_and_leaves_legacy_untouched() {
     assert_eq!(report.total(), 7);
 
     assert_eq!(db.notes("John", 3, 16).unwrap()[0].content, "first note");
-    assert_eq!(db.bookmarks().unwrap()[0].note.as_deref(), Some("key verse"));
+    assert_eq!(
+        db.bookmarks().unwrap()[0].note.as_deref(),
+        Some("key verse")
+    );
     assert_eq!(db.highlights("John", 3).unwrap()[&16], "#ffdfa344");
     assert_eq!(db.favorites().unwrap()[0].lemma, "agape");
     assert_eq!(db.vocab().unwrap()[0].word, "agape");
 
-    assert_eq!(std::fs::read(&legacy).unwrap(), before, "legacy file must not change");
+    assert_eq!(
+        std::fs::read(&legacy).unwrap(),
+        before,
+        "legacy file must not change"
+    );
 }
 
 #[test]
@@ -284,7 +307,10 @@ fn import_of_missing_legacy_file_is_typed_error_and_writes_nothing() {
     let user_path = dir.path().join("user.db");
     let mut db = UserDb::open(&user_path).unwrap();
     let err = db.import_legacy(&dir.path().join("nope.db")).unwrap_err();
-    assert!(matches!(err, UserDbError::Db(metanoia_db::DbError::Missing(_))), "got {err:?}");
+    assert!(
+        matches!(err, UserDbError::Db(metanoia_db::DbError::Missing(_))),
+        "got {err:?}"
+    );
     assert!(!dir.path().join("nope.db").exists());
     assert!(db.notes("John", 3, 16).unwrap().is_empty());
 }

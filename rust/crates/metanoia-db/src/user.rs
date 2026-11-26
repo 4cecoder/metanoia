@@ -183,7 +183,9 @@ impl UserDb {
     }
 
     pub fn schema_version(&self) -> Result<i64, UserDbError> {
-        Ok(self.conn.query_row("PRAGMA user_version", [], |r| r.get(0))?)
+        Ok(self
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))?)
     }
 
     pub fn journal_mode(&self) -> Result<String, UserDbError> {
@@ -195,7 +197,13 @@ impl UserDb {
     // ---------- notes ----------
 
     /// Adds a note and returns its id.
-    pub fn add_note(&self, book: &str, chapter: u32, verse: u32, content: &str) -> Result<i64, UserDbError> {
+    pub fn add_note(
+        &self,
+        book: &str,
+        chapter: u32,
+        verse: u32,
+        content: &str,
+    ) -> Result<i64, UserDbError> {
         self.conn.execute(
             "INSERT INTO notes (book, chapter, verse, content) VALUES (?1, ?2, ?3, ?4)",
             params![book, i64::from(chapter), i64::from(verse), content],
@@ -232,7 +240,13 @@ impl UserDb {
 
     /// Sets the highlight colour for a verse. `None` removes it (matches the
     /// Kotlin "colour 0 deletes" rule; colours are hex text on desktop).
-    pub fn set_highlight(&self, book: &str, chapter: u32, verse: u32, color: Option<&str>) -> Result<(), UserDbError> {
+    pub fn set_highlight(
+        &self,
+        book: &str,
+        chapter: u32,
+        verse: u32,
+        color: Option<&str>,
+    ) -> Result<(), UserDbError> {
         let (c, v) = (i64::from(chapter), i64::from(verse));
         match color {
             None => {
@@ -252,10 +266,14 @@ impl UserDb {
     }
 
     /// Verse number to colour for one chapter.
-    pub fn highlights(&self, book: &str, chapter: u32) -> Result<BTreeMap<u32, String>, UserDbError> {
-        let mut stmt = self.conn.prepare(
-            "SELECT verse, color FROM highlights WHERE book = ?1 AND chapter = ?2",
-        )?;
+    pub fn highlights(
+        &self,
+        book: &str,
+        chapter: u32,
+    ) -> Result<BTreeMap<u32, String>, UserDbError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT verse, color FROM highlights WHERE book = ?1 AND chapter = ?2")?;
         let rows = stmt.query_map(params![book, i64::from(chapter)], |r| {
             Ok((r.get::<_, i64>(0)? as u32, r.get::<_, String>(1)?))
         })?;
@@ -264,7 +282,13 @@ impl UserDb {
 
     // ---------- bookmarks ----------
 
-    pub fn add_bookmark(&self, book: &str, chapter: u32, verse: u32, note: Option<&str>) -> Result<i64, UserDbError> {
+    pub fn add_bookmark(
+        &self,
+        book: &str,
+        chapter: u32,
+        verse: u32,
+        note: Option<&str>,
+    ) -> Result<i64, UserDbError> {
         self.conn.execute(
             "INSERT INTO bookmarks (book, chapter, verse, note) VALUES (?1, ?2, ?3, ?4)",
             params![book, i64::from(chapter), i64::from(verse), note],
@@ -290,13 +314,21 @@ impl UserDb {
     }
 
     pub fn delete_bookmark(&self, id: i64) -> Result<bool, UserDbError> {
-        Ok(self.conn.execute("DELETE FROM bookmarks WHERE id = ?1", [id])? > 0)
+        Ok(self
+            .conn
+            .execute("DELETE FROM bookmarks WHERE id = ?1", [id])?
+            > 0)
     }
 
     // ---------- lexical favorites ----------
 
     /// Saves a favorite, replacing any existing entry for the same Strong's number.
-    pub fn save_favorite(&self, strongs: &str, lemma: &str, definition: &str) -> Result<(), UserDbError> {
+    pub fn save_favorite(
+        &self,
+        strongs: &str,
+        lemma: &str,
+        definition: &str,
+    ) -> Result<(), UserDbError> {
         self.conn.execute(
             "INSERT OR REPLACE INTO lexical_favorites (strongs, lemma, definition) VALUES (?1, ?2, ?3)",
             params![strongs, lemma, definition],
@@ -305,9 +337,9 @@ impl UserDb {
     }
 
     pub fn favorites(&self) -> Result<Vec<Favorite>, UserDbError> {
-        let mut stmt = self.conn.prepare(
-            "SELECT strongs, lemma, definition FROM lexical_favorites ORDER BY strongs",
-        )?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT strongs, lemma, definition FROM lexical_favorites ORDER BY strongs")?;
         let rows = stmt.query_map([], |r| {
             Ok(Favorite {
                 strongs: r.get(0)?,
@@ -319,8 +351,10 @@ impl UserDb {
     }
 
     pub fn delete_favorite(&self, strongs: &str) -> Result<(), UserDbError> {
-        self.conn
-            .execute("DELETE FROM lexical_favorites WHERE strongs = ?1", [strongs])?;
+        self.conn.execute(
+            "DELETE FROM lexical_favorites WHERE strongs = ?1",
+            [strongs],
+        )?;
         Ok(())
     }
 
@@ -357,14 +391,22 @@ impl UserDb {
     }
 
     pub fn delete_vocab(&self, id: i64) -> Result<bool, UserDbError> {
-        Ok(self.conn.execute("DELETE FROM vocab_list WHERE id = ?1", [id])? > 0)
+        Ok(self
+            .conn
+            .execute("DELETE FROM vocab_list WHERE id = ?1", [id])?
+            > 0)
     }
 
     // ---------- reading analytics ----------
 
     /// Records one read of a chapter at `at_ms` (epoch milliseconds):
     /// bumps the progress row and appends a reading event.
-    pub fn record_chapter_read(&self, book: &str, chapter: u32, at_ms: i64) -> Result<(), UserDbError> {
+    pub fn record_chapter_read(
+        &self,
+        book: &str,
+        chapter: u32,
+        at_ms: i64,
+    ) -> Result<(), UserDbError> {
         let c = i64::from(chapter);
         let tx = self.conn.unchecked_transaction()?;
         let existing: Option<(i64, i64, i64)> = tx
@@ -391,7 +433,12 @@ impl UserDb {
     }
 
     /// Adds reading time to a chapter. Non-positive amounts are ignored.
-    pub fn add_reading_time(&self, book: &str, chapter: u32, seconds: i64) -> Result<(), UserDbError> {
+    pub fn add_reading_time(
+        &self,
+        book: &str,
+        chapter: u32,
+        seconds: i64,
+    ) -> Result<(), UserDbError> {
         if seconds <= 0 {
             return Ok(());
         }
@@ -475,7 +522,9 @@ impl UserDb {
     pub fn first_read_timestamp(&self) -> Result<Option<i64>, UserDbError> {
         Ok(self
             .conn
-            .query_row("SELECT MIN(timestamp) FROM reading_events", [], |r| r.get(0))?)
+            .query_row("SELECT MIN(timestamp) FROM reading_events", [], |r| {
+                r.get(0)
+            })?)
     }
 
     pub fn clear_reading_history(&self) -> Result<(), UserDbError> {
@@ -559,7 +608,12 @@ fn migrate(conn: &mut Connection) -> Result<(), UserDbError> {
 /// Copies `cols` of `table` from the legacy DB into `tx`, skipping rows whose
 /// key already exists. Returns rows actually inserted (0 when the table is
 /// absent from the legacy file).
-fn copy_table(tx: &Transaction<'_>, legacy: &Connection, table: &str, cols: &[&str]) -> Result<usize, UserDbError> {
+fn copy_table(
+    tx: &Transaction<'_>,
+    legacy: &Connection,
+    table: &str,
+    cols: &[&str],
+) -> Result<usize, UserDbError> {
     let exists: Option<i64> = legacy
         .query_row(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",

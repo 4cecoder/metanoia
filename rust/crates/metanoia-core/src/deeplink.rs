@@ -16,9 +16,15 @@ use crate::reference::{Reference, VerseRange};
 ///
 /// The host of an https link is deliberately not checked; Android App Link
 /// verification handles that at install time.
-pub fn parse_parts(scheme: Option<&str>, host: Option<&str>, path_segments: &[&str]) -> Option<Reference> {
+pub fn parse_parts(
+    scheme: Option<&str>,
+    host: Option<&str>,
+    path_segments: &[&str],
+) -> Option<Reference> {
     let rest: &[&str] = match (scheme, host, path_segments.first()) {
-        (Some(s), Some(h), _) if s.eq_ignore_ascii_case("metanoia") && h.eq_ignore_ascii_case("bible") => {
+        (Some(s), Some(h), _)
+            if s.eq_ignore_ascii_case("metanoia") && h.eq_ignore_ascii_case("bible") =>
+        {
             path_segments
         }
         (Some(s), _, Some(first))

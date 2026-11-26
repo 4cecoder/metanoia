@@ -68,8 +68,7 @@ pub struct ChapterSummary {
     pub summary: String,
 }
 
-const LEXICON_COLUMNS: &str =
-    "COALESCE(strongs,''), COALESCE(language,''), COALESCE(lemma,''), \
+const LEXICON_COLUMNS: &str = "COALESCE(strongs,''), COALESCE(language,''), COALESCE(lemma,''), \
      COALESCE(transliteration,''), COALESCE(definition,''), COALESCE(usage,'')";
 
 /// Candidate `lexicon.strongs` keys for a user-supplied Strong's number.
@@ -84,9 +83,7 @@ fn lexicon_candidates(raw: &str, language_hint: Option<&str>) -> Vec<String> {
     let mut out = vec![s.to_string()];
     let mut chars = s.chars();
     let (prefix, digits) = match chars.next() {
-        Some(c @ ('G' | 'H' | 'g' | 'h')) if s.len() > 1 => {
-            (Some(c.to_ascii_uppercase()), &s[1..])
-        }
+        Some(c @ ('G' | 'H' | 'g' | 'h')) if s.len() > 1 => (Some(c.to_ascii_uppercase()), &s[1..]),
         _ => (None, s),
     };
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
@@ -250,16 +247,13 @@ impl ContentDb {
              FROM cross_references WHERE from_book = ?1 AND from_chapter = ?2 \
              AND from_verse = ?3 ORDER BY id",
         )?;
-        let rows = stmt.query_map(
-            params![book, i64::from(chapter), i64::from(verse)],
-            |r| {
-                Ok(CrossReference {
-                    to_book: r.get(0)?,
-                    to_chapter: r.get::<_, i64>(1)? as u32,
-                    to_verse: r.get::<_, i64>(2)? as u32,
-                })
-            },
-        )?;
+        let rows = stmt.query_map(params![book, i64::from(chapter), i64::from(verse)], |r| {
+            Ok(CrossReference {
+                to_book: r.get(0)?,
+                to_chapter: r.get::<_, i64>(1)? as u32,
+                to_verse: r.get::<_, i64>(2)? as u32,
+            })
+        })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 

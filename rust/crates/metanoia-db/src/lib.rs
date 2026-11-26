@@ -122,15 +122,12 @@ impl ContentDb {
             "SELECT verse, text FROM verses \
              WHERE version = ?1 AND book = ?2 AND chapter = ?3 ORDER BY verse",
         )?;
-        let rows = stmt.query_map(
-            rusqlite::params![version, book, i64::from(chapter)],
-            |r| {
-                Ok(Verse {
-                    number: r.get::<_, i64>(0)? as u32,
-                    text: r.get(1)?,
-                })
-            },
-        )?;
+        let rows = stmt.query_map(rusqlite::params![version, book, i64::from(chapter)], |r| {
+            Ok(Verse {
+                number: r.get::<_, i64>(0)? as u32,
+                text: r.get(1)?,
+            })
+        })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
@@ -218,18 +215,15 @@ impl ContentDb {
              WHERE text LIKE ?1 ESCAPE '\\' AND (?2 IS NULL OR version = ?2) \
              ORDER BY id LIMIT ?3",
         )?;
-        let rows = stmt.query_map(
-            rusqlite::params![pattern, version, limit],
-            row_to_hit,
-        )?;
+        let rows = stmt.query_map(rusqlite::params![pattern, version, limit], row_to_hit)?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
     fn resolve_book(&self, raw: &str, version: Option<&str>) -> Result<Option<String>, DbError> {
         let want = normalize_book(raw);
-        let mut stmt = self.conn.prepare(
-            "SELECT DISTINCT book FROM verses WHERE (?1 IS NULL OR version = ?1)",
-        )?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT DISTINCT book FROM verses WHERE (?1 IS NULL OR version = ?1)")?;
         let names: Vec<String> = stmt
             .query_map([version], |r| r.get(0))?
             .collect::<Result<_, _>>()?;
@@ -315,5 +309,5 @@ fn escape_like(s: &str) -> String {
     out
 }
 
-pub mod user;
 pub mod study;
+pub mod user;

@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! Reference parsing and Display. No Kotlin equivalent exists yet; the Kotlin
 //! app only had BIBLE_ABBREVIATIONS. Behaviour here is the Rust spec.
 
@@ -72,12 +73,21 @@ fn display_formats_canonical_reference() {
     assert_eq!(parse("John 3:16").to_string(), "John 3:16");
     assert_eq!(parse("1 Jn 1:1-3").to_string(), "1 John 1:1-3");
     assert_eq!(parse("Genesis 1").to_string(), "Genesis 1");
-    assert_eq!(parse("Song of Solomon 2:1").to_string(), "Song of Solomon 2:1");
+    assert_eq!(
+        parse("Song of Solomon 2:1").to_string(),
+        "Song of Solomon 2:1"
+    );
 }
 
 #[test]
 fn display_round_trips_through_parse() {
-    for s in ["John 3:16", "1 John 1:1-3", "Genesis 1", "Song of Solomon 2:1", "Tobit 14:1-3"] {
+    for s in [
+        "John 3:16",
+        "1 John 1:1-3",
+        "Genesis 1",
+        "Song of Solomon 2:1",
+        "Tobit 14:1-3",
+    ] {
         let r = parse(s);
         assert_eq!(parse(&r.to_string()), r, "round trip {s}");
     }
@@ -90,7 +100,10 @@ fn rejects_empty_input() {
 
 #[test]
 fn rejects_unknown_book() {
-    assert!(matches!(Reference::parse("Foo 1:1"), Err(ReferenceError::UnknownBook(_))));
+    assert!(matches!(
+        Reference::parse("Foo 1:1"),
+        Err(ReferenceError::UnknownBook(_))
+    ));
 }
 
 #[test]
@@ -102,20 +115,36 @@ fn rejects_missing_chapter() {
 fn rejects_chapter_out_of_range() {
     assert!(matches!(
         Reference::parse("John 22:1"),
-        Err(ReferenceError::ChapterOutOfRange { chapter: 22, max: 21, .. })
+        Err(ReferenceError::ChapterOutOfRange {
+            chapter: 22,
+            max: 21,
+            ..
+        })
     ));
-    assert!(matches!(Reference::parse("Tobit 15:1"), Err(ReferenceError::ChapterOutOfRange { .. })));
+    assert!(matches!(
+        Reference::parse("Tobit 15:1"),
+        Err(ReferenceError::ChapterOutOfRange { .. })
+    ));
 }
 
 #[test]
 fn rejects_zero_verse_and_reversed_range() {
-    assert!(matches!(Reference::parse("John 3:0"), Err(ReferenceError::Malformed(_))));
-    assert!(matches!(Reference::parse("John 3:5-2"), Err(ReferenceError::Malformed(_))));
+    assert!(matches!(
+        Reference::parse("John 3:0"),
+        Err(ReferenceError::Malformed(_))
+    ));
+    assert!(matches!(
+        Reference::parse("John 3:5-2"),
+        Err(ReferenceError::Malformed(_))
+    ));
 }
 
 #[test]
 fn rejects_zero_chapter() {
-    assert!(matches!(Reference::parse("John 0:1"), Err(ReferenceError::ChapterOutOfRange { .. })));
+    assert!(matches!(
+        Reference::parse("John 0:1"),
+        Err(ReferenceError::ChapterOutOfRange { .. })
+    ));
 }
 
 #[test]

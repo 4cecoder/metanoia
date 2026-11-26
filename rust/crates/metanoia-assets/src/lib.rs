@@ -81,6 +81,7 @@ pub enum AssetError {
 pub type Result<T> = std::result::Result<T, AssetError>;
 
 /// Builds a stored zip pack from a directory tree.
+#[derive(Debug)]
 pub struct PackBuilder {
     pack_id: String,
     tier: Tier,
@@ -180,9 +181,7 @@ fn collect_files(root: &Path, dir: &Path, out: &mut Vec<String>) -> Result<()> {
         if ty.is_dir() {
             collect_files(root, &path, out)?;
         } else if ty.is_file() {
-            let rel = path
-                .strip_prefix(root)
-                .map_err(io::Error::other)?;
+            let rel = path.strip_prefix(root).map_err(io::Error::other)?;
             let parts: Vec<String> = rel
                 .components()
                 .map(|c| c.as_os_str().to_string_lossy().into_owned())
@@ -195,6 +194,7 @@ fn collect_files(root: &Path, dir: &Path, out: &mut Vec<String>) -> Result<()> {
 
 /// An opened pack. Opening reads and validates the manifest only; call
 /// [`Pack::verify`] to check every file.
+#[derive(Debug)]
 pub struct Pack {
     path: PathBuf,
     manifest: Manifest,
@@ -363,8 +363,7 @@ impl Manifest {
                 || p == MANIFEST_NAME
                 || p.starts_with('/')
                 || p.contains('\\')
-                || p.split('/')
-                    .any(|c| c.is_empty() || c == "." || c == "..");
+                || p.split('/').any(|c| c.is_empty() || c == "." || c == "..");
             if bad {
                 return Err(AssetError::InvalidManifest(format!("unsafe path: {p:?}")));
             }
@@ -375,6 +374,7 @@ impl Manifest {
 
 /// Finds the highest-version valid pack of a tier across search directories.
 /// Corrupt, incompatible or wrong-tier packs are skipped.
+#[derive(Debug)]
 pub struct Resolver {
     pub search_dirs: Vec<PathBuf>,
 }

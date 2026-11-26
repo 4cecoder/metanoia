@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod support;
 
 use metanoia_state::*;
@@ -69,7 +70,9 @@ fn table_one_case_per_action() {
         (
             "navigate loads passage and clears selection",
             ready_state,
-            Action::Navigate { passage: p("John", 3, Some(16)) },
+            Action::Navigate {
+                passage: p("John", 3, Some(16)),
+            },
             vec![Effect::LoadChapter(p("John", 3, Some(16)))],
             |s| s.passage.verse == Some(16) && s.chapter == Job::Loading && s.selection.is_empty(),
         ),
@@ -113,7 +116,9 @@ fn table_one_case_per_action() {
         (
             "set_search_query stores text without effects",
             default_state,
-            Action::SetSearchQuery { query: "love".to_string() },
+            Action::SetSearchQuery {
+                query: "love".to_string(),
+            },
             vec![],
             |s| s.search_query == "love" && s.search == Job::Idle,
         ),
@@ -125,7 +130,10 @@ fn table_one_case_per_action() {
                 s
             },
             Action::SubmitSearch,
-            vec![Effect::Search { query: "love".to_string(), version: "NKJV".to_string() }],
+            vec![Effect::Search {
+                query: "love".to_string(),
+                version: "NKJV".to_string(),
+            }],
             |s| s.search == Job::Loading,
         ),
         (
@@ -142,14 +150,20 @@ fn table_one_case_per_action() {
         (
             "chapter_loaded for current passage fills verses",
             loading_chapter_state,
-            Action::ChapterLoaded { passage: p("John", 3, None), verses: verses(5) },
+            Action::ChapterLoaded {
+                passage: p("John", 3, None),
+                verses: verses(5),
+            },
             vec![],
             |s| s.chapter == Job::Ready(verses(5)),
         ),
         (
             "chapter_failed for current passage sets failure",
             loading_chapter_state,
-            Action::ChapterFailed { passage: p("John", 3, None), error: "boom".to_string() },
+            Action::ChapterFailed {
+                passage: p("John", 3, None),
+                error: "boom".to_string(),
+            },
             vec![],
             |s| s.chapter == Job::Failed("boom".to_string()),
         ),
@@ -163,7 +177,10 @@ fn table_one_case_per_action() {
             },
             Action::SearchLoaded {
                 query: "love".to_string(),
-                results: vec![SearchHit { passage: p("John", 3, Some(16)), text: "For God so loved".to_string() }],
+                results: vec![SearchHit {
+                    passage: p("John", 3, Some(16)),
+                    text: "For God so loved".to_string(),
+                }],
             },
             vec![],
             |s| matches!(&s.search, Job::Ready(h) if h.len() == 1),
@@ -176,7 +193,10 @@ fn table_one_case_per_action() {
                 s.search = Job::Loading;
                 s
             },
-            Action::SearchFailed { query: "love".to_string(), error: "down".to_string() },
+            Action::SearchFailed {
+                query: "love".to_string(),
+                error: "down".to_string(),
+            },
             vec![],
             |s| s.search == Job::Failed("down".to_string()),
         ),
@@ -184,7 +204,10 @@ fn table_one_case_per_action() {
             "tts_play from idle synthesizes from first verse",
             ready_with_tts_voice,
             Action::TtsPlay,
-            vec![Effect::Synthesize { verses: verses(5), voice: "voice_x".to_string() }],
+            vec![Effect::Synthesize {
+                verses: verses(5),
+                voice: "voice_x".to_string(),
+            }],
             |s| s.tts.status == TtsStatus::Synthesizing && s.tts.current_verse == Some(1),
         ),
         (
@@ -239,7 +262,9 @@ fn table_one_case_per_action() {
         (
             "toggle_panel opens notes",
             default_state,
-            Action::TogglePanel { panel: Panel::Notes },
+            Action::TogglePanel {
+                panel: Panel::Notes,
+            },
             vec![],
             |s| s.panels.notes && !s.panels.lexicon && !s.panels.interlinear,
         ),
@@ -249,7 +274,10 @@ fn table_one_case_per_action() {
         let mut state = make();
         let effects = reduce_with(&mut state, action);
         assert_eq!(effects, want_effects, "effects for case: {name}");
-        assert!(check(&state), "state check failed for case: {name}: {state:?}");
+        assert!(
+            check(&state),
+            "state check failed for case: {name}: {state:?}"
+        );
     }
 }
 
@@ -273,8 +301,18 @@ fn select_verse_twice_deselects() {
 #[test]
 fn toggle_panel_twice_closes() {
     let mut s = default_state();
-    reduce_with(&mut s, Action::TogglePanel { panel: Panel::Lexicon });
-    reduce_with(&mut s, Action::TogglePanel { panel: Panel::Lexicon });
+    reduce_with(
+        &mut s,
+        Action::TogglePanel {
+            panel: Panel::Lexicon,
+        },
+    );
+    reduce_with(
+        &mut s,
+        Action::TogglePanel {
+            panel: Panel::Lexicon,
+        },
+    );
     assert!(!s.panels.lexicon);
 }
 
@@ -322,7 +360,10 @@ fn stale_chapter_loaded_for_other_passage_is_ignored() {
     let before = s.clone();
     let effects = reduce_with(
         &mut s,
-        Action::ChapterLoaded { passage: p("Exodus", 20, None), verses: verses(3) },
+        Action::ChapterLoaded {
+            passage: p("Exodus", 20, None),
+            verses: verses(3),
+        },
     );
     assert!(effects.is_empty());
     assert_eq!(s, before);
@@ -334,7 +375,10 @@ fn stale_chapter_failed_for_other_passage_is_ignored() {
     let before = s.clone();
     reduce_with(
         &mut s,
-        Action::ChapterFailed { passage: p("Exodus", 20, None), error: "x".to_string() },
+        Action::ChapterFailed {
+            passage: p("Exodus", 20, None),
+            error: "x".to_string(),
+        },
     );
     assert_eq!(s, before);
 }
@@ -347,7 +391,10 @@ fn stale_search_loaded_for_old_query_is_ignored() {
     let before = s.clone();
     reduce_with(
         &mut s,
-        Action::SearchLoaded { query: "love".to_string(), results: vec![] },
+        Action::SearchLoaded {
+            query: "love".to_string(),
+            results: vec![],
+        },
     );
     assert_eq!(s, before);
 }
@@ -359,7 +406,10 @@ fn tts_play_from_selected_verse_only_synthesizes_remaining() {
     let effects = reduce_with(&mut s, Action::TtsPlay);
     assert_eq!(
         effects,
-        vec![Effect::Synthesize { verses: verses(5)[2..].to_vec(), voice: "voice_x".to_string() }]
+        vec![Effect::Synthesize {
+            verses: verses(5)[2..].to_vec(),
+            voice: "voice_x".to_string()
+        }]
     );
     assert_eq!(s.tts.current_verse, Some(3));
 }
@@ -386,7 +436,10 @@ fn update_settings_clamps_ranges_and_persists() {
 fn update_settings_partial_keeps_other_fields() {
     let mut s = default_state();
     let before = s.settings.clone();
-    let patch = SettingsPatch { theme_mode: Some("dark".to_string()), ..Default::default() };
+    let patch = SettingsPatch {
+        theme_mode: Some("dark".to_string()),
+        ..Default::default()
+    };
     reduce_with(&mut s, Action::UpdateSettings { patch });
     assert_eq!(s.settings.theme_mode, "dark");
     assert_eq!(s.settings.selected_voice, before.selected_voice);
@@ -396,7 +449,10 @@ fn update_settings_partial_keeps_other_fields() {
 #[test]
 fn update_settings_voice_change_updates_tts_voice() {
     let mut s = default_state();
-    let patch = SettingsPatch { selected_voice: Some("voice_y".to_string()), ..Default::default() };
+    let patch = SettingsPatch {
+        selected_voice: Some("voice_y".to_string()),
+        ..Default::default()
+    };
     reduce_with(&mut s, Action::UpdateSettings { patch });
     assert_eq!(s.tts.voice, "voice_y");
 }

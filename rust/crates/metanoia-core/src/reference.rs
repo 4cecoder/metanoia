@@ -33,12 +33,19 @@ pub enum ReferenceError {
     #[error("malformed reference: {0}")]
     Malformed(String),
     #[error("{book} has {max} chapters, not {chapter}")]
-    ChapterOutOfRange { book: String, chapter: u32, max: u32 },
+    ChapterOutOfRange {
+        book: String,
+        chapter: u32,
+        max: u32,
+    },
 }
 
 /// Lowercase with whitespace and dots removed, for lenient book matching.
 fn normalize(s: &str) -> String {
-    s.chars().filter(|c| !c.is_whitespace() && *c != '.').flat_map(|c| c.to_lowercase()).collect()
+    s.chars()
+        .filter(|c| !c.is_whitespace() && *c != '.')
+        .flat_map(|c| c.to_lowercase())
+        .collect()
 }
 
 fn resolve_book(raw: &str) -> Option<&'static BibleBook> {
@@ -58,9 +65,12 @@ impl Reference {
         if s.is_empty() {
             return Err(ReferenceError::EmptyInput);
         }
-        let split = s.rfind(char::is_whitespace).ok_or_else(|| ReferenceError::Malformed(s.to_string()))?;
+        let split = s
+            .rfind(char::is_whitespace)
+            .ok_or_else(|| ReferenceError::Malformed(s.to_string()))?;
         let (book_part, loc) = (s[..split].trim(), s[split..].trim());
-        let book = resolve_book(book_part).ok_or_else(|| ReferenceError::UnknownBook(book_part.to_string()))?;
+        let book = resolve_book(book_part)
+            .ok_or_else(|| ReferenceError::UnknownBook(book_part.to_string()))?;
 
         let (chapter, verses) = match loc.split_once(':') {
             Some((ch, vs)) => (parse_num(ch, s)?, Some(parse_range(vs, s)?)),
@@ -87,21 +97,34 @@ impl Reference {
                 return Err(ReferenceError::Malformed(s.to_string()));
             }
         }
-        Ok(Reference { book: book.name.clone(), chapter, verses })
+        Ok(Reference {
+            book: book.name.clone(),
+            chapter,
+            verses,
+        })
     }
 
     pub fn new(book: impl Into<String>, chapter: u32, verses: Option<VerseRange>) -> Self {
-        Reference { book: book.into(), chapter, verses }
+        Reference {
+            book: book.into(),
+            chapter,
+            verses,
+        }
     }
 }
 
 fn parse_num(s: &str, whole: &str) -> Result<u32, ReferenceError> {
-    s.trim().parse::<u32>().map_err(|_| ReferenceError::Malformed(whole.to_string()))
+    s.trim()
+        .parse::<u32>()
+        .map_err(|_| ReferenceError::Malformed(whole.to_string()))
 }
 
 fn parse_range(s: &str, whole: &str) -> Result<VerseRange, ReferenceError> {
     match s.split_once('-') {
-        Some((a, b)) => Ok(VerseRange { start: parse_num(a, whole)?, end: parse_num(b, whole)? }),
+        Some((a, b)) => Ok(VerseRange {
+            start: parse_num(a, whole)?,
+            end: parse_num(b, whole)?,
+        }),
         None => {
             let n = parse_num(s, whole)?;
             Ok(VerseRange { start: n, end: n })

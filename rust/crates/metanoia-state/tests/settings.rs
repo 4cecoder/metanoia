@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use metanoia_state::Settings;
 
 /// Literal values from mobile/.../settings/SettingsManager.kt (getter defaults).
@@ -22,7 +23,10 @@ fn settings_defaults_match_kotlin_settings_manager() {
     assert!(s.show_apocrypha);
     assert_eq!(s.ot_text_tradition, "septuagint");
     assert_eq!(s.bible_gateway_version, "NKJV");
-    assert_eq!(s.scraper_user_agent, "Mozilla/5.0 (Linux; Android 15; Pixel 9 Pro)");
+    assert_eq!(
+        s.scraper_user_agent,
+        "Mozilla/5.0 (Linux; Android 15; Pixel 9 Pro)"
+    );
     assert!(!s.nightly_updates_enabled);
     assert_eq!(s.last_update_check_millis, 0);
     assert_eq!(s.dismissed_update_sha, "");

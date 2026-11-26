@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod support;
 
 use metanoia_state::*;
@@ -5,24 +6,50 @@ use support::*;
 
 fn every_action() -> Vec<Action> {
     vec![
-        Action::Navigate { passage: p("John", 3, Some(16)) },
+        Action::Navigate {
+            passage: p("John", 3, Some(16)),
+        },
         Action::NextChapter,
         Action::PrevChapter,
         Action::SelectVerse { number: 2 },
         Action::ClearSelection,
-        Action::SetSearchQuery { query: "love".into() },
+        Action::SetSearchQuery {
+            query: "love".into(),
+        },
         Action::SubmitSearch,
-        Action::SearchLoaded { query: "love".into(), results: vec![SearchHit { passage: p("John", 3, Some(16)), text: "t".into() }] },
-        Action::SearchFailed { query: "love".into(), error: "e".into() },
-        Action::ChapterLoaded { passage: p("John", 3, None), verses: verses(2) },
-        Action::ChapterFailed { passage: p("John", 3, None), error: "e".into() },
+        Action::SearchLoaded {
+            query: "love".into(),
+            results: vec![SearchHit {
+                passage: p("John", 3, Some(16)),
+                text: "t".into(),
+            }],
+        },
+        Action::SearchFailed {
+            query: "love".into(),
+            error: "e".into(),
+        },
+        Action::ChapterLoaded {
+            passage: p("John", 3, None),
+            verses: verses(2),
+        },
+        Action::ChapterFailed {
+            passage: p("John", 3, None),
+            error: "e".into(),
+        },
         Action::TtsPlay,
         Action::TtsPause,
         Action::TtsStop,
         Action::TtsVerseStarted { number: 4 },
         Action::TtsFinished,
-        Action::UpdateSettings { patch: SettingsPatch { speech_speed: Some(1.5), ..Default::default() } },
-        Action::TogglePanel { panel: Panel::Interlinear },
+        Action::UpdateSettings {
+            patch: SettingsPatch {
+                speech_speed: Some(1.5),
+                ..Default::default()
+            },
+        },
+        Action::TogglePanel {
+            panel: Panel::Interlinear,
+        },
     ]
 }
 
@@ -40,7 +67,10 @@ fn action_uses_tagged_type_field() {
     let json = serde_json::to_value(Action::NextChapter).unwrap();
     assert_eq!(json, serde_json::json!({"type": "next_chapter"}));
     let json = serde_json::to_value(Action::TtsVerseStarted { number: 4 }).unwrap();
-    assert_eq!(json, serde_json::json!({"type": "tts_verse_started", "number": 4}));
+    assert_eq!(
+        json,
+        serde_json::json!({"type": "tts_verse_started", "number": 4})
+    );
 }
 
 #[test]

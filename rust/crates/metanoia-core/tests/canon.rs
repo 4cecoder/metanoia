@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! Port of BibleConstantsTest, CanonAwareBibleBookTest and the BOOKS/abbreviation
 //! parts of ModelsTest. Kotlin source: mobile/app/src/{main,test}/.../models + bible.
 
@@ -31,11 +32,24 @@ fn abbreviation_mapping() {
 fn strongs_prefix_is_hebrew_for_masoretic_books() {
     let masoretic: Vec<&BibleBook> = filter_by_tradition(books(), TextTradition::Masoretic);
     let covered = names(&masoretic);
-    for n in ["Genesis", "Exodus", "Psalms", "Proverbs", "Isaiah", "Job", "SongofSolomon"] {
+    for n in [
+        "Genesis",
+        "Exodus",
+        "Psalms",
+        "Proverbs",
+        "Isaiah",
+        "Job",
+        "SongofSolomon",
+    ] {
         assert!(covered.contains(n), "Expected BOOKS to still contain '{n}'");
     }
     for b in &masoretic {
-        assert_eq!(strongs_language_prefix(&b.name), "H", "Masoretic book {}", b.name);
+        assert_eq!(
+            strongs_language_prefix(&b.name),
+            "H",
+            "Masoretic book {}",
+            b.name
+        );
     }
 }
 
@@ -43,17 +57,36 @@ fn strongs_prefix_is_hebrew_for_masoretic_books() {
 fn strongs_prefix_is_greek_for_septuagint_deuterocanonical() {
     let sept: Vec<&BibleBook> = filter_by_tradition(books(), TextTradition::Septuagint);
     let covered = names(&sept);
-    for n in ["Wisdom", "Sirach", "Tobit", "Judith", "Baruch", "1Maccabees", "2Maccabees"] {
-        assert!(covered.contains(n), "Expected BOOKS to still contain deuterocanonical '{n}'");
+    for n in [
+        "Wisdom",
+        "Sirach",
+        "Tobit",
+        "Judith",
+        "Baruch",
+        "1Maccabees",
+        "2Maccabees",
+    ] {
+        assert!(
+            covered.contains(n),
+            "Expected BOOKS to still contain deuterocanonical '{n}'"
+        );
     }
     for b in &sept {
-        assert_eq!(strongs_language_prefix(&b.name), "G", "Septuagint book {}", b.name);
+        assert_eq!(
+            strongs_language_prefix(&b.name),
+            "G",
+            "Septuagint book {}",
+            b.name
+        );
     }
 }
 
 #[test]
 fn strongs_prefix_is_greek_for_every_new_testament_book() {
-    let nt: Vec<&BibleBook> = books().iter().filter(|b| b.testament == Testament::New).collect();
+    let nt: Vec<&BibleBook> = books()
+        .iter()
+        .filter(|b| b.testament == Testament::New)
+        .collect();
     assert_eq!(nt.len(), 27);
     for b in nt {
         assert_eq!(strongs_language_prefix(&b.name), "G", "NT book {}", b.name);
@@ -62,10 +95,21 @@ fn strongs_prefix_is_greek_for_every_new_testament_book() {
 
 #[test]
 fn strongs_prefix_is_greek_for_ethiopian_canon_only_books() {
-    let eth: Vec<&BibleBook> = books().iter().filter(|b| b.testament == Testament::Eth).collect();
-    assert!(!eth.is_empty(), "Expected at least one Eth-testament book in BOOKS");
+    let eth: Vec<&BibleBook> = books()
+        .iter()
+        .filter(|b| b.testament == Testament::Eth)
+        .collect();
+    assert!(
+        !eth.is_empty(),
+        "Expected at least one Eth-testament book in BOOKS"
+    );
     for b in eth {
-        assert_eq!(strongs_language_prefix(&b.name), "G", "Ethiopian book {}", b.name);
+        assert_eq!(
+            strongs_language_prefix(&b.name),
+            "G",
+            "Ethiopian book {}",
+            b.name
+        );
     }
 }
 
@@ -88,7 +132,11 @@ fn catholic_canon_has_more_than_66_and_includes_protestant() {
     assert!(catholic.len() > 66);
     let catholic_names = names(&catholic);
     for b in filter_by_canon(books(), &[Canon::Protestant]) {
-        assert!(catholic_names.contains(&b.name), "{} missing from Catholic", b.name);
+        assert!(
+            catholic_names.contains(&b.name),
+            "{} missing from Catholic",
+            b.name
+        );
     }
     assert_eq!(catholic.len(), 73, "Catholic canon is 73 books");
 }
@@ -98,7 +146,10 @@ fn ethiopian_canon_is_broadest() {
     let protestant = filter_by_canon(books(), &[Canon::Protestant]);
     let ethiopian = filter_by_canon(books(), &[Canon::Ethiopian]);
     assert!(ethiopian.len() > protestant.len());
-    let exclusive: Vec<_> = ethiopian.iter().filter(|b| !b.canons.contains(&Canon::Protestant)).collect();
+    let exclusive: Vec<_> = ethiopian
+        .iter()
+        .filter(|b| !b.canons.contains(&Canon::Protestant))
+        .collect();
     assert!(!exclusive.is_empty());
 }
 
@@ -113,7 +164,15 @@ fn wisdom_is_in_catholic_and_orthodox_but_not_protestant() {
 #[test]
 fn psalms_is_in_all_canons() {
     let p = find("Psalms");
-    assert_eq!(p.canons, set(&[Canon::Protestant, Canon::Catholic, Canon::Orthodox, Canon::Ethiopian]));
+    assert_eq!(
+        p.canons,
+        set(&[
+            Canon::Protestant,
+            Canon::Catholic,
+            Canon::Orthodox,
+            Canon::Ethiopian
+        ])
+    );
 }
 
 #[test]
@@ -130,7 +189,10 @@ fn enoch_is_only_in_ethiopian_canon() {
 fn old_testament_books_use_masoretic_or_septuagint_or_ethiopic() {
     for b in books().iter().filter(|b| b.testament == Testament::Old) {
         assert!(
-            matches!(b.text_tradition, TextTradition::Masoretic | TextTradition::Septuagint | TextTradition::Ethiopic),
+            matches!(
+                b.text_tradition,
+                TextTradition::Masoretic | TextTradition::Septuagint | TextTradition::Ethiopic
+            ),
             "{}",
             b.name
         );
@@ -167,7 +229,16 @@ fn pentateuch_books_have_correct_section() {
 
 #[test]
 fn wisdom_books_have_correct_section() {
-    for n in ["Job", "Psalms", "Proverbs", "Ecclesiastes", "SongofSolomon", "Wisdom", "Sirach", "Baruch"] {
+    for n in [
+        "Job",
+        "Psalms",
+        "Proverbs",
+        "Ecclesiastes",
+        "SongofSolomon",
+        "Wisdom",
+        "Sirach",
+        "Baruch",
+    ] {
         assert_eq!(find(n).section, BookSection::Wisdom, "{n}");
     }
 }
@@ -182,8 +253,19 @@ fn gospels_have_correct_section() {
 #[test]
 fn pauline_epistles_have_correct_section() {
     for n in [
-        "Romans", "1Corinthians", "2Corinthians", "Galatians", "Ephesians", "Philippians", "Colossians",
-        "1Thessalonians", "2Thessalonians", "1Timothy", "2Timothy", "Titus", "Philemon",
+        "Romans",
+        "1Corinthians",
+        "2Corinthians",
+        "Galatians",
+        "Ephesians",
+        "Philippians",
+        "Colossians",
+        "1Thessalonians",
+        "2Thessalonians",
+        "1Timothy",
+        "2Timothy",
+        "Titus",
+        "Philemon",
     ] {
         assert_eq!(find(n).section, BookSection::PaulineEpistles, "{n}");
     }
@@ -209,7 +291,10 @@ fn group_by_section_creates_logical_groupings() {
     assert_eq!(sections[&BookSection::Pentateuch].len(), 5);
     assert_eq!(
         names(&sections[&BookSection::Gospels]),
-        ["Matthew", "Mark", "Luke", "John"].iter().map(|s| s.to_string()).collect()
+        ["Matthew", "Mark", "Luke", "John"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect()
     );
 }
 
@@ -227,10 +312,22 @@ fn in_canonical_order_for_preserves_canonical_order() {
 
 #[test]
 fn canon_preset_from_user_preferences_returns_correct_preset() {
-    assert_eq!(canon_preset_from_preferences(false, false), protestant_preset());
-    assert_eq!(canon_preset_from_preferences(true, false), orthodox_preset());
-    assert_eq!(canon_preset_from_preferences(false, true), ethiopian_preset());
-    assert_eq!(canon_preset_from_preferences(true, true), ethiopian_preset());
+    assert_eq!(
+        canon_preset_from_preferences(false, false),
+        protestant_preset()
+    );
+    assert_eq!(
+        canon_preset_from_preferences(true, false),
+        orthodox_preset()
+    );
+    assert_eq!(
+        canon_preset_from_preferences(false, true),
+        ethiopian_preset()
+    );
+    assert_eq!(
+        canon_preset_from_preferences(true, true),
+        ethiopian_preset()
+    );
 }
 
 #[test]
@@ -264,7 +361,10 @@ fn total_book_count_is_reasonable() {
     assert!(total > 73, "more than Catholic canon");
     assert!(total >= 81, "at least Ethiopian canon");
     assert!(total < 100);
-    assert_eq!(total, 87, "matches tools/bible_books.json and src/bible_db.zig");
+    assert_eq!(
+        total, 87,
+        "matches tools/bible_books.json and src/bible_db.zig"
+    );
 }
 
 #[test]
@@ -294,7 +394,14 @@ fn all_books_have_testament_assigned() {
     // Testament is an enum, so this is enforced by the type system; keep the
     // Kotlin assertion as a check that every book is one of the three values.
     for b in books() {
-        assert!(matches!(b.testament, Testament::Old | Testament::New | Testament::Eth), "{}", b.name);
+        assert!(
+            matches!(
+                b.testament,
+                Testament::Old | Testament::New | Testament::Eth
+            ),
+            "{}",
+            b.name
+        );
     }
 }
 
@@ -308,7 +415,10 @@ fn books_is_ordered_genesis_first_revelation_last_in_list() {
 
 #[test]
 fn matches_tools_bible_books_json() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../tools/bible_books.json");
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../tools/bible_books.json"
+    );
     let raw = std::fs::read_to_string(path).expect("tools/bible_books.json");
     let json: serde_json::Value = serde_json::from_str(&raw).unwrap();
     let entries = json.as_array().unwrap();
@@ -327,7 +437,10 @@ fn matches_tools_bible_books_json() {
         let c = &book.canons;
         match tier {
             "Protestant" => assert!(c.contains(&Canon::Protestant), "{name}"),
-            "Deuterocanon" => assert!(c.contains(&Canon::Catholic) && !c.contains(&Canon::Protestant), "{name}"),
+            "Deuterocanon" => assert!(
+                c.contains(&Canon::Catholic) && !c.contains(&Canon::Protestant),
+                "{name}"
+            ),
             "Ethiopian" | "EthiopiaExpanded" => assert!(c.contains(&Canon::Ethiopian), "{name}"),
             other => panic!("unexpected canon tier {other}"),
         }
@@ -338,12 +451,31 @@ fn matches_tools_bible_books_json() {
 fn chapter_counts_match_zig_bible_db() {
     // Chapter counts from src/bible_db.zig BIBLE_BOOKS (Kotlin matched these for its 84 books).
     let expected = [
-        ("Genesis", 50), ("Exodus", 40), ("Leviticus", 27), ("Numbers", 36), ("Deuteronomy", 34),
-        ("Psalms", 150), ("Job", 42), ("Isaiah", 66), ("Matthew", 28), ("Revelation", 22),
-        ("Tobit", 14), ("Judith", 16), ("Wisdom", 19), ("Sirach", 51), ("Baruch", 5),
-        ("1Maccabees", 16), ("2Maccabees", 15), ("Enoch", 108), ("Jubilees", 50),
-        ("1Meqabyan", 36), ("2Meqabyan", 21), ("3Meqabyan", 15), ("Tegsas", 31),
-        ("SirateTsion", 1), ("Didasqalia", 1),
+        ("Genesis", 50),
+        ("Exodus", 40),
+        ("Leviticus", 27),
+        ("Numbers", 36),
+        ("Deuteronomy", 34),
+        ("Psalms", 150),
+        ("Job", 42),
+        ("Isaiah", 66),
+        ("Matthew", 28),
+        ("Revelation", 22),
+        ("Tobit", 14),
+        ("Judith", 16),
+        ("Wisdom", 19),
+        ("Sirach", 51),
+        ("Baruch", 5),
+        ("1Maccabees", 16),
+        ("2Maccabees", 15),
+        ("Enoch", 108),
+        ("Jubilees", 50),
+        ("1Meqabyan", 36),
+        ("2Meqabyan", 21),
+        ("3Meqabyan", 15),
+        ("Tegsas", 31),
+        ("SirateTsion", 1),
+        ("Didasqalia", 1),
     ];
     for (name, chapters) in expected {
         assert_eq!(find(name).chapters, chapters, "{name}");

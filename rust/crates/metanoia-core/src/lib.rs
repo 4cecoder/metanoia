@@ -2,7 +2,7 @@
 //! No IO and no network.
 
 pub mod canon;
+pub mod deeplink;
 pub mod models;
 pub mod reference;
-pub mod deeplink;
 pub mod stats;

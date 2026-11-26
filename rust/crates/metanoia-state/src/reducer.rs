@@ -1,5 +1,5 @@
 use crate::action::{Action, Effect};
-use crate::model::{Job, Panel, Passage, TtsStatus, Verse, State};
+use crate::model::{Job, Panel, Passage, State, TtsStatus, Verse};
 
 /// Read-only view of the canon, used for chapter bounds and book order.
 pub trait Canon {
@@ -91,7 +91,10 @@ pub fn reduce(state: &mut State, action: Action, canon: &dyn Canon) -> Vec<Effec
         }
         Action::TtsVerseStarted { number } => {
             // Late verse events after a stop must not restart playback.
-            if matches!(state.tts.status, TtsStatus::Synthesizing | TtsStatus::Playing) {
+            if matches!(
+                state.tts.status,
+                TtsStatus::Synthesizing | TtsStatus::Playing
+            ) {
                 state.tts.status = TtsStatus::Playing;
                 state.tts.current_verse = Some(number);
             }

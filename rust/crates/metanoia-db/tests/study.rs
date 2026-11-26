@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! Study-data read tests against the tracked real `data/bible.db`.
 //! Expected values were captured with `sqlite3` against that file
 //! (see the row-count notes in each test). Lexicon assertions port the
@@ -98,7 +99,10 @@ fn lexicon_bare_number_defaults_to_hebrew_like_kotlin() {
 
 #[test]
 fn lexicon_lowercase_prefix_is_normalized() {
-    let e = db().lexicon("h7225", None).unwrap().expect("h7225 -> H7225");
+    let e = db()
+        .lexicon("h7225", None)
+        .unwrap()
+        .expect("h7225 -> H7225");
     assert_eq!(e.strongs, "H7225");
 }
 
@@ -118,10 +122,7 @@ fn lexicon_greek_prefixed_and_case_insensitive_prefix() {
         db().lexicon("G25", None).unwrap().unwrap().language,
         "greek"
     );
-    assert_eq!(
-        db().lexicon("g25", None).unwrap().unwrap().strongs,
-        "G25"
-    );
+    assert_eq!(db().lexicon("g25", None).unwrap().unwrap().strongs, "G25");
 }
 
 #[test]
@@ -189,7 +190,9 @@ fn book_metadata_john() {
     assert_eq!(m.author, "Apostle John");
     assert_eq!(m.date, "c. 85-95 AD");
     assert_eq!(m.audience, "General / Believers");
-    assert!(m.context.starts_with("Written to prove Jesus is the Son of God"));
+    assert!(m
+        .context
+        .starts_with("Written to prove Jesus is the Son of God"));
 }
 
 #[test]

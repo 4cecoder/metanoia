@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use metanoia_assets::{
     desktop_file_name, obb_file_name, AssetError, Pack, PackBuilder, Resolver, Tier,
 };
@@ -43,12 +44,18 @@ fn roundtrip_build_open_verify() {
     assert_eq!(m.version, 1);
     assert_eq!(m.min_core, "0.1.0");
     let paths: Vec<&str> = m.files.iter().map(|f| f.path.as_str()).collect();
-    assert_eq!(paths, ["bible.db", "voices/lexicon.json", "voices/narrator.wav"]);
+    assert_eq!(
+        paths,
+        ["bible.db", "voices/lexicon.json", "voices/narrator.wav"]
+    );
     assert_eq!(m.files[2].size, 4096);
     assert_eq!(m.files[2].sha256.len(), 64);
 
     pack.verify(CORE).unwrap();
-    assert_eq!(pack.read("bible.db").unwrap(), fs::read(src.join("bible.db")).unwrap());
+    assert_eq!(
+        pack.read("bible.db").unwrap(),
+        fs::read(src.join("bible.db")).unwrap()
+    );
 }
 
 #[test]
@@ -62,7 +69,12 @@ fn manifest_is_first_entry_and_all_entries_stored() {
     assert_eq!(archive.by_index(0).unwrap().name(), "manifest.json");
     for i in 0..archive.len() {
         let f = archive.by_index(i).unwrap();
-        assert_eq!(f.compression(), zip::CompressionMethod::Stored, "{}", f.name());
+        assert_eq!(
+            f.compression(),
+            zip::CompressionMethod::Stored,
+            "{}",
+            f.name()
+        );
     }
 }
 
@@ -123,8 +135,8 @@ fn missing_entry_is_typed_error() {
     let broken = tmp.path().join("broken.pack");
     let file = fs::File::create(&broken).unwrap();
     let mut zw = zip::ZipWriter::new(file);
-    let opts = zip::write::SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Stored);
+    let opts =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     use std::io::Write;
     zw.start_file("manifest.json", opts).unwrap();
     zw.write_all(&serde_json::to_vec(&m).unwrap()).unwrap();
@@ -170,8 +182,14 @@ fn extract_to_writes_file_atomically() {
     fs::create_dir_all(&dest_dir).unwrap();
     let dest = dest_dir.join("bible.db");
 
-    Pack::open(&out).unwrap().extract_to("bible.db", &dest).unwrap();
-    assert_eq!(fs::read(&dest).unwrap(), fs::read(src.join("bible.db")).unwrap());
+    Pack::open(&out)
+        .unwrap()
+        .extract_to("bible.db", &dest)
+        .unwrap();
+    assert_eq!(
+        fs::read(&dest).unwrap(),
+        fs::read(src.join("bible.db")).unwrap()
+    );
     let leftovers: Vec<_> = fs::read_dir(&dest_dir)
         .unwrap()
         .map(|e| e.unwrap().file_name())

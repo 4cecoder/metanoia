@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(dead_code)]
 
 use metanoia_state::{Canon, Passage, Verse};
@@ -32,8 +33,7 @@ impl Canon for TestCanon {
 
     fn prev_book(&self, book: &str) -> Option<String> {
         let i = self.books.iter().position(|(b, _)| *b == book)?;
-        i.checked_sub(1)
-            .map(|j| self.books[j].0.to_string())
+        i.checked_sub(1).map(|j| self.books[j].0.to_string())
     }
 }
 

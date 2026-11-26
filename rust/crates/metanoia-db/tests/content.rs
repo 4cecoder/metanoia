@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! Content-DB read tests against the tracked real `data/bible.db`.
 //! Expected values were captured with `sqlite3` against that file.
 
@@ -75,7 +76,10 @@ fn genesis_1_has_31_verses() {
 
 #[test]
 fn john_3_16_nkjv_exact_text() {
-    let verse = db().verse("NKJV", "John", 3, 16).unwrap().expect("John 3:16");
+    let verse = db()
+        .verse("NKJV", "John", 3, 16)
+        .unwrap()
+        .expect("John 3:16");
     assert_eq!(verse.number, 16);
     assert_eq!(
         verse.text,
@@ -85,7 +89,10 @@ fn john_3_16_nkjv_exact_text() {
 
 #[test]
 fn psalm_23_1_exact_text() {
-    let verse = db().verse("NKJV", "Psalms", 23, 1).unwrap().expect("Psalm 23:1");
+    let verse = db()
+        .verse("NKJV", "Psalms", 23, 1)
+        .unwrap()
+        .expect("Psalm 23:1");
     assert_eq!(verse.text, "The Lord is my shepherd; I shall not want.");
 }
 
@@ -121,7 +128,9 @@ fn search_living_water_nkjv() {
     assert_eq!(hits.len(), 7);
     assert_eq!(hits[0].book, "SongofSolomon");
     assert_eq!((hits[0].chapter, hits[0].verse), (4, 15));
-    assert!(hits.iter().all(|h| h.text.to_lowercase().contains("living water")));
+    assert!(hits
+        .iter()
+        .all(|h| h.text.to_lowercase().contains("living water")));
 }
 
 #[test]
@@ -132,7 +141,10 @@ fn search_living_water_all_versions() {
 
 #[test]
 fn search_is_case_insensitive() {
-    assert_eq!(db().search("LIVING WATER", Some("NKJV"), 50).unwrap().len(), 7);
+    assert_eq!(
+        db().search("LIVING WATER", Some("NKJV"), 50).unwrap().len(),
+        7
+    );
 }
 
 #[test]
@@ -157,7 +169,10 @@ fn search_treats_wildcards_literally() {
 fn search_reference_form_returns_verse() {
     let hits = db().search("John 3:16", Some("NKJV"), 50).unwrap();
     assert_eq!(hits.len(), 1);
-    assert_eq!((hits[0].book.as_str(), hits[0].chapter, hits[0].verse), ("John", 3, 16));
+    assert_eq!(
+        (hits[0].book.as_str(), hits[0].chapter, hits[0].verse),
+        ("John", 3, 16)
+    );
 }
 
 #[test]
@@ -175,5 +190,8 @@ fn search_reference_form_numbered_book() {
 
 #[test]
 fn search_beginning_nkjv_count() {
-    assert_eq!(db().search("beginning", Some("NKJV"), 1000).unwrap().len(), 106);
+    assert_eq!(
+        db().search("beginning", Some("NKJV"), 1000).unwrap().len(),
+        106
+    );
 }

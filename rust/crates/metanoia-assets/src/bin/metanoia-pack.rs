@@ -1,3 +1,4 @@
+#![allow(clippy::print_stdout)] // CLI output is the point
 //! metanoia-pack: build and verify asset packs.
 //!
 //!   metanoia-pack build --tier content|models --version N --pkg PKG --out DIR [--min-core V] [--obb] SRC_DIR
@@ -15,7 +16,9 @@ fn parse_tier(s: &str) -> Result<Tier, String> {
     match s {
         "content" => Ok(Tier::Content),
         "models" => Ok(Tier::Models),
-        other => Err(format!("unknown tier {other:?} (expected content or models)")),
+        other => Err(format!(
+            "unknown tier {other:?} (expected content or models)"
+        )),
     }
 }
 
@@ -96,7 +99,12 @@ fn verify(args: &[String]) -> Result<(), String> {
     let pack = Pack::open(&file).map_err(|e| e.to_string())?;
     pack.verify(&core).map_err(|e| e.to_string())?;
     let m = pack.manifest();
-    println!("ok {} version {} ({} files)", m.pack_id, m.version, m.files.len());
+    println!(
+        "ok {} version {} ({} files)",
+        m.pack_id,
+        m.version,
+        m.files.len()
+    );
     Ok(())
 }
 

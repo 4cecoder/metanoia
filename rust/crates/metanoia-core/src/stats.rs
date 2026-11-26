@@ -90,7 +90,9 @@ pub fn most_active_day_of_week(counts: &[u32]) -> Option<usize> {
 /// Ties resolve in that order; returns [`NOT_ENOUGH_DATA`] when all hours are zero.
 pub fn most_active_time_of_day(hour_counts: &[u32]) -> &'static str {
     let sum = |range: std::ops::RangeInclusive<usize>| -> u64 {
-        range.map(|h| u64::from(hour_counts.get(h).copied().unwrap_or(0))).sum()
+        range
+            .map(|h| u64::from(hour_counts.get(h).copied().unwrap_or(0)))
+            .sum()
     };
     let buckets = [
         ("Morning", sum(5..=11)),
@@ -143,7 +145,9 @@ pub fn format_reading_time(word_count: u32, words_per_minute: u32) -> String {
 }
 
 pub fn calculate_book_word_count(chapter_word_counts: &HashMap<u32, u32>) -> u32 {
-    chapter_word_counts.values().fold(0u32, |acc, &w| acc.saturating_add(w))
+    chapter_word_counts
+        .values()
+        .fold(0u32, |acc, &w| acc.saturating_add(w))
 }
 
 /// "Hh Mm", "Mm" or "< 1m".
@@ -164,7 +168,11 @@ fn expected_seconds(word_count: u32, words_per_minute: u32) -> f32 {
 }
 
 /// Time spent divided by expected reading time, clamped to [0, 1].
-pub fn calculate_time_based_progress(reading_time_seconds: i64, word_count: u32, words_per_minute: u32) -> f32 {
+pub fn calculate_time_based_progress(
+    reading_time_seconds: i64,
+    word_count: u32,
+    words_per_minute: u32,
+) -> f32 {
     if word_count == 0 {
         return 0.0;
     }
@@ -178,7 +186,8 @@ pub fn is_chapter_considered_read(
     words_per_minute: u32,
     min_threshold: f32,
 ) -> bool {
-    calculate_time_based_progress(reading_time_seconds, word_count, words_per_minute) >= min_threshold
+    calculate_time_based_progress(reading_time_seconds, word_count, words_per_minute)
+        >= min_threshold
 }
 
 /// Blend of completed-chapter fraction (weight 0.7) and mean time progress (weight 0.3).
@@ -231,7 +240,8 @@ pub fn get_chapter_reading_status(
         .map(|(&chapter, &word_count)| {
             let reading_time = chapter_reading_times.get(&chapter).copied().unwrap_or(0);
             let expected = expected_seconds(word_count, words_per_minute);
-            let progress = calculate_time_based_progress(reading_time, word_count, words_per_minute);
+            let progress =
+                calculate_time_based_progress(reading_time, word_count, words_per_minute);
             let status = ChapterReadingStatus {
                 chapter,
                 word_count,
@@ -258,7 +268,10 @@ pub struct BookReadingProgress {
 
 impl BookReadingProgress {
     pub fn completed_chapters(&self) -> u32 {
-        self.chapter_status.values().filter(|s| s.is_considered_read).count() as u32
+        self.chapter_status
+            .values()
+            .filter(|s| s.is_considered_read)
+            .count() as u32
     }
 
     /// Words per minute, from whole minutes. 0 when under one whole minute of reading.
@@ -268,7 +281,9 @@ impl BookReadingProgress {
             return 0;
         }
         let minutes = self.total_reading_time_seconds / 60;
-        (i64::from(self.total_words).checked_div(minutes).unwrap_or(0)) as u32
+        (i64::from(self.total_words)
+            .checked_div(minutes)
+            .unwrap_or(0)) as u32
     }
 
     pub fn formatted_reading_time(&self) -> String {
@@ -292,7 +307,11 @@ pub fn reading_speed_category(words_per_minute: u32) -> &'static str {
 }
 
 /// (progress clamped to [0, 1], whole seconds remaining). Zero when no time or no words.
-pub fn estimate_session_completion(word_count: u32, elapsed_seconds: i64, words_per_minute: u32) -> (f32, i64) {
+pub fn estimate_session_completion(
+    word_count: u32,
+    elapsed_seconds: i64,
+    words_per_minute: u32,
+) -> (f32, i64) {
     if elapsed_seconds <= 0 || word_count == 0 {
         return (0.0, 0);
     }

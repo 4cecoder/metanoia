@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! Port of ReadingStatsTest.kt and WordCountMetricsTest.kt
 //! (mobile/app/src/test/.../bible/). Every Kotlin assertion is mirrored.
 //! Tests marked "source-derived" have no Kotlin assertion; they pin behaviour
@@ -8,7 +9,10 @@ use std::collections::HashMap;
 use metanoia_core::stats::*;
 
 fn approx(actual: f32, expected: f32) {
-    assert!((actual - expected).abs() < 1e-4, "expected {expected}, got {actual}");
+    assert!(
+        (actual - expected).abs() < 1e-4,
+        "expected {expected}, got {actual}"
+    );
 }
 
 fn map<V: Copy>(pairs: &[(u32, V)]) -> HashMap<u32, V> {
@@ -238,13 +242,19 @@ fn calculate_word_count_matches_kotlin_cases() {
     assert_eq!(0, calculate_word_count("   "));
     assert_eq!(1, calculate_word_count("Hello"));
     assert_eq!(5, calculate_word_count("Hello world, this is  Kotlin."));
-    assert_eq!(5, calculate_word_count("   Hello   world, this is Kotlin.  "));
+    assert_eq!(
+        5,
+        calculate_word_count("   Hello   world, this is Kotlin.  ")
+    );
 }
 
 #[test]
 fn format_reading_time_at_200_wpm() {
     assert_eq!("< 1 min", format_reading_time(0, DEFAULT_WORDS_PER_MINUTE));
-    assert_eq!("< 1 min", format_reading_time(100, DEFAULT_WORDS_PER_MINUTE));
+    assert_eq!(
+        "< 1 min",
+        format_reading_time(100, DEFAULT_WORDS_PER_MINUTE)
+    );
     assert_eq!("1 min", format_reading_time(200, DEFAULT_WORDS_PER_MINUTE));
     assert_eq!("1 min", format_reading_time(201, DEFAULT_WORDS_PER_MINUTE));
     assert_eq!("2 min", format_reading_time(400, DEFAULT_WORDS_PER_MINUTE));
@@ -253,7 +263,10 @@ fn format_reading_time_at_200_wpm() {
 
 #[test]
 fn calculate_book_word_count_sums_chapters() {
-    assert_eq!(450, calculate_book_word_count(&map(&[(1, 100), (2, 200), (3, 150)])));
+    assert_eq!(
+        450,
+        calculate_book_word_count(&map(&[(1, 100), (2, 200), (3, 150)]))
+    );
     assert_eq!(0, calculate_book_word_count(&HashMap::new()));
 }
 
@@ -272,16 +285,38 @@ fn source_derived_format_total_reading_time() {
 
 #[test]
 fn source_derived_time_based_progress() {
-    approx(calculate_time_based_progress(30, 200, DEFAULT_WORDS_PER_MINUTE), 0.5);
-    approx(calculate_time_based_progress(10_000, 200, DEFAULT_WORDS_PER_MINUTE), 1.0);
-    approx(calculate_time_based_progress(0, 200, DEFAULT_WORDS_PER_MINUTE), 0.0);
-    approx(calculate_time_based_progress(30, 0, DEFAULT_WORDS_PER_MINUTE), 0.0);
+    approx(
+        calculate_time_based_progress(30, 200, DEFAULT_WORDS_PER_MINUTE),
+        0.5,
+    );
+    approx(
+        calculate_time_based_progress(10_000, 200, DEFAULT_WORDS_PER_MINUTE),
+        1.0,
+    );
+    approx(
+        calculate_time_based_progress(0, 200, DEFAULT_WORDS_PER_MINUTE),
+        0.0,
+    );
+    approx(
+        calculate_time_based_progress(30, 0, DEFAULT_WORDS_PER_MINUTE),
+        0.0,
+    );
 }
 
 #[test]
 fn source_derived_is_chapter_considered_read_threshold() {
-    assert!(is_chapter_considered_read(30, 200, DEFAULT_WORDS_PER_MINUTE, 0.5));
-    assert!(!is_chapter_considered_read(29, 200, DEFAULT_WORDS_PER_MINUTE, 0.5));
+    assert!(is_chapter_considered_read(
+        30,
+        200,
+        DEFAULT_WORDS_PER_MINUTE,
+        0.5
+    ));
+    assert!(!is_chapter_considered_read(
+        29,
+        200,
+        DEFAULT_WORDS_PER_MINUTE,
+        0.5
+    ));
 }
 
 #[test]
@@ -290,13 +325,24 @@ fn source_derived_book_completion_weights_chapters_and_time() {
     // chapterFraction = 0.5, timeFraction = 0.5 -> 0.5*0.7 + 0.5*0.3 = 0.5.
     let times = map(&[(1, 60i64), (2, 0)]);
     let words = map(&[(1, 200u32), (2, 200)]);
-    approx(calculate_book_completion(&times, &words, 2, DEFAULT_WORDS_PER_MINUTE, 0.5), 0.5);
-    assert_eq!(0.0, calculate_book_completion(&times, &words, 0, DEFAULT_WORDS_PER_MINUTE, 0.5));
+    approx(
+        calculate_book_completion(&times, &words, 2, DEFAULT_WORDS_PER_MINUTE, 0.5),
+        0.5,
+    );
+    assert_eq!(
+        0.0,
+        calculate_book_completion(&times, &words, 0, DEFAULT_WORDS_PER_MINUTE, 0.5)
+    );
 }
 
 #[test]
 fn source_derived_chapter_reading_status() {
-    let statuses = get_chapter_reading_status(&map(&[(1, 30i64)]), &map(&[(1, 200u32)]), DEFAULT_WORDS_PER_MINUTE, 0.5);
+    let statuses = get_chapter_reading_status(
+        &map(&[(1, 30i64)]),
+        &map(&[(1, 200u32)]),
+        DEFAULT_WORDS_PER_MINUTE,
+        0.5,
+    );
     let s = &statuses[&1];
     assert_eq!(1, s.chapter);
     assert_eq!(200, s.word_count);
@@ -312,7 +358,10 @@ fn source_derived_overall_completion() {
     let completion = map_str(&[("John", 0.5f32)]);
     let total = |name: &str| if name == "John" { 21 } else { 0 };
     // (0.5 * 21).toInt() = 10 chapters of 66.
-    approx(calculate_overall_completion(&completion, total, 66), 10.0 / 66.0);
+    approx(
+        calculate_overall_completion(&completion, total, 66),
+        10.0 / 66.0,
+    );
     approx(calculate_overall_completion(&completion, total, 0), 0.0);
 }
 
@@ -370,8 +419,14 @@ fn source_derived_estimate_session_completion() {
     let (progress, remaining) = estimate_session_completion(200, 30, DEFAULT_WORDS_PER_MINUTE);
     approx(progress, 0.5);
     assert_eq!(30, remaining);
-    assert_eq!((0.0, 0), estimate_session_completion(0, 30, DEFAULT_WORDS_PER_MINUTE));
-    assert_eq!((0.0, 0), estimate_session_completion(200, 0, DEFAULT_WORDS_PER_MINUTE));
+    assert_eq!(
+        (0.0, 0),
+        estimate_session_completion(0, 30, DEFAULT_WORDS_PER_MINUTE)
+    );
+    assert_eq!(
+        (0.0, 0),
+        estimate_session_completion(200, 0, DEFAULT_WORDS_PER_MINUTE)
+    );
 }
 
 #[test]
