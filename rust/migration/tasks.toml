@@ -217,7 +217,7 @@ id = "W6.qwen-codepred"
 title = "Code predictor MTP head"
 wave = 6
 status = "active"
-owner = "W6 qwen code predictor (MTP)"
+owner = "Qwen code predictor parity debug (sonnet)"
 deps = ["W6.qwen-talker"]
 crate = "metanoia-qwen"
 
@@ -234,7 +234,7 @@ id = "W7.qwen-codec"
 title = "Codec encode (SEANet+transformer+RVQ) and decode (RVQ+transformer+ConvNeXt+transconv+DAC)"
 wave = 7
 status = "active"
-owner = "W7 qwen codec decoder"
+owner = "Qwen streaming codec decoder (sonnet)"
 deps = ["W4.qwen-oracle"]
 crate = "metanoia-qwen"
 
@@ -386,8 +386,7 @@ status = "todo"
 id = "SEC1.deps-advisories"
 title = "Fix cargo-deny advisories: zip 2.6 -> 9.x (7 advisories: symlink escape, perms, abort) and rusqlite 0.32 -> 0.43 (bundled SQLite CVE-2026-119375); then cargo deny check in CI"
 wave = 6
-status = "active"
-owner = "SEC1 fix dep advisories"
+status = "done"
 deps = ["PY2.content-db"]
 accept = "cargo deny check (advisories ok); cargo test --workspace"
 
@@ -395,8 +394,7 @@ accept = "cargo deny check (advisories ok); cargo test --workspace"
 id = "W6.control-wiring"
 title = "Wire metanoia-control into desktop (registry tree, injected clicks/keys, in-app screenshots) + offscreen kittest snapshots per tab"
 wave = 6
-status = "active"
-owner = "W6 wire control + snapshots"
+status = "done"
 deps = ["W5.control-server", "W6.desktop-glass-tabs"]
 accept = "cargo mh app launch/ping/click/state/tree/screenshot/quit; screens/offscreen/*.png"
 
