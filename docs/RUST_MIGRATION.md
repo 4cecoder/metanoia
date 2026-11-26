@@ -201,3 +201,19 @@ The desktop app is fully drivable from the CLI so agents can QA it adversarially
 - Commands (`metanoia-protocol::control`): `ping`, `state {path?}`, `dispatch {action}`, `click {label}`, `type {label, text}`, `key {key, modifiers}`, `scroll {label?, dy}`, `tree` (AccessKit node dump: role, label, value, bounds, enabled), `find {label|role}`, `wait_for {path, matcher, timeout_ms}`, `screenshot {name}` (PNG via egui viewport screenshot), `resize {w,h}`, `quit`. Every response is `{ok, value?|error, frame, ms}`.
 - `mh app launch [--release]` (headed, prints the socket), `mh app <command> …` for each command above, `mh app tree`, and `mh app repl` for interactive driving. `mh ui` scenarios are just lists of these commands. The `--script` mode replays one through the same handler.
 - **Adversarial QA** (`mh qa`): a scenario generator does random and edge-case action sequences (rapid nav, bounds, empty or huge search, unicode, resize storms, double clicks, kill/restart persistence). It runs headed with an invariant checker (no panic, state JSON valid, UI tree has no overlaps/offscreen primary controls, persisted user data survives restart). Failures are saved as replayable scenarios under `rust/scenarios/regressions/`.
+
+## Telemetry, crash capture and remote inspection (baked into the Rust engine)
+
+The same code runs on desktop and Android, so one toolchain inspects both.
+
+- Crate `metanoia-telemetry` (app tier, used by runtime, desktop and jni):
+  - **Events/analytics:** `tracing` spans and events. Every dispatched `Action` and executed `Effect` is recorded with a duration and result, alongside screen views and engine timings (TTS RTF, first-audio latency, DB query ms). Storage is a rolling local NDJSON journal (size-capped) plus a ring buffer of the last 500 events in memory.
+  - **Crash capture:** a panic hook writes `crash-<ts>.json` with the panic message, backtrace, app/core/engine/content/model versions, platform, the last 500 events and a redacted `State` snapshot. On next launch the app surfaces it (desktop banner, Android notification) and it can be exported. An Android native signal handler (JNI side) writes a minimal marker for non-panic crashes.
+  - **Privacy:** local-first, with no third-party SDKs and nothing leaving the device unless the user exports or a developer attaches. Note text and other user-entered content are redacted from the snapshot by default.
+- **Remote inspection = the control protocol on another transport.**
+  - Desktop: Unix socket (see "App control protocol").
+  - Android: an abstract-namespace Unix socket `@metanoia-control`, reachable **only** through adb, never a network port: `adb forward tcp:7777 localabstract:metanoia-control`. adb itself can ride the tailnet (`adb connect <pixel-tailnet-ip>:<port>`).
+  - Release builds start the control server only when Developer Options has USB debugging on *and* the in-app "Allow developer inspection" toggle is set; every session is logged to the journal.
+  - Extra commands for prod poking: `events {since, limit, filter}`, `crashes`, `crash {id}`, `metrics` (rolling perf counters), `versions`, `logs {level}`.
+- **`mh` targets:** `mh app --target local|android[:serial]|tcp:host:port <cmd>`. `mh android attach` runs the adb forward, then every `mh app …` command (state, tree, click, screenshot, events, crashes) works against the phone exactly as on the Mac. Android screenshots come from the app's own render (consistent with desktop), falling back to `adb exec-out screencap -p`.
+- **Cross-platform tooling:** `mh doctor` checks the toolchains (rustc, cargo-ndk, NDK, adb, models, content pack) and prints fixes. `mh build desktop|android|packs` and `mh screenshot <scenario>` work the same on macOS, Linux and Windows.

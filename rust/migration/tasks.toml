@@ -1,0 +1,305 @@
+# Migration task ledger. Single source of truth for who is doing what.
+# Read by `mh tasks` (board) and updated by the orchestrator at every wave boundary.
+# status: todo | active | review | done | blocked
+# owner: "orchestrator" or the worker label (one live worker per task, max 4 active).
+# accept: the command(s) that must pass before status = done.
+
+[[task]]
+id = "W1.core"
+title = "Canon, references, models"
+wave = 1
+status = "done"
+crate = "metanoia-core"
+accept = "cargo test -p metanoia-core"
+
+[[task]]
+id = "W1.db"
+title = "Content DB reads + search"
+wave = 1
+status = "done"
+crate = "metanoia-db"
+accept = "cargo test -p metanoia-db --test content"
+
+[[task]]
+id = "W1.assets"
+title = "Asset packs, OBB naming, metanoia-pack"
+wave = 1
+status = "done"
+crate = "metanoia-assets"
+accept = "cargo test -p metanoia-assets"
+
+[[task]]
+id = "W1.state"
+title = "State/Action/Effect reducer + Store"
+wave = 1
+status = "done"
+crate = "metanoia-state"
+accept = "cargo test -p metanoia-state"
+
+[[task]]
+id = "W2.deeplink-stats"
+title = "Deep links + reading stats"
+wave = 2
+status = "done"
+crate = "metanoia-core"
+accept = "cargo test -p metanoia-core --test deeplink --test stats"
+
+[[task]]
+id = "W2.userdb"
+title = "user.db + legacy import"
+wave = 2
+status = "done"
+crate = "metanoia-db"
+accept = "cargo test -p metanoia-db --test user"
+
+[[task]]
+id = "W2.study"
+title = "Interlinear, lexicon, xrefs"
+wave = 2
+status = "done"
+crate = "metanoia-db"
+accept = "cargo test -p metanoia-db --test study"
+
+[[task]]
+id = "W2.biblehub"
+title = "BibleHub scraper"
+wave = 2
+status = "done"
+crate = "metanoia-scrape"
+accept = "cargo test -p metanoia-scrape --test biblehub"
+
+[[task]]
+id = "W3.runtime"
+title = "Effect runtime"
+wave = 3
+status = "done"
+crate = "metanoia-runtime"
+accept = "cargo test -p metanoia-runtime"
+
+[[task]]
+id = "W3.harness"
+title = "mh: status/test/zig/ui"
+wave = 3
+status = "done"
+crate = "metanoia-harness"
+accept = "cargo test -p metanoia-harness"
+
+[[task]]
+id = "W3.hygiene"
+title = "lefthook, deny, CI, editorconfig, root cleanup"
+wave = 3
+status = "done"
+accept = "cargo fmt --all -- --check"
+
+[[task]]
+id = "W3.gateway-wikisource"
+title = "BibleGateway + Wikisource + routing"
+wave = 3
+status = "done"
+crate = "metanoia-scrape"
+accept = "cargo test -p metanoia-scrape"
+
+[[task]]
+id = "W3.tts-base"
+title = "TTS engine trait, voices, WAV, chunking, remote"
+wave = 3
+status = "done"
+crate = "metanoia-tts"
+accept = "cargo test -p metanoia-tts"
+
+[[task]]
+id = "W3.tiers"
+title = "Workspace volatility tiers"
+wave = 3
+status = "done"
+owner = "orchestrator"
+accept = "cargo test --workspace"
+
+# ---- wave 4 (active) ----
+
+[[task]]
+id = "W4.protocol"
+title = "Control protocol + scenario eval in foundation"
+wave = 4
+status = "active"
+owner = "W4 protocol: control + scenario"
+crate = "metanoia-protocol"
+accept = "cargo test -p metanoia-protocol -p metanoia-harness"
+
+[[task]]
+id = "W4.desktop-shell"
+title = "egui/wgpu desktop shell: reader, nav, labels"
+wave = 4
+status = "active"
+owner = "W4 desktop egui shell"
+crate = "metanoia-desktop"
+accept = "cargo test -p metanoia-desktop && headed launch"
+
+[[task]]
+id = "W4.qwen-oracle"
+title = "qwentts.cpp oracle + goldens"
+wave = 4
+status = "active"
+owner = "W4 qwen oracle goldens"
+accept = "goldens byte-identical across two runs"
+
+[[task]]
+id = "W4.qwen-bpe"
+title = "Qwen GGUF loader + BPE tokenizer"
+wave = 4
+status = "active"
+owner = "W4 qwen gguf + BPE tokenizer"
+crate = "metanoia-qwen"
+accept = "cargo test -p metanoia-qwen -- --include-ignored (token ids == golden)"
+
+# ---- wave 5 (next) ----
+
+[[task]]
+id = "W5.control-server"
+title = "Control server inside headed app + mh app * + repl"
+wave = 5
+status = "todo"
+deps = ["W4.protocol", "W4.desktop-shell"]
+crate = "metanoia-desktop"
+accept = "mh app launch; mh app click 'Next chapter'; mh app state passage.chapter"
+
+[[task]]
+id = "W5.mh-tasks"
+title = "mh tasks board + mh agents (live worker list) + mh deps (tier rule check)"
+wave = 5
+status = "todo"
+crate = "metanoia-harness"
+accept = "mh tasks; mh deps"
+
+[[task]]
+id = "W5.mh-subsystems"
+title = "mh db/scrape/tts/pack/state subcommands (CLI for every layer)"
+wave = 5
+status = "todo"
+deps = ["W4.protocol"]
+crate = "metanoia-harness"
+accept = "mh db chapter NKJV John 3; mh scrape route Tobit; mh state reduce"
+
+[[task]]
+id = "W5.desktop-tabs"
+title = "Desktop tabs/panels: Reader, Search, Notes, Study (interlinear+lexicon), Voice, Settings, Stats"
+wave = 5
+status = "todo"
+deps = ["W4.desktop-shell"]
+crate = "metanoia-desktop"
+accept = "every tab reachable by label via mh app click"
+
+[[task]]
+id = "W5.qwen-sampling"
+title = "Philox PRNG + sampling chain"
+wave = 5
+status = "todo"
+deps = ["W4.qwen-oracle"]
+crate = "metanoia-qwen"
+accept = "PRNG stream == golden"
+
+[[task]]
+id = "W6.qa-adversarial"
+title = "mh qa: headed adversarial UI/UX runs + invariants + regression capture"
+wave = 6
+status = "todo"
+deps = ["W5.control-server", "W5.desktop-tabs"]
+crate = "metanoia-harness"
+accept = "mh qa --headed --minutes 5 produces report + regressions/"
+
+[[task]]
+id = "W6.qwen-talker"
+title = "KV cache + talker forward"
+wave = 6
+status = "todo"
+deps = ["W4.qwen-bpe", "W4.qwen-oracle"]
+crate = "metanoia-qwen"
+
+[[task]]
+id = "W6.qwen-codepred"
+title = "Code predictor MTP head"
+wave = 6
+status = "todo"
+deps = ["W6.qwen-talker"]
+crate = "metanoia-qwen"
+
+[[task]]
+id = "W6.qwen-speaker"
+title = "Mel + speaker encoder (x-vector)"
+wave = 6
+status = "todo"
+deps = ["W4.qwen-oracle"]
+crate = "metanoia-qwen"
+
+[[task]]
+id = "W7.qwen-codec"
+title = "Codec encode (SEANet+transformer+RVQ) and decode (RVQ+transformer+ConvNeXt+transconv+DAC)"
+wave = 7
+status = "todo"
+deps = ["W4.qwen-oracle"]
+crate = "metanoia-qwen"
+
+[[task]]
+id = "W7.qwen-pipeline"
+title = "TTS + clone pipeline, streaming, metanoia-tts worker binary"
+wave = 7
+status = "todo"
+deps = ["W6.qwen-codepred", "W6.qwen-speaker", "W7.qwen-codec", "W5.qwen-sampling"]
+crate = "metanoia-qwen"
+
+[[task]]
+id = "W7.content-builder"
+title = "metanoia-content: replace tools/bible/*.py (imports, split, FTS, lexicon fix)"
+wave = 7
+status = "todo"
+crate = "metanoia-content"
+
+[[task]]
+id = "W8.zig-removal"
+title = "Delete src/, build.zig*, aikit/ once mh status shows desktop rows verified"
+wave = 8
+status = "todo"
+deps = ["W6.qa-adversarial", "W7.qwen-pipeline"]
+
+[[task]]
+id = "W8.python-removal"
+title = "Delete Python engines/tools, pyproject.toml, uv.lock"
+wave = 8
+status = "todo"
+deps = ["W7.qwen-pipeline", "W7.content-builder"]
+
+[[task]]
+id = "W9.android"
+title = "metanoia-jni + Compose bridge + OBB install"
+wave = 9
+status = "todo"
+deps = ["W8.zig-removal"]
+
+[[task]]
+id = "W5.telemetry"
+title = "metanoia-telemetry: tracing journal, ring buffer, panic crash files, redaction; runtime instrumentation"
+wave = 5
+status = "todo"
+crate = "metanoia-telemetry"
+accept = "cargo test -p metanoia-telemetry; forced panic writes crash-*.json with last events"
+
+[[task]]
+id = "W6.inspect-cmds"
+title = "Control cmds events/crashes/crash/metrics/versions/logs + mh app --target"
+wave = 6
+status = "todo"
+deps = ["W5.telemetry", "W5.control-server"]
+
+[[task]]
+id = "W6.mh-doctor-build"
+title = "mh doctor, mh build desktop|android|packs, mh screenshot (macOS/Linux/Windows)"
+wave = 6
+status = "todo"
+crate = "metanoia-harness"
+
+[[task]]
+id = "W9.android-inspect"
+title = "Android abstract-socket control server + mh android attach (adb forward, tailnet adb)"
+wave = 9
+status = "todo"
+deps = ["W9.android", "W6.inspect-cmds"]
