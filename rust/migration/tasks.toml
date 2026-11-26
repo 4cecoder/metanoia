@@ -208,8 +208,7 @@ accept = "mh qa --headed --minutes 5 produces report + regressions/"
 id = "W6.qwen-talker"
 title = "KV cache + talker forward + decode; teacher-forced parity (>=98% code agreement)"
 wave = 6
-status = "active"
-owner = "W6 qwen decode + teacher-forced"
+status = "done"
 deps = ["W4.qwen-bpe", "W4.qwen-oracle"]
 crate = "metanoia-qwen"
 
@@ -217,7 +216,8 @@ crate = "metanoia-qwen"
 id = "W6.qwen-codepred"
 title = "Code predictor MTP head"
 wave = 6
-status = "todo"
+status = "active"
+owner = "W6 qwen code predictor (MTP)"
 deps = ["W6.qwen-talker"]
 crate = "metanoia-qwen"
 
@@ -225,8 +225,7 @@ crate = "metanoia-qwen"
 id = "W6.qwen-speaker"
 title = "Mel + speaker encoder (x-vector)"
 wave = 6
-status = "active"
-owner = "W6 qwen mel + speaker encoder"
+status = "done"
 deps = ["W4.qwen-oracle"]
 crate = "metanoia-qwen"
 
@@ -234,7 +233,8 @@ crate = "metanoia-qwen"
 id = "W7.qwen-codec"
 title = "Codec encode (SEANet+transformer+RVQ) and decode (RVQ+transformer+ConvNeXt+transconv+DAC)"
 wave = 7
-status = "todo"
+status = "active"
+owner = "W7 qwen codec decoder"
 deps = ["W4.qwen-oracle"]
 crate = "metanoia-qwen"
 
@@ -359,8 +359,7 @@ crate = "metanoia-content"
 id = "PY2.content-db"
 title = "metanoia-content: split_db.py + migrate_add_interlinear_source.py + FTS build + content pack build (via metanoia-assets)"
 wave = 6
-status = "active"
-owner = "PY2 split_db + FTS + content pack"
+status = "done"
 deps = ["PY1.content-import"]
 crate = "metanoia-content"
 
@@ -387,7 +386,8 @@ status = "todo"
 id = "SEC1.deps-advisories"
 title = "Fix cargo-deny advisories: zip 2.6 -> 9.x (7 advisories: symlink escape, perms, abort) and rusqlite 0.32 -> 0.43 (bundled SQLite CVE-2026-119375); then cargo deny check in CI"
 wave = 6
-status = "todo"
+status = "active"
+owner = "SEC1 fix dep advisories"
 deps = ["PY2.content-db"]
 accept = "cargo deny check (advisories ok); cargo test --workspace"
 
