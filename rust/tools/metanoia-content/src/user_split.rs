@@ -57,7 +57,7 @@ pub fn split_user_data(content: &Path, library: &Path) -> Result<Log> {
         }
         let (cols, rows) = {
             let mut stmt = src.prepare(&format!("SELECT * FROM {table}"))?;
-            let cols: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
+            let cols: Vec<String> = stmt.column_names().map(str::to_string).collect();
             let width = cols.len();
             let rows: Vec<Vec<SqlValue>> = stmt
                 .query_map([], |r| {

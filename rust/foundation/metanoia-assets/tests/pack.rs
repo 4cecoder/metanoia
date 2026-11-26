@@ -66,13 +66,16 @@ fn manifest_is_first_entry_and_all_entries_stored() {
     let out = build(&src, &tmp.path().join("content-1.pack"), Tier::Content, 1);
 
     let mut archive = zip::ZipArchive::new(fs::File::open(&out).unwrap()).unwrap();
-    assert_eq!(archive.by_index(0).unwrap().name(), "manifest.json");
+    assert_eq!(
+        archive.by_index(0).unwrap().name().unwrap(),
+        "manifest.json"
+    );
     for i in 0..archive.len() {
         let f = archive.by_index(i).unwrap();
         assert_eq!(
             f.compression(),
             zip::CompressionMethod::Stored,
-            "{}",
+            "{:?}",
             f.name()
         );
     }

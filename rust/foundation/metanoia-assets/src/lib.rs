@@ -341,11 +341,32 @@ impl Pack {
         if f.compression() != zip::CompressionMethod::Stored {
             return Err(AssetError::NotStored(path.to_string()));
         }
+        let header_start = f.header_start();
+        let len = f.size();
+        drop(f);
+        let mut file = archive.into_inner();
         Ok(EntryOffset {
-            offset: f.data_start(),
-            len: f.size(),
+            offset: local_data_start(&mut file, header_start)?,
+            len,
         })
     }
+}
+
+/// Offset of an entry's data, computed from its local file header (PKZIP
+/// spec: 30 fixed bytes, then name and extra field). zip 9 only reports the
+/// data start once it has been read, so it is derived here instead.
+fn local_data_start(file: &mut File, header_start: u64) -> Result<u64> {
+    const LOCAL_HEADER_SIG: u32 = 0x0403_4b50;
+    const FIXED_LEN: u64 = 30;
+    let mut hdr = [0u8; FIXED_LEN as usize];
+    file.seek(SeekFrom::Start(header_start))?;
+    file.read_exact(&mut hdr)?;
+    if u32::from_le_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]) != LOCAL_HEADER_SIG {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "bad local file header").into());
+    }
+    let name_len = u64::from(u16::from_le_bytes([hdr[26], hdr[27]]));
+    let extra_len = u64::from(u16::from_le_bytes([hdr[28], hdr[29]]));
+    Ok(header_start + FIXED_LEN + name_len + extra_len)
 }
 
 fn map_not_found(e: zip::result::ZipError, path: &str) -> AssetError {
