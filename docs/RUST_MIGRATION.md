@@ -459,3 +459,9 @@ Ship a solid baseline before expanding:
 3. The app reading these with Orthodox order, Greek interlinear, the lexicon and a clean UI.
 
 Deferred until the baseline passes its use cases: the Fathers and later layers, the other ancient versions, the DSS, provenance curation, the timeline, LAN/tailnet sync networking, and further UI polish.
+
+**Baseline refined (founder):**
+
+- The base is **one continuous Greek Bible**: the LXX (Swete) and the NT (RP2018) in Orthodox order, read as a single text. English (Brenton for the OT, WEB for the NT) is an optional parallel pane.
+- Navigation must be smooth across book boundaries.
+- All data is ingested by one offline pipeline (`cargo mh content sync`). Extracurricular layers are built on top later.

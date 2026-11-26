@@ -554,8 +554,22 @@ note = "deferred until BASELINE ships (founder 2026-11-26)"
 
 [[task]]
 id = "BASELINE"
-title = "BASELINE: app reads LXX (Brenton English + Swete Greek OCR as it lands) and Greek NT (RP2018) + WEB, Orthodox order, Greek interlinear + lexicon, clean UI; everything else deferred"
+title = "BASELINE: one continuous Greek Bible - LXX (Swete OCR) + NT (RP2018) in Orthodox order, English (Brenton/WEB) as optional parallel pane; smooth navigation; fully offline"
 wave = 8
 status = "todo"
 deps = ["APP.v2-corpus", "CONTENT.swete-ocr"]
 accept = "U1-U4, U7, U9 use cases pass headed on the baseline corpus"
+
+[[task]]
+id = "INGEST.pipeline"
+title = "cargo mh content sync: one reproducible offline ingestion - download all sources (cache, sha256, rate limit, resume), run importers + Swete OCR, build shards + packs; local-only shards for non-redistributable data"
+wave = 8
+status = "todo"
+deps = ["APP.v2-corpus"]
+
+[[task]]
+id = "READER.nav"
+title = "Smooth navigation: continuous scroll across chapters/books, quick-jump box (Gen 1, Jn 3:16, Greek abbreviations), book-grid popover, cmd-up/down books, position kept across Greek/English pane toggle; < 16 ms hops"
+wave = 8
+status = "todo"
+deps = ["APP.v2-corpus"]
