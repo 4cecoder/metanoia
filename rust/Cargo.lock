@@ -2745,6 +2745,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "metanoia-content"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "metanoia-control"
 version = "0.1.0"
 dependencies = [
@@ -2778,13 +2791,16 @@ dependencies = [
 name = "metanoia-desktop"
 version = "0.1.0"
 dependencies = [
+ "arboard",
  "eframe",
  "egui",
  "egui_kittest",
  "metanoia-core",
  "metanoia-db",
+ "metanoia-glass",
  "metanoia-runtime",
  "metanoia-state",
+ "metanoia-ui",
  "serde_json",
  "tempfile",
 ]

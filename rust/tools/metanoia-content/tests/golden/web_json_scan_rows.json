@@ -1,0 +1,18 @@
+[
+  {
+    "book": "Jude",
+    "chapter": 1,
+    "verse": 1,
+    "text": "Verse number as string.",
+    "version": "WEB",
+    "source": "Jude.json"
+  },
+  {
+    "book": "Ruth",
+    "chapter": 1,
+    "verse": 1,
+    "text": "Scanned by stem.",
+    "version": "WEB",
+    "source": "Ruth.json"
+  }
+]

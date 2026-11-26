@@ -1,0 +1,74 @@
+[
+  {
+    "book": "Esther",
+    "chapter": 1,
+    "verse": 1,
+    "text": "It came to pass in the days of Ahasuerus.",
+    "version": "LXXM",
+    "source": "LXXE"
+  },
+  {
+    "book": "Genesis",
+    "chapter": 1,
+    "verse": 1,
+    "text": "In the beginning GOD made the heaven and the earth.",
+    "version": "LXXM",
+    "source": "LXXE"
+  },
+  {
+    "book": "Genesis",
+    "chapter": 1,
+    "verse": 2,
+    "text": "And the earth was invisible & unformed—and darkness",
+    "version": "LXXM",
+    "source": "LXXE"
+  },
+  {
+    "book": "Genesis",
+    "chapter": 1,
+    "verse": 3,
+    "text": "was upon the face of the deep.",
+    "version": "LXXM",
+    "source": "LXXE"
+  },
+  {
+    "book": "Genesis",
+    "chapter": 1,
+    "verse": 4,
+    "text": "And",
+    "version": "LXXM",
+    "source": "LXXE"
+  },
+  {
+    "book": "Genesis",
+    "chapter": 1,
+    "verse": 5,
+    "text": "God saw the light, that it was good.",
+    "version": "LXXM",
+    "source": "LXXE"
+  },
+  {
+    "book": "Genesis",
+    "chapter": 3,
+    "verse": 1,
+    "text": "Chapter three is here, you are wise.",
+    "version": "LXXM",
+    "source": "LXXE"
+  },
+  {
+    "book": "Psalms",
+    "chapter": 1,
+    "verse": 1,
+    "text": "Blessed is the man that walks not in the counsel of the ungodly.",
+    "version": "LXXM",
+    "source": "LXXE"
+  },
+  {
+    "book": "Psalms",
+    "chapter": 1,
+    "verse": 2,
+    "text": "But his delight is in the law of the LORD.",
+    "version": "LXXM",
+    "source": "LXXE"
+  }
+]

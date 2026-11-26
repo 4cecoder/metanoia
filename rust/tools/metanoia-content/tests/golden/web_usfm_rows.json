@@ -1,0 +1,90 @@
+[
+  {
+    "book": "Exodus",
+    "chapter": 1,
+    "verse": 1,
+    "text": "These are the names of the sons of Israel.",
+    "version": "WEB",
+    "source": "EXO.usfm"
+  },
+  {
+    "book": "Exodus",
+    "chapter": 1,
+    "verse": 2,
+    "text": "Reuben, Simeon, Levi, and Judah.",
+    "version": "WEB",
+    "source": "EXO.usfm"
+  },
+  {
+    "book": "Genesis",
+    "chapter": 1,
+    "verse": 1,
+    "text": "In the beginning, God created the heavens and the earth.",
+    "version": "WEB",
+    "source": "02-GENeng-web.usfm"
+  },
+  {
+    "book": "Genesis",
+    "chapter": 1,
+    "verse": 2,
+    "text": "The earth was formless and empty. Darkness was on the surface of the deep. God's Spirit was hovering over the surface of the waters.",
+    "version": "WEB",
+    "source": "02-GENeng-web.usfm"
+  },
+  {
+    "book": "Genesis",
+    "chapter": 1,
+    "verse": 3,
+    "text": "God said, \"Let there be light.\" There was light. Lord poetry line one indented line Mid chapter heading",
+    "version": "WEB",
+    "source": "02-GENeng-web.usfm"
+  },
+  {
+    "book": "Genesis",
+    "chapter": 1,
+    "verse": 4,
+    "text": "And God saw the light, that it was good. continues here on a new line.",
+    "version": "WEB",
+    "source": "02-GENeng-web.usfm"
+  },
+  {
+    "book": "Genesis",
+    "chapter": 1,
+    "verse": 5,
+    "text": "God called the light \"day\".",
+    "version": "WEB",
+    "source": "02-GENeng-web.usfm"
+  },
+  {
+    "book": "Genesis",
+    "chapter": 2,
+    "verse": 1,
+    "text": "Thus the heavens and \\+w earth\\+w* were finished.",
+    "version": "WEB",
+    "source": "02-GENeng-web.usfm"
+  },
+  {
+    "book": "Genesis",
+    "chapter": 2,
+    "verse": 2,
+    "text": "Hebrew* stray note text.",
+    "version": "WEB",
+    "source": "02-GENeng-web.usfm"
+  },
+  {
+    "book": "Genesis",
+    "chapter": 2,
+    "verse": 3,
+    "text": "",
+    "version": "WEB",
+    "source": "02-GENeng-web.usfm"
+  },
+  {
+    "book": "Genesis",
+    "chapter": 2,
+    "verse": 35,
+    "text": "first half of a split verse. second half of the split verse.",
+    "version": "WEB",
+    "source": "02-GENeng-web.usfm"
+  }
+]
