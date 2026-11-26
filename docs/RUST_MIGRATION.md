@@ -443,3 +443,9 @@ No Zig, Python or legacy Kotlin file is deleted until **all** of these hold for 
 5. **Reviewed:** an independent reviewer agent compares the legacy file with its Rust replacement and signs off (or lists gaps → new tasks).
 
 `mh legacy --check` enforces 1–4 mechanically (5 is recorded in the ledger) and lists exactly which files are removable. Removal happens in small commits per feature group, never in one sweep, and the legacy tree stays retrievable from git history and is linked from LESSONS.md.
+
+### Android: Kotlin stays (clarification, founder 2026-11-26)
+
+- **Kotlin is the permanent Android UI layer:** Jetpack Compose + Material 3 screens, navigation, theming (mirroring the design tokens), and Android platform glue (audio focus/MediaSession, notifications, the foreground service for sync, NSD/mDNS, Tailscale intents, file pickers, OBB/asset-pack access, permissions).
+- **Thin JNI boundary:** Kotlin ↔ `metanoia-jni` exchanges action JSON and state snapshots/diffs, plus callbacks (waker, audio chunks). There is no business logic in Kotlin.
+- **Only duplicated business logic is removed,** via the legacy removal gate: Kotlin scrapers, `BibleDatabase`/DAOs, `Qwen3TTSEngine`/`BPETokenizer`/`GGUFReader`, and the data logic in `MainViewModel`. Compose screens are **rewired** to `CoreViewModel`, not deleted.
