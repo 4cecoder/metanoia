@@ -117,6 +117,8 @@ pub struct GlassPanel {
     pub radius: f32,
     /// Refraction and lens strength multiplier (1.0 is the default).
     pub strength: f32,
+    /// Depth level: 0 (z1) to 3 (z4). Deeper panels tint a little more and cast longer shadows.
+    pub depth: u8,
 }
 
 /// Errors from configuration and GPU setup.
@@ -313,17 +315,23 @@ impl Glass {
         }
     }
 
-    /// Registers a glass panel for this frame with the default strength of 1.0.
+    /// Registers a glass panel for this frame with the default strength of 1.0 at depth z2.
     pub fn panel(&mut self, rect: Rect, radius: f32) {
         self.panel_with_strength(rect, radius, 1.0);
     }
 
-    /// Registers a glass panel with an explicit refraction strength.
+    /// Registers a glass panel with an explicit refraction strength at depth z2.
     pub fn panel_with_strength(&mut self, rect: Rect, radius: f32, strength: f32) {
+        self.panel_depth(rect, radius, strength, 1);
+    }
+
+    /// Registers a glass panel at depth level `depth` (0 = z1 to 3 = z4), with refraction `strength`.
+    pub fn panel_depth(&mut self, rect: Rect, radius: f32, strength: f32, depth: u8) {
         lock(&self.panels).push(GlassPanel {
             rect,
             radius,
             strength,
+            depth: depth.min(3),
         });
     }
 

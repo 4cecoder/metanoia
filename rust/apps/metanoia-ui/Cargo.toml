@@ -8,6 +8,7 @@ rust-version = "1.95"
 
 [dependencies]
 egui = { version = "0.37.0", features = ["default_fonts"] }
+egui_extras = { version = "0.37.0", default-features = false, features = ["svg"] }
 
 [dev-dependencies]
 egui_kittest = "0.37.0"

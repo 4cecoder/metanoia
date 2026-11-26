@@ -6,8 +6,8 @@ use egui::{CentralPanel, Context, Frame, Key, LayerId, Modifiers, Rect, Ui};
 use metanoia_glass::{Glass, GlassConfig, Quality};
 use metanoia_runtime::Runtime;
 use metanoia_state::{Action, GlassQuality, State, Tab};
-use metanoia_ui::glass_panel;
 use metanoia_ui::tokens::{radius, space};
+use metanoia_ui::{glass_panel_at, Depth};
 
 use crate::catalog::Catalog;
 #[cfg(unix)]
@@ -207,12 +207,18 @@ impl DesktopApp {
                 glass: self.glass.as_mut(),
             };
             views::top_bar::show(ui, state, &self.catalog, &mut sink, &mut actions);
-            views::status::show(ui, state, self.runtime.last_error(), &mut sink);
             views::rail::show(ui, state, &mut sink, &mut actions);
             if state.inspector_open {
                 views::inspector::show(ui, state, &mut sink, &mut actions);
             }
-            central(ui, state, &self.catalog, &mut sink, &mut actions);
+            central(
+                ui,
+                state,
+                &self.catalog,
+                self.runtime.last_error(),
+                &mut sink,
+                &mut actions,
+            );
         }
         self.ui_nodes = ui_registry::end_frame();
         for action in actions {
@@ -273,24 +279,34 @@ fn central(
     ui: &mut Ui,
     state: &State,
     catalog: &Catalog,
+    last_error: Option<&str>,
     sink: &mut GlassPanels<'_>,
     actions: &mut Vec<Action>,
 ) {
     CentralPanel::default().frame(Frame::NONE).show(ui, |ui| {
-        let area = ui.max_rect().shrink2(egui::vec2(space::LG, space::SM));
-        let width = area.width().min(760.0);
-        let rect = Rect::from_center_size(area.center(), egui::vec2(width, area.height()));
-        glass_panel(ui, sink, rect, radius::PANEL, |ui| match state.active_tab {
-            Tab::Reader => views::reader::content(ui, state, actions),
-            Tab::Search => views::search::content(ui, state, actions),
-            Tab::Study => views::study::content(ui, state, actions),
-            Tab::Notes => views::notes::content(ui, state, actions),
-            Tab::Library => views::library::content(ui, state, actions),
-            Tab::Voice => views::voice::content(ui, state, actions),
-            Tab::Stats => views::stats::content(ui, state, actions),
-            Tab::Settings => {
-                let versions = catalog.versions().to_vec();
-                views::settings::content(ui, state, &versions, actions);
+        // Every panel sits 8 px inside its edge, so neighbouring panels are 16 px apart.
+        let area = ui.max_rect().shrink(space::SM);
+        // Status pill: centred under the card, on the reading column's centre line.
+        let pill_w = area.width().min(440.0);
+        let pill = Rect::from_center_size(
+            egui::pos2(area.center().x, area.max.y - 20.0),
+            egui::vec2(pill_w, 40.0),
+        );
+        views::status::show(ui, pill, state, last_error, sink);
+        let rect = Rect::from_min_max(area.min, egui::pos2(area.max.x, area.max.y - 56.0));
+        glass_panel_at(ui, sink, rect, radius::PANEL, Depth::Z3, |ui| {
+            match state.active_tab {
+                Tab::Reader => views::reader::content(ui, state, actions),
+                Tab::Search => views::search::content(ui, state, actions),
+                Tab::Study => views::study::content(ui, state, actions),
+                Tab::Notes => views::notes::content(ui, state, actions),
+                Tab::Library => views::library::content(ui, state, actions),
+                Tab::Voice => views::voice::content(ui, state, actions),
+                Tab::Stats => views::stats::content(ui, state, actions),
+                Tab::Settings => {
+                    let versions = catalog.versions().to_vec();
+                    views::settings::content(ui, state, &versions, actions);
+                }
             }
         });
     });

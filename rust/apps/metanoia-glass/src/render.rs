@@ -50,7 +50,8 @@ struct PanelGpu {
     rect: [f32; 4],
     radius: f32,
     strength: f32,
-    pad: [f32; 2],
+    depth: f32,
+    pad: f32,
 }
 
 #[derive(Debug)]
@@ -432,14 +433,16 @@ impl GlassGpu {
             time: spec.time,
             mode,
             refraction: spec.refraction,
+            // Clear core: a light blur, so text sits on crisp glass.
             blur_mix: if spec.quality == Quality::Off {
                 0.0
             } else {
-                0.85
+                0.5
             },
             edge: [125.0 / 255.0, 207.0 / 255.0, 1.0, 0.28],
-            fill: [26.0 / 255.0, 28.0 / 255.0, 44.0 / 255.0, 0.55],
-            extra: [0.0; 4],
+            // Card tint: rgba(40,46,72,0.62) at the top, rgba(18,20,34,0.70) at the bottom.
+            fill: [40.0 / 255.0, 46.0 / 255.0, 72.0 / 255.0, 0.62],
+            extra: [18.0 / 255.0, 20.0 / 255.0, 34.0 / 255.0, 0.70],
         };
         queue.write_buffer(&self.render_ubo, 0, bytemuck::bytes_of(&ru));
         let gpu_panels: Vec<PanelGpu> = panels
@@ -454,7 +457,8 @@ impl GlassGpu {
                 ],
                 radius: p.radius * ppp,
                 strength: p.strength,
-                pad: [0.0; 2],
+                depth: f32::from(p.depth),
+                pad: 0.0,
             })
             .collect();
         self.panel_count = gpu_panels.len() as u32;

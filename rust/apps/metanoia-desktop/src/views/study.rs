@@ -41,6 +41,22 @@ pub fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
             ui.label("Loading study...");
         }
         Job::Ready(data) => {
+            // Long interlinear lists scroll inside the card instead of spilling past it.
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| study_columns(ui, state, data, actions));
+        }
+    }
+}
+
+fn study_columns(
+    ui: &mut Ui,
+    state: &State,
+    data: &metanoia_state::StudyData,
+    actions: &mut Vec<Action>,
+) {
+    {
+        {
             ui.columns(2, |cols| {
                 let ui = &mut cols[0];
                 section_header(ui, "Interlinear");
@@ -59,7 +75,11 @@ pub fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                 section_header(ui, "Lexicon");
                 match &data.lexicon {
                     Some(lex) => {
-                        ui.label(RichText::new(&lex.lemma).size(size::LG).strong());
+                        ui.label(
+                            RichText::new(&lex.lemma)
+                                .size(size::LG)
+                                .color(metanoia_ui::current_palette(ui.ctx()).fg_primary),
+                        );
                         ui.label(format!("{} \u{00b7} {}", lex.strongs, lex.transliteration));
                         ui.label(&lex.definition);
                         if !lex.usage.is_empty() {

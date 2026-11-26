@@ -3,7 +3,7 @@
 use egui::{Frame, Id, Panel, RichText, Role, ScrollArea, TextEdit, Ui};
 use metanoia_state::{Action, Job, Passage, State};
 use metanoia_ui::tokens::{radius, size, space};
-use metanoia_ui::{glass_panel, section_header};
+use metanoia_ui::{glass_panel_at, section_header, Depth};
 
 use super::set_label;
 
@@ -19,9 +19,10 @@ pub fn show(ui: &mut Ui, state: &State, sink: &mut GlassPanels<'_>, actions: &mu
     Panel::right("inspector")
         .exact_size(340.0)
         .frame(Frame::NONE)
+        .show_separator_line(false)
         .show(ui, |ui| {
             let rect = ui.max_rect().shrink(space::SM);
-            glass_panel(ui, sink, rect, radius::PANEL, |ui| {
+            glass_panel_at(ui, sink, rect, radius::PANEL, Depth::Z4, |ui| {
                 content(ui, state, actions);
             });
         });
@@ -45,7 +46,7 @@ fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                     verse
                 ))
                 .size(size::LG)
-                .strong(),
+                .color(metanoia_ui::current_palette(ui.ctx()).fg_primary),
             );
             ui.add_space(space::SM);
 
@@ -66,7 +67,10 @@ fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                     if let Some(lex) = &data.lexicon {
                         ui.add_space(space::SM);
                         section_header(ui, "Lexicon");
-                        ui.label(RichText::new(&lex.lemma).strong());
+                        ui.label(
+                            RichText::new(&lex.lemma)
+                                .color(metanoia_ui::current_palette(ui.ctx()).fg_primary),
+                        );
                         ui.label(&lex.definition);
                     }
                     if !data.cross_refs.is_empty() {

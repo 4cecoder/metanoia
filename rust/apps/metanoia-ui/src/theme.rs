@@ -17,6 +17,28 @@ pub fn current_palette(ctx: &Context) -> Palette {
         .unwrap_or(Palette::night())
 }
 
+/// Id of the reduce-motion flag, so widgets can skip their 160 ms transitions.
+fn reduce_motion_id() -> Id {
+    Id::unique("metanoia.reduce_motion")
+}
+
+/// Records the reduce-motion setting. Widgets read it through [`motion_secs`].
+pub fn set_reduce_motion(ctx: &Context, reduce: bool) {
+    ctx.data_mut(|d| d.insert_temp(reduce_motion_id(), reduce));
+}
+
+/// The transition time for UI micro-interactions: 160 ms, or zero under reduce motion.
+pub fn motion_secs(ctx: &Context) -> f32 {
+    let reduce = ctx
+        .data(|d| d.get_temp::<bool>(reduce_motion_id()))
+        .unwrap_or(false);
+    if reduce {
+        0.0
+    } else {
+        crate::tokens::MOTION_SECS
+    }
+}
+
 /// Entry point for applying the design system to a context.
 #[derive(Debug, Clone, Copy)]
 pub struct Theme;
@@ -30,6 +52,7 @@ impl Theme {
     /// Like [`Theme::apply`] for an explicit palette (for example with a custom accent).
     pub fn apply_palette(ctx: &Context, mode: Mode, palette: &Palette, ui_scale: f32) {
         fonts::install(ctx);
+        egui_extras::install_image_loaders(ctx);
         ctx.data_mut(|d| d.insert_temp(palette_id(), *palette));
         ctx.set_visuals(visuals(palette, mode.is_dark()));
         ctx.set_zoom_factor(clamp_ui_scale(ui_scale));

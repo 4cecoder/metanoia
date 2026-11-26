@@ -45,6 +45,9 @@ pub struct Palette {
     pub gold: Color32,
     pub danger: Color32,
     pub selection: Color32,
+    /// Opaque top and bottom of the clear-glass card interior (the near-solid text surface).
+    pub card_top: Color32,
+    pub card_bottom: Color32,
 }
 
 impl Palette {
@@ -72,6 +75,9 @@ impl Palette {
             gold: Color32::from_rgb(0xe0, 0xaf, 0x68),
             danger: Color32::from_rgb(0xff, 0x75, 0x7f),
             selection: Color32::from_rgba_unmultiplied(130, 170, 255, 46),
+            // rgba(40,46,72,0.62) and rgba(18,20,34,0.70) composited over bg.deep.
+            card_top: Color32::from_rgb(29, 34, 55),
+            card_bottom: Color32::from_rgb(16, 18, 32),
         }
     }
 
@@ -92,6 +98,9 @@ impl Palette {
             gold: Color32::from_rgb(0xa8, 0x74, 0x1a),
             danger: Color32::from_rgb(0xc5, 0x3b, 0x49),
             selection: Color32::from_rgba_unmultiplied(58, 100, 200, 36),
+            // White glass at 0.72 and 0.60 over bg.deep.
+            card_top: Color32::from_rgb(251, 252, 254),
+            card_bottom: Color32::from_rgb(247, 248, 252),
         }
     }
 
@@ -122,6 +131,26 @@ impl Palette {
             _ => return None,
         })
     }
+}
+
+/// WCAG 2.x relative luminance of an opaque colour (alpha is ignored).
+pub fn relative_luminance(c: Color32) -> f32 {
+    fn linear(channel: u8) -> f32 {
+        let v = f32::from(channel) / 255.0;
+        if v <= 0.03928 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    0.2126 * linear(c.r()) + 0.7152 * linear(c.g()) + 0.0722 * linear(c.b())
+}
+
+/// WCAG 2.x contrast ratio between two opaque colours, from 1.0 to 21.0.
+pub fn contrast_ratio(a: Color32, b: Color32) -> f32 {
+    let (la, lb) = (relative_luminance(a), relative_luminance(b));
+    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
 }
 
 /// Highlight palette for user highlights: gold, teal, blue, rose, sage. Purple is never used.
@@ -268,6 +297,30 @@ mod tests {
         assert_eq!(scripture::SIZE, 19.0);
         assert_eq!(scripture::LINE_HEIGHT, 1.55);
         assert_eq!(FOCUS_RING_WIDTH, 2.0);
+    }
+
+    #[test]
+    fn text_on_card_surface_meets_contrast_targets() {
+        for (mode, p) in [("night", Palette::night()), ("day", Palette::day())] {
+            // Scripture must reach WCAG AA (4.5:1) on both ends of the card gradient.
+            for surface in [p.card_top, p.card_bottom] {
+                let scripture = contrast_ratio(p.fg_scripture, surface);
+                assert!(scripture >= 4.5, "{mode} scripture {scripture:.2}:1");
+                let primary = contrast_ratio(p.fg_primary, surface);
+                assert!(primary >= 4.5, "{mode} primary {primary:.2}:1");
+                // Muted text (verse numbers, labels) needs 3:1 at minimum.
+                let muted = contrast_ratio(p.fg_muted, surface);
+                assert!(muted >= 3.0, "{mode} muted {muted:.2}:1");
+            }
+        }
+    }
+
+    #[test]
+    fn contrast_ratio_matches_wcag_reference_values() {
+        let black = Color32::BLACK;
+        let white = Color32::WHITE;
+        assert!((contrast_ratio(black, white) - 21.0).abs() < 0.01);
+        assert!((contrast_ratio(white, white) - 1.0).abs() < 1e-4);
     }
 
     #[test]

@@ -41,7 +41,11 @@ pub fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                                 note.chapter,
                                 note.verse
                             );
-                            let open = ui.selectable_label(false, RichText::new(&title).strong());
+                            let open = ui.selectable_label(
+                                false,
+                                RichText::new(&title)
+                                    .color(metanoia_ui::current_palette(ui.ctx()).fg_primary),
+                            );
                             set_label(&open, egui::Role::ListItem, &title);
                             if open.clicked() {
                                 actions.push(Action::OpenNote { id: note.id });

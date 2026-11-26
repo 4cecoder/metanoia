@@ -41,6 +41,7 @@ pub fn apply(ctx: &Context, settings: &Settings) {
     let palette = palette(settings);
     let mode = mode(settings);
     let scale = metanoia_ui::theme::clamp_ui_scale(settings.ui_scale);
+    metanoia_ui::set_reduce_motion(ctx, settings.reduce_motion);
     let current = metanoia_ui::current_palette(ctx);
     let zoom_matches = (ctx.zoom_factor() - scale).abs() < 1e-4;
     if current == palette && zoom_matches {

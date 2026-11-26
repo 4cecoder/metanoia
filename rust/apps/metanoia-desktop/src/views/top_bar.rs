@@ -1,9 +1,9 @@
 //! Top glass bar: passage picker, version, search field and narration controls.
 
-use egui::{Button, ComboBox, DragValue, Frame, Key, Panel, Role, TextEdit, Ui};
+use egui::{ComboBox, DragValue, Frame, Key, Panel, Role, TextEdit, Ui};
 use metanoia_state::{Action, Passage, State, Tab};
-use metanoia_ui::glass_panel;
 use metanoia_ui::tokens::{radius, space};
+use metanoia_ui::{glass_button, glass_panel_at, icon_button, Depth, Icon};
 
 use crate::catalog::Catalog;
 use crate::format::{book_display_name, chapter_of_label, clamp_chapter};
@@ -26,9 +26,10 @@ pub fn show(
     Panel::top("top_bar")
         .exact_size(80.0)
         .frame(Frame::NONE)
+        .show_separator_line(false)
         .show(ui, |ui| {
-            let rect = ui.max_rect().shrink2(egui::vec2(space::MD, space::SM));
-            glass_panel(ui, sink, rect, radius::PANEL, |ui| {
+            let rect = ui.max_rect().shrink(space::SM);
+            glass_panel_at(ui, sink, rect, radius::PANEL, Depth::Z2, |ui| {
                 ui.horizontal_centered(|ui| {
                     passage_picker(ui, state, catalog, actions);
                     search_field(ui, state, actions);
@@ -61,9 +62,7 @@ fn passage_picker(ui: &mut Ui, state: &State, catalog: &Catalog, actions: &mut V
     set_label(&book_combo.response, Role::ComboBox, "Book");
 
     let count = catalog.chapter_count(&passage.version, &passage.book);
-    let prev = ui
-        .add(Button::new("\u{2039}").min_size(egui::vec2(28.0, 0.0)))
-        .on_hover_text("Previous chapter");
+    let prev = icon_button(ui, Icon::ChevronLeft, "Previous chapter");
     set_label(&prev, Role::Button, "Previous chapter");
     if prev.clicked() {
         actions.push(Action::PrevChapter);
@@ -85,9 +84,7 @@ fn passage_picker(ui: &mut Ui, state: &State, catalog: &Catalog, actions: &mut V
     }
     ui.label(chapter_of_label(count));
 
-    let next = ui
-        .add(Button::new("\u{203a}").min_size(egui::vec2(28.0, 0.0)))
-        .on_hover_text("Next chapter");
+    let next = icon_button(ui, Icon::ChevronRight, "Next chapter");
     set_label(&next, Role::Button, "Next chapter");
     if next.clicked() {
         actions.push(Action::NextChapter);
@@ -133,17 +130,23 @@ fn search_field(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
 }
 
 fn narration(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
-    let play = ui.add(Button::new("Play").min_size(egui::vec2(0.0, 24.0)));
+    let play = glass_button(ui, Some(Icon::Play), "Play", "Play narration", false);
     set_label(&play, Role::Button, "Play narration");
     if play.clicked() {
         actions.push(Action::TtsPlay);
     }
-    let stop = ui.add(Button::new("Stop").min_size(egui::vec2(0.0, 24.0)));
+    let stop = glass_button(ui, Some(Icon::Square), "Stop", "Stop narration", false);
     set_label(&stop, Role::Button, "Stop narration");
     if stop.clicked() {
         actions.push(Action::TtsStop);
     }
-    let inspector = ui.add(Button::new("Inspector").selected(state.inspector_open));
+    let inspector = glass_button(
+        ui,
+        Some(Icon::PanelRight),
+        "Inspector",
+        "Toggle inspector",
+        state.inspector_open,
+    );
     set_label(&inspector, Role::Button, "Toggle inspector");
     if inspector.clicked() {
         actions.push(Action::ToggleInspector);

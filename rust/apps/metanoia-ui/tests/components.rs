@@ -6,7 +6,7 @@ use egui::Rect;
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 use metanoia_ui::{
-    glass_panel, rail_tab, segmented, stat_tile, toast, verse_row, GlassSink, NoGlass, Theme,
+    glass_panel, rail_tab, segmented, stat_tile, toast, verse_row, GlassSink, Icon, NoGlass, Theme,
 };
 
 #[derive(Default)]
@@ -23,10 +23,10 @@ fn rail_tab_exposes_label_and_reports_click() {
     let mut harness = Harness::new_ui_state(
         |ui, s: &mut Clicks| {
             Theme::apply(ui.ctx(), metanoia_ui::Mode::Night, 1.0);
-            if rail_tab(ui, "R", "Reader", true).clicked() {
+            if rail_tab(ui, Icon::BookOpen, "Reader", true).clicked() {
                 s.tab = Some("Reader");
             }
-            if rail_tab(ui, "S", "Search", false).clicked() {
+            if rail_tab(ui, Icon::Search, "Search", false).clicked() {
                 s.tab = Some("Search");
             }
         },

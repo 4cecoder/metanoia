@@ -3,13 +3,16 @@
 
 pub mod components;
 pub mod fonts;
+pub mod icons;
 pub mod theme;
 pub mod tokens;
 
 pub use components::{
-    focus_ring, glass_panel, icon_button, pill_button, rail_tab, section_header, segmented,
-    set_label, set_value, stat_tile, toast, verse_row, verse_row_styled, GlassSink, NoGlass,
-    VerseRowResponse, VerseStyle,
+    focus_ring, glass_button, glass_panel, glass_panel_at, icon_button, paint_glass, pill_button,
+    rail_tab, section_header, segmented, set_label, set_value, stat_tile, toast,
+    verse_column_width, verse_row, verse_row_styled, Depth, GlassSink, NoGlass, VerseRowResponse,
+    VerseStyle,
 };
-pub use theme::{current_palette, Theme};
-pub use tokens::{highlight_color, Mode, Palette};
+pub use icons::Icon;
+pub use theme::{current_palette, motion_secs, set_reduce_motion, Theme};
+pub use tokens::{contrast_ratio, highlight_color, Mode, Palette};

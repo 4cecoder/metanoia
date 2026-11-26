@@ -2,7 +2,7 @@
 
 use egui::{Response, Role, Ui};
 use metanoia_state::{Action, State, Tab};
-use metanoia_ui::VerseRowResponse;
+use metanoia_ui::{Icon, VerseRowResponse};
 
 use crate::ui_registry::record;
 
@@ -20,15 +20,15 @@ pub mod top_bar;
 pub mod voice;
 
 /// Left-rail tabs in rail order: tab, accessible label (also the visible name), icon.
-pub const TABS: [(Tab, &str, &str); 8] = [
-    (Tab::Reader, "Reader", "\u{25C6}"),
-    (Tab::Search, "Search", "\u{25CB}"),
-    (Tab::Study, "Study", "\u{25C7}"),
-    (Tab::Notes, "Notes", "\u{25A0}"),
-    (Tab::Library, "Library", "\u{25A1}"),
-    (Tab::Voice, "Voice", "\u{25B6}"),
-    (Tab::Stats, "Stats", "\u{2197}"),
-    (Tab::Settings, "Settings", "\u{2022}"),
+pub const TABS: [(Tab, &str, Icon); 8] = [
+    (Tab::Reader, "Reader", Icon::BookOpen),
+    (Tab::Search, "Search", Icon::Search),
+    (Tab::Study, "Study", Icon::GraduationCap),
+    (Tab::Notes, "Notes", Icon::NotebookPen),
+    (Tab::Library, "Library", Icon::Library),
+    (Tab::Voice, "Voice", Icon::Mic),
+    (Tab::Stats, "Stats", Icon::ChartColumn),
+    (Tab::Settings, "Settings", Icon::Settings),
 ];
 
 /// Labels a widget for accessibility and records it in the control registry.

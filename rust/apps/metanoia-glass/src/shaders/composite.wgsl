@@ -59,9 +59,13 @@ fn fs_composite(in: VsOut) -> @location(0) vec4<f32> {
     col += blue * blob(uv, c2, aspect, 0.40) * 0.10;
     col += cyan * blob(uv, c3, aspect, 0.25) * 0.06;
     if (ru.mode > 1.5) {
-        // Fluid mode: dye tints the field. Dye is sampled at sim resolution.
+        // Fluid mode: dye tints the field. Dye is sampled at sim resolution. The ambient
+        // contribution is capped at 18% so the fluid never competes with the text.
         let dye = textureSampleLevel(dye_tex, samp, uv, 0.0).rgb;
-        col += dye * 0.9;
+        col += min(dye * 0.9, vec3<f32>(0.18));
     }
+    // 3% film grain against banding.
+    let grain = fract(sin(dot(in.pos.xy, vec2<f32>(12.9898, 78.233))) * 43758.5453) - 0.5;
+    col += grain * 0.03;
     return vec4<f32>(clamp(col, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }

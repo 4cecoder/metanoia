@@ -527,3 +527,9 @@ id = "LEG1.gate-tooling"
 title = "mh legacy [--check]: inventory Zig/Python/legacy Kotlin files, map to parity rows, report removable files per gate; docs/legacy/LESSONS.md skeleton seeded from docs/legacy/zig-gtk/*"
 wave = 7
 status = "todo"
+
+[[task]]
+id = "UI3.polish"
+title = "Panels v2 follow-ups: light sweep, tab cross-fade, chapter slide (reduce-motion aware), Stats tile overflow, Day-mode shader tint, centered verse block, glass_panels kittest baseline, GPU-glass snapshot path"
+wave = 8
+status = "todo"

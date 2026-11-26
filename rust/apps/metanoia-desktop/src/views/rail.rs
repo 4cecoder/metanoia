@@ -3,7 +3,7 @@
 use egui::{Align, Frame, Layout, Panel, RichText, Ui};
 use metanoia_state::{Action, State};
 use metanoia_ui::tokens::{radius, size, space};
-use metanoia_ui::{glass_panel, rail_tab};
+use metanoia_ui::{glass_panel_at, rail_tab, Depth};
 
 use egui::Role;
 
@@ -15,9 +15,10 @@ pub fn show(ui: &mut Ui, state: &State, sink: &mut GlassPanels<'_>, actions: &mu
     Panel::left("rail")
         .exact_size(196.0)
         .frame(Frame::NONE)
+        .show_separator_line(false)
         .show(ui, |ui| {
             let rect = ui.max_rect().shrink(space::SM);
-            glass_panel(ui, sink, rect, radius::PANEL, |ui| {
+            glass_panel_at(ui, sink, rect, radius::PANEL, Depth::Z1, |ui| {
                 ui.with_layout(Layout::top_down(Align::LEFT), |ui| {
                     ui.add_space(space::SM);
                     let p = metanoia_ui::current_palette(ui.ctx());
