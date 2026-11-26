@@ -121,7 +121,7 @@ accept = "cargo test --workspace"
 id = "W4.protocol"
 title = "Control protocol + scenario eval in foundation"
 wave = 4
-status = "active"
+status = "done"
 owner = "W4 protocol: control + scenario"
 crate = "metanoia-protocol"
 accept = "cargo test -p metanoia-protocol -p metanoia-harness"
@@ -279,7 +279,7 @@ deps = ["W8.zig-removal"]
 id = "W5.telemetry"
 title = "metanoia-telemetry: tracing journal, ring buffer, panic crash files, redaction; runtime instrumentation"
 wave = 5
-status = "todo"
+status = "done"
 crate = "metanoia-telemetry"
 accept = "cargo test -p metanoia-telemetry; forced panic writes crash-*.json with last events"
 
@@ -303,3 +303,26 @@ title = "Android abstract-socket control server + mh android attach (adb forward
 wave = 9
 status = "todo"
 deps = ["W9.android", "W6.inspect-cmds"]
+
+[[task]]
+id = "W5.glass"
+title = "Liquid glass: GPU stable-fluids Navier-Stokes + refraction/frost glass panels (wgpu callback)"
+wave = 5
+status = "active"
+owner = "W5 liquid glass Navier-Stokes"
+crate = "metanoia-glass"
+accept = "cargo test -p metanoia-glass; glass_demo headed screenshot"
+
+[[task]]
+id = "W5.ui-kit"
+title = "metanoia-ui: Tokyo Night Glass tokens, fonts (Inter/Literata/Noto Hebrew+Greek), components, left rail tabs"
+wave = 5
+status = "todo"
+deps = ["W4.desktop-shell"]
+crate = "metanoia-ui"
+
+[[task]]
+id = "W5.parity-inventory"
+title = "Inventory every user-facing function in GTK (src/ui), Android (ui/screens) and iOS apps -> parity.toml rows + scenarios"
+wave = 5
+status = "todo"

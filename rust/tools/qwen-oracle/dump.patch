@@ -1,0 +1,126 @@
+--- a/tools/qwen-tts.cpp
++++ b/tools/qwen-tts.cpp
+@@ -12,6 +12,8 @@
+ // (resolved inside qt_synthesize), the utterance text is read from stdin.
+ 
+ #include "audio-io.h"
++#include "bpe.h"
++#include "philox.h"
+ #include "qwen.h"
+ #include "rvq-file.h"
+ #include "sampling-defaults.h"
+@@ -96,6 +98,56 @@
+     // write straight into it, so only what the user sets deviates.
+     qt_tts_params tts;
+ };
++
++// ---- QWEN_DUMP_DIR oracle dumps (parity golden generation only) ----
++// Writes bpe-text.json, bpe-ref.json and philox-seed42.json into the dump
++// dir. Other tensors (prompt-ids, spk-emb, codes-full, output-audio, ...)
++// come from the existing debug dumper driven by params.dump_dir.
++static void qdump_write_ids(const char * dir, const char * name, const std::vector<int> & ids, const std::string & src) {
++    char path[1024];
++    snprintf(path, sizeof(path), "%s/%s.json", dir, name);
++    FILE * f = utf8_fopen(path, "wb");
++    if (!f) {
++        fprintf(stderr, "[Oracle] cannot write %s\n", path);
++        return;
++    }
++    fprintf(f, "{\n  \"n\": %zu,\n  \"source_bytes\": %zu,\n  \"ids\": [", ids.size(), src.size());
++    for (size_t i = 0; i < ids.size(); i++) {
++        fprintf(f, "%s%d", i ? ", " : "", ids[i]);
++    }
++    fprintf(f, "]\n}\n");
++    fclose(f);
++}
++
++static void qdump_philox(const char * dir, int64_t seed, int n) {
++    char path[1024];
++    snprintf(path, sizeof(path), "%s/philox-seed%lld.json", dir, (long long) seed);
++    FILE * f = utf8_fopen(path, "wb");
++    if (!f) {
++        fprintf(stderr, "[Oracle] cannot write %s\n", path);
++        return;
++    }
++    // Raw Philox4x32-10 words for subsequence k, counter (0,0,k,0), key = seed.
++    // u32_x is the first word, the value philox_uniform_fill turns into the
++    // multinomial draw (u = (x + 0.5) * 2^-32).
++    std::vector<float> u(n);
++    philox_uniform_fill(seed, 0, 0u, u.data(), n);
++    uint32_t slo = (uint32_t) seed;
++    uint32_t shi = (uint32_t) ((uint64_t) seed >> 32);
++    fprintf(f, "{\n  \"seed\": %lld,\n  \"subseq_start\": 0,\n  \"ctr_lo\": 0,\n  \"n\": %d,\n  \"u32_xyzw\": [", (long long) seed, n);
++    for (int k = 0; k < n; k++) {
++        Philox4 r = philox4x32_10(Philox4{ 0u, 0u, (uint32_t) k, 0u }, slo, shi);
++        fprintf(f, "%s[%u, %u, %u, %u]", k ? ", " : "", r.x, r.y, r.z, r.w);
++    }
++    fprintf(f, "],\n  \"f32_bits_u\": [");
++    for (int k = 0; k < n; k++) {
++        uint32_t bits;
++        memcpy(&bits, &u[k], sizeof(bits));
++        fprintf(f, "%s%u", k ? ", " : "", bits);
++    }
++    fprintf(f, "]\n}\n");
++    fclose(f);
++}
+ 
+ // Read all of stdin into a string. Binary mode on Windows so UTF-16 input
+ // survives CRLF translation, then normalised to UTF-8. Trims trailing
+@@ -384,6 +436,34 @@
+     params.ref_codes     = ref_codes.empty() ? NULL : ref_codes.data();
+     params.ref_T         = ref_T;
+ 
++    // Oracle dumps: QWEN_DUMP_DIR enables the debug dumper (unless --dump
++    // was given) and writes BPE ids for the input and transcript plus the
++    // seeded Philox stream. Parity-only; no effect on synthesis output.
++    if (!params.dump_dir) {
++        const char * env_dump = std::getenv("QWEN_DUMP_DIR");
++        if (env_dump && env_dump[0]) {
++            params.dump_dir = env_dump;
++        }
++    }
++    if (params.dump_dir) {
++        BPETokenizer tok;
++        if (!load_bpe_from_gguf(&tok, a.model)) {
++            fprintf(stderr, "[Oracle] load_bpe_from_gguf failed\n");
++            qt_free(q);
++            return 1;
++        }
++        const char * specials_keys[] = {
++            "qwen3-tts.text.im_start_id", "qwen3-tts.text.im_end_id",  "qwen3-tts.text.tts_pad_id",
++            "qwen3-tts.text.tts_bos_id",  "qwen3-tts.text.tts_eos_id",
++        };
++        bpe_load_specials_from_keys(&tok, a.model, specials_keys, 5);
++        qdump_write_ids(params.dump_dir, "bpe-text", bpe_encode(&tok, text_buf, /*add_eos=*/false), text_buf);
++        if (ref_text) {
++            qdump_write_ids(params.dump_dir, "bpe-ref", bpe_encode(&tok, ref_text_buf, /*add_eos=*/false), ref_text_buf);
++        }
++        qdump_philox(params.dump_dir, 42, 64);
++    }
++
+     if (stream_to_stdout) {
+         wav_stream ws = {};
+         if (!wav_stream_open_stdout(&ws, 24000, wav_fmt)) {
+--- a/src/prompt-builder.h
++++ b/src/prompt-builder.h
+@@ -549,6 +549,20 @@
+         ref_full += ref_text;
+         ref_full += "<|im_end|>\n<|im_start|>assistant\n";
+         ref_ids = bpe_encode(tok, ref_full, /*add_eos=*/false);
++        // Oracle dump (QWEN_DUMP_DIR): ICL reference chat-wrapped ids. The
++        // assembled ICL sequence is these ids followed by the text prompt ids.
++        if (const char * qd = std::getenv("QWEN_DUMP_DIR")) {
++            char qpath[1024];
++            std::snprintf(qpath, sizeof(qpath), "%s/prompt-ref-ids.json", qd);
++            if (FILE * qf = std::fopen(qpath, "wb")) {
++                std::fprintf(qf, "{\n  \"n\": %zu,\n  \"ids\": [", ref_ids.size());
++                for (size_t qi = 0; qi < ref_ids.size(); qi++) {
++                    std::fprintf(qf, "%s%d", qi ? ", " : "", ref_ids[qi]);
++                }
++                std::fprintf(qf, "]\n}\n");
++                std::fclose(qf);
++            }
++        }
+         if ((int) ref_ids.size() < 8) {
+             fprintf(stderr, "[Prompt] FATAL: ref_text tokenized too short (%d tokens)\n", (int) ref_ids.size());
+             return false;
