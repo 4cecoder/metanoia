@@ -227,3 +227,21 @@ Bit-exact float parity with ggml across 28 layers depends on how the oracle was 
 2. **Teacher-forced parity:** feed the oracle's codes step by step through the Rust talker (and later the code predictor) using the same seed and params. Every step's sampled code must equal the golden code for ≥ 98% of steps, and top-5 sets must overlap at ≥ 4/5 on every step. Logits `max_abs_err` < 0.5 and cosine similarity > 0.9995 per step are reported as trends.
 3. **End to end:** synthesized WAV transcribed by an ASR check (offline, dev-only) has WER ≤ 5% against the input text. For clones, the speaker-embedding cosine between the output and the reference voice is ≥ that of the C++ output − 0.02.
 4. **Performance:** report the real-time factor on M-series CPU and Metal, and on Pixel CPU later.
+
+## Content pivot: Septuagint-first, no NKJV, no Masoretic (founder decision 2026-11-26)
+
+| Role | Source | License | Status |
+| --- | --- | --- | --- |
+| OT Greek (base text, everything aligns to it) | **Swete LXX** (Cambridge 1909–1930) | Public domain | to import |
+| OT English | **Brenton LXXE** (1851) + **LXXM** (modernized) | Public domain | have LXXE; LXXM via `metanoia-content modernize` |
+| NT Greek (word-bound: morphology + Strong's) | **Byzantine Robinson-Pierpont** | Public domain | to import |
+| NT English | **WEB** (World English Bible) | Public domain | importer ported (`import-web`) |
+| Lexicon | Greek lexicon keyed by Strong's G numbers, backed by the LXX/NT lemmas | PD sources only | rebuild (current rows are empty) |
+| **Removed from the app** | NKJV (copyrighted), Masoretic Hebrew interlinear (MT), Hebrew lexicon, HEB/GRK placeholder versions | — | dropped from the content pack and UI; H-numbers kept only as cross-reference IDs |
+
+**Alignment and binding**
+
+- **Versification:** the canonical key is LXX (Swete) versification. Brenton follows the same Vaticanus-based numbering. A `versification` map table translates to and from English/MT-style references, covering the Psalms 9–147 offset, the Jeremiah 25–51 order, the Daniel/Esther additions, the 3–4 Kingdoms naming and the Odes. Deep links and user data (notes, highlights) are stored in canonical LXX keys, and the old NKJV-keyed user data is migrated through the map.
+- **Binding:** every Greek token (Swete OT, RP NT) gets a lemma, morphology, Strong's G number (where one exists) and an English gloss. Verse-level alignment Greek ↔ English (Brenton/WEB) is 1:1 by canonical key. Word-level English↔Greek links are a later enhancement.
+- **Pack layout:** `content-<ver>.pack` holds `bible.db` with `verses` (LXX Greek, LXXE, LXXM, RP Greek, WEB), `tokens` (word-bound Greek), `lexicon` (G), `versification`, `verses_fts`, and a `versions` table with license fields. No user tables, ever.
+- Tests: versification round-trips for every mapped range; Swete and Brenton verse counts per book agree; RP token counts per book match the source; FTS over WEB and LXXE; a user-data migration test from NKJV keys to LXX keys (for example, MT Psalm 23 maps to LXX Psalm 22).
