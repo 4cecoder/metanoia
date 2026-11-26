@@ -341,3 +341,11 @@ Goal: a high-quality, ever-growing collection that lets a reader **reassemble ho
 
 - Each work is added only with a verified license, provenance citations and a verse/section structure.
 - The collection grows in tiers: A first, then OCR-proofed B.
+
+### Principle: not Protestant-centric by default (founder 2026-11-26)
+
+- **Default canon is Orthodox.** Book order follows the LXX/Orthodox order (1–4 Kingdoms, 1–2 Paralipomenon, Anagignoskomena interleaved as in the LXX). Versification is LXX canonical. The Protestant 66 is an optional filter, not the default frame.
+- **Neutral, historic terminology:** "Anagignoskomena / Deuterocanonical", never "Apocrypha" as the default label. Canon membership is shown per tradition (Orthodox, Ethiopian/Oriental, Catholic, Protestant) side by side.
+- **Word study** is keyed by Greek lemma and lexicon, enriched by LXX and patristic usage. Strong's numbers remain only an internal cross-reference ID.
+- **Interpretive context** comes from the Church Fathers and the ancient versions (the "Who quotes this verse" and compare-traditions views). No modern denominational study notes ship as the default lens.
+- Tests: the default `Settings` canon is Orthodox; `canon::books()` default order equals the LXX/Orthodox order; the UI never shows the "Apocrypha" label unless the Protestant filter is chosen.
