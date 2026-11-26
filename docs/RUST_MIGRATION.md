@@ -218,3 +218,12 @@ The same code runs on desktop and Android, so one toolchain inspects both.
 - **`mh` targets:** `mh app --target local|android[:serial]|tcp:host:port <cmd>`. `mh android attach` runs the adb forward, then every `mh app …` command (state, tree, click, screenshot, events, crashes) works against the phone exactly as on the Mac. Android screenshots come from the app's own render (consistent with desktop), falling back to `adb exec-out screencap -p`.
 - **Cross-platform tooling:** `mh doctor` checks the toolchains (rustc, cargo-ndk, NDK, adb, models, content pack) and prints fixes. `mh build desktop|android|packs` and `mh screenshot <scenario>` work the same on macOS, Linux and Windows.
 - Python-parity quirks kept intentionally in `metanoia-content` (fix after parity is proven, each with a test flip): mid-chapter headings fold into the previous verse; modernizer turns `Ashbeth` → `Ashbs`; USFM `\+nd` not stripped; `\+wh` leaves a stray `*`.
+
+### Qwen parity acceptance (revised 2026-11-26)
+
+Bit-exact float parity with ggml across 28 layers depends on how the oracle was compiled (FP contraction, NEON reduction trees), so it is not the gate. The gate:
+
+1. **Exact** for integer and structural paths: tokenizer, prompt ids, Philox stream, sampling chains, input embeddings, Q8_0 quantization and dot products, and layer-0 rows. All met.
+2. **Teacher-forced parity:** feed the oracle's codes step by step through the Rust talker (and later the code predictor) using the same seed and params. Every step's sampled code must equal the golden code for ≥ 98% of steps, and top-5 sets must overlap at ≥ 4/5 on every step. Logits `max_abs_err` < 0.5 and cosine similarity > 0.9995 per step are reported as trends.
+3. **End to end:** synthesized WAV transcribed by an ASR check (offline, dev-only) has WER ≤ 5% against the input text. For clones, the speaker-embedding cosine between the output and the reference voice is ≥ that of the C++ output − 0.02.
+4. **Performance:** report the real-time factor on M-series CPU and Metal, and on Pixel CPU later.
