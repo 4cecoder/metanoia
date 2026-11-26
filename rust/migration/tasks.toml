@@ -462,3 +462,29 @@ title = "Rebase rust-core on origin/master, full gate, push, one squashed PR, sq
 wave = 9
 status = "todo"
 deps = ["UC.usecases", "QA1.gap-hunt-loop", "UPG1.rust-deps"]
+
+[[task]]
+id = "LIB1.layers"
+title = "Layered library: Orthodox base, Ethiopian canon, Second Temple/Hellenistic, Early Church writers (to AD 1500); authors table, date axis, citations_of_scripture; Library sections + Timeline + 'Who quotes this verse'"
+wave = 8
+status = "todo"
+deps = ["CONTENT.tierA"]
+
+[[task]]
+id = "LIB2.sources-research-2"
+title = "Verify sources for layers 2-4: Lightfoot Apostolic Fathers (Greek+Eng), Schaff ANF/NPNF (CCEL), Migne PG/PL scans, First1KGreek license, Philo (Yonge), Josephus (Whiston + Niese), Ge'ez Enoch/Jubilees (Dillmann), Meqabyan, Syriac fathers"
+wave = 7
+status = "todo"
+
+[[task]]
+id = "CONTENT.tierA"
+title = "Corpus schema v2 + import tier-A: RP2018 NT Greek (CC0, tokens), WEB, Brenton USFM incl. deuterocanon; canon additions"
+wave = 7
+status = "active"
+owner = "Import tier-A: RP2018, WEB, Brenton"
+
+[[task]]
+id = "CONTENT.swete-ocr"
+title = "Swete LXX: own OCR of PD scans + proofreading pipeline + per-book diff vs Brenton verse structure"
+wave = 8
+status = "todo"

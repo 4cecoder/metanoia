@@ -310,3 +310,34 @@ The source verification lives in `docs/CONTENT_SOURCES.md`, as a matrix of works
 - Descriptors and provenance are curated data, not generated text. Every row needs a citation.
 - A reviewer pass checks the citations, and a test rejects rows without them.
 - Disputed facts are stored as disputed, with both positions noted.
+
+## Collection architecture: layered library, ~70 BC to ~AD 1500 (founder direction 2026-11-26)
+
+Goal: a high-quality, ever-growing collection that lets a reader **reassemble how the texts formed** before standardization, using modern cross-checking across languages and cultures.
+
+| Layer | Contents | Primary PD/open sources (verify in CONTENT_SOURCES.md) |
+| --- | --- | --- |
+| 1. **Orthodox canon** (base) | LXX OT incl. deuterocanon (Greek + Brenton/LXXM), NT (RP Greek + WEB) | Swete (own OCR), Brenton USFM, RP2018, WEB |
+| 2. **Ethiopian canon** (on top) | 1 Enoch, Jubilees, 1–3 Meqabyan, Ethiopic broader canon books | Charles (English), Dillmann (Ge'ez) |
+| 3. **Second Temple & Hellenistic Jewish** (~70 BC onward and adjacent) | Pseudepigrapha, Philo, Josephus, non-biblical DSS (license permitting) | Charles APOT, Yonge's Philo (1854), Whiston's Josephus + Niese Greek |
+| 4. **Early Church writers** (to ~AD 1500) | Apostolic Fathers; Ante-Nicene; Nicene & Post-Nicene; Syriac (Ephrem, Aphrahat), Coptic, Ethiopic fathers; Byzantine authors | Lightfoot (Greek + English), Schaff ANF/NPNF (CCEL), Migne PG/PL scans (OCR), First1KGreek (CC-BY-SA, verify) |
+| 5. **Method & analysis** | variant comparison, patristic citation index (who quotes which verse, in what form, when), cross-tradition alignment, lineage/manuscript graphs | derived data, with citations |
+
+**Model additions**
+
+- `authors`: name, dates, region, language, tradition.
+- `works.kind` gains `patristic | jewish_hellenistic | pseudepigrapha | canonical`.
+- `citations_of_scripture`: author_work unit → scripture canonical key, with quote/allusion/paraphrase type and the reading's variant attestation.
+- A **date axis** on every work, witness and manuscript, so the UI can show *what existed when* (timeline view).
+
+**UI**
+
+- The Library tab gets sections per layer.
+- A **Timeline** view (70 BC → AD 1500) plots works, manuscripts and translations.
+- **"Who quotes this verse"** in the inspector.
+- **Compare traditions**: a parallel reader with a variant highlight.
+
+**Quality bar**
+
+- Each work is added only with a verified license, provenance citations and a verse/section structure.
+- The collection grows in tiers: A first, then OCR-proofed B.
