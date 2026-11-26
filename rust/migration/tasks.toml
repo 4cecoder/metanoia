@@ -576,7 +576,7 @@ deps = ["APP.v2-corpus"]
 
 [[task]]
 id = "VOICE.capture"
-title = "Voice capture & clip: desktop Grab-from-URL via user-installed yt-dlp (not bundled; time-range audio only; mh doctor check) -> clip editor -> voice syncs to phone over tailnet; Android share-sheet import (ACTION_SEND audio/video), file picker, direct media URL; symphonia decode; mic recorder; waveform clip editor + Rust suggest_clip; optional transcript; consent checkbox recorded per voice; narrator library"
+title = "Voice capture & clip: in-app Grab-from-URL using metanoia-media (desktop + Android), share-sheet/file/direct-URL import, symphonia decode, mic recorder, waveform clip editor + Rust suggest_clip, optional transcript, consent checkbox, narrator library"
 wave = 9
 status = "todo"
 deps = ["W7.qwen-pipeline"]
@@ -587,3 +587,10 @@ title = "Real-time Qwen clone on Pixel: sdot/i8mm safe-intrinsic q8 kernels, bat
 wave = 9
 status = "todo"
 deps = ["W7.qwen-pipeline", "PERF1.engine", "W9.android"]
+
+[[task]]
+id = "MEDIA.grab"
+title = "adapters/metanoia-media: pure-Rust port of yt-dlp's YouTube audio path (Unlicense) - player JS sig/n-param via boa engine (evaluate rusty_ytdl MIT as base), adaptive audio stream selection, time-range download, direct media URLs; fixture tests on saved player JS; 'cargo mh media smoke' live check; metanoia-grab binary + JNI entry"
+wave = 9
+status = "todo"
+deps = ["W7.qwen-pipeline"]
