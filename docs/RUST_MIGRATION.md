@@ -254,3 +254,37 @@ Bit-exact float parity with ggml across 28 layers depends on how the oracle was 
   - Greek where an original survives and a PD/CC digitization exists.
 - They are added to `metanoia-core` canon groups with LXX-style canonical keys and imported through `metanoia-content`, in tiers by source quality (see `docs/CONTENT_SOURCES.md`).
 - Each version row carries license and attribution fields.
+
+## Multi-witness corpus (founder direction 2026-11-26)
+
+The content goal is a **large, aligned body of the sources themselves**: every work in every original language and ancient version we can legally ship.
+
+**Data model** (`metanoia-db` content schema v2, built by `metanoia-content`):
+
+| Table | Holds |
+| --- | --- |
+| `works` | id, title, group (OT / Deuterocanon / Pseudepigrapha / NT), canons it belongs to (Orthodox, Ethiopian, Catholic, Protestant, …) |
+| `witnesses` | id, work, language (ISO 639-3: grc, gez, syc, cop, lat, hbo, arc, hye, chu, eng), script (ISO 15924), edition, source URL, **license**, attribution text, `ships` flag |
+| `units` | canonical key (work, chapter, verse, sub-verse), plus the per-witness native reference (that witness's own versification) |
+| `texts` | witness × unit → text (NFC-normalized; RTL scripts flagged) |
+| `tokens` | optional word-level rows: surface, lemma, morphology, Strong's/lexicon id, gloss |
+| `alignments` | unit ↔ unit across witnesses; also the versification maps (LXX canonical ↔ English/MT-style ↔ Ethiopic ↔ Syriac) |
+
+**Rules**
+
+- Every witness row carries its license.
+- The pack builder refuses to include a witness whose license is NC/ND or unknown (`ships = false`). A test enforces this.
+- Canonical keys follow the LXX base for the OT and deuterocanon, and the edition's own numbering for pseudepigrapha. The `alignments` table bridges all of them.
+
+**UI**
+
+- A **parallel reader** shows N witnesses side by side, synced by canonical key, with per-pane script fonts and RTL handling.
+- A **witness picker** filters by language.
+- Each witness has a **source card** showing edition, license and attribution.
+
+**Fonts** (OFL Noto, bundled per script):
+
+- Ethiopic, Syriac (Estrangela/Serto/Eastern), Coptic, Armenian, Georgian, Glagolitic/Cyrillic, Hebrew/Aramaic
+- All loaded lazily so cold start stays fast.
+
+The source verification lives in `docs/CONTENT_SOURCES.md`, as a matrix of works × languages with tiers A/B/C.
