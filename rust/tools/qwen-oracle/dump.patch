@@ -163,3 +163,144 @@
      }
  
      // Pull the last position logits, the only per step readback on the
+--- a/src/code-predictor-forward.h
++++ b/src/code-predictor-forward.h
+@@ -52,6 +52,12 @@
+ #include <cstring>
+ #include <vector>
+ 
++static std::vector<struct ggml_tensor *> g_cp_dbg_logits;
++static int g_cp_dbg_frame = 0;
++static std::vector<struct ggml_tensor *> g_cp_dbg_stage;
++#define CP_TAP(t) do { ggml_set_output(t); ggml_build_forward_expand(gf, t); g_cp_dbg_stage.push_back(t); } while (0)
++static std::vector<struct ggml_tensor *> g_cp_dbg_layers;
++
+ struct CodePredictorOutput {
+     // Per slot sixteen codes, slot major: codes[slot * 16 + g] holds c0
+     // from the talker plus c1..c15 from the predictor.
+@@ -117,11 +123,13 @@
+ 
+     struct ggml_tensor * h = ggml_rms_norm(ctx, x, eps);
+     h                      = ggml_mul(ctx, h, layer.input_norm_w);
++    CP_TAP(h);
+ 
+     struct ggml_tensor * q = ggml_mul_mat(ctx, layer.attn.q_proj_w, h);
+     struct ggml_tensor * k = ggml_mul_mat(ctx, layer.attn.k_proj_w, h);
+     struct ggml_tensor * v = ggml_mul_mat(ctx, layer.attn.v_proj_w, h);
+ 
++    CP_TAP(q); CP_TAP(k); CP_TAP(v);
+     q = ggml_reshape_3d(ctx, q, hd, n_q_heads, TN);
+     k = ggml_reshape_3d(ctx, k, hd, n_kv, TN);
+     v = ggml_reshape_3d(ctx, v, hd, n_kv, TN);
+@@ -138,6 +146,7 @@
+     k = ggml_rope_ext(ctx, k, positions, NULL, hd, GGML_ROPE_TYPE_NEOX, 0, cw->rope_theta, 1.0f, 0.0f, 1.0f, 0.0f,
+                       0.0f);
+ 
++    CP_TAP(q); CP_TAP(k);
+     // Write the fresh positions into each slot's set via set_rows:
+     // [hd, heads, T*N] unflattens to [hd, heads, T, N], permutes to
+     // [hd, T, heads, N] and lands at the kv_rows [T, 1, N] destinations,
+@@ -181,20 +190,24 @@
+     // o_proj, token order matching x.
+     attn = ggml_reshape_2d(ctx, attn, n_q_heads * hd, TN);
+ 
++    CP_TAP(attn);
+     struct ggml_tensor * o = ggml_mul_mat(ctx, layer.attn.o_proj_w, attn);
+     x                      = ggml_add(ctx, x, o);
++    CP_TAP(x);
+     if (clamp_fp16) {
+         x = ggml_clamp(ctx, x, -65504.0f, 65504.0f);
+     }
+ 
+     struct ggml_tensor * h2 = ggml_rms_norm(ctx, x, eps);
+     h2                      = ggml_mul(ctx, h2, layer.post_attn_norm_w);
++    CP_TAP(h2);
+ 
+     // gate and up mul_mats adjacent to the GLU node: the CUDA backend
+     // fuses the three into one kernel (ggml_cuda_should_fuse_mul_mat).
+     struct ggml_tensor * gate = ggml_mul_mat(ctx, layer.mlp.gate_proj_w, h2);
+     struct ggml_tensor * up   = ggml_mul_mat(ctx, layer.mlp.up_proj_w, h2);
+     struct ggml_tensor * gu   = ggml_swiglu_split(ctx, gate, up);
++    CP_TAP(gu);
+     struct ggml_tensor * mlp  = ggml_mul_mat(ctx, layer.mlp.down_proj_w, gu);
+ 
+     x = ggml_add(ctx, x, mlp);
+@@ -341,6 +354,9 @@
+         h = code_predictor_layer_forward(gctx, cw, cw->layers[(size_t) l], h, pos_in, mask_in, rows_in,
+                                          kv->k4[(size_t) l], kv->v4[(size_t) l], T, N, n_kv_pad, use_flash_attn,
+                                          clamp_fp16, gf);
++        ggml_set_output(h);
++        ggml_build_forward_expand(gf, h);
++        g_cp_dbg_layers.push_back(h);
+     }
+ 
+     struct ggml_tensor * h_final = ggml_rms_norm(gctx, h, cw->rms_norm_eps);
+@@ -361,6 +377,7 @@
+ 
+     bake.push_back({ pos_in, rows_in, mask_in, T, n_past });
+     *logits_out = logits;
++    g_cp_dbg_logits.push_back(logits);
+ }
+ 
+ // Build the unrolled frame graph over sets [0, N): the T=2 prefill and
+@@ -447,7 +464,42 @@
+     if (ggml_backend_graph_compute(backend, frame_graph->gf) != GGML_STATUS_SUCCESS) {
+         fprintf(stderr, "[CodePredictor] FATAL: frame graph compute failed\n");
+         return false;
++    }
++
++    if (const char * dd = getenv("QWEN_CP_DUMP_DIR")) {
++        char fn[1024];
++        snprintf(fn, sizeof fn, "%s/cp-logits-f%03d.bin", dd, g_cp_dbg_frame);
++        FILE * f = fopen(fn, "wb");
++        for (struct ggml_tensor * lt : g_cp_dbg_logits) {
++            std::vector<float> lv((size_t) lt->ne[0]);
++            ggml_backend_tensor_get(lt, lv.data(), 0, lv.size() * sizeof(float));
++            fwrite(lv.data(), sizeof(float), lv.size(), f);
++        }
++        fclose(f);
+     }
++    if (const char * dd = getenv("QWEN_CP_DUMP_DIR")) {
++        char fn[1024];
++        snprintf(fn, sizeof fn, "%s/cp-layers-f%03d.bin", dd, g_cp_dbg_frame);
++        FILE * f = fopen(fn, "wb");
++        for (struct ggml_tensor * lt : g_cp_dbg_layers) {
++            std::vector<float> lv((size_t) (lt->ne[0] * lt->ne[1]));
++            ggml_backend_tensor_get(lt, lv.data(), 0, lv.size() * sizeof(float));
++            fwrite(lv.data(), sizeof(float), lv.size(), f);
++        }
++        fclose(f);
++    }
++    if (const char * dd = getenv("QWEN_CP_DUMP_DIR")) {
++        char fn[1024];
++        snprintf(fn, sizeof fn, "%s/cp-stages-f%03d.bin", dd, g_cp_dbg_frame);
++        FILE * f = fopen(fn, "wb");
++        for (struct ggml_tensor * lt : g_cp_dbg_stage) {
++            std::vector<float> lv((size_t) ggml_nelements(lt));
++            ggml_backend_tensor_get(lt, lv.data(), 0, lv.size() * sizeof(float));
++            fwrite(lv.data(), sizeof(float), lv.size(), f);
++        }
++        fclose(f);
++    }
++    g_cp_dbg_frame++;
+ 
+     // One readback per frame: the accumulator is row major over code
+     // groups, out->codes is slot major.
+--- a/src/pipeline-tts.cpp
++++ b/src/pipeline-tts.cpp
+@@ -1121,11 +1121,12 @@
+                 // the Python hook tells us whether the next-emb
+                 // composition + talker decode round trip is bit exact
+                 // end to end.
+-                if (s.job->params->dump_dir && s.step == 1) {
++                if (s.job->params->dump_dir && s.step >= 1) {
+                     DebugDumper d;
+                     debug_init(&d, s.job->params->dump_dir);
+-                    debug_dump_1d(&d, "talker-hidden-step1", fw.hidden_last.data() + (size_t) i * (size_t) hidden,
+-                                  hidden);
++                    char hn[64];
++                    snprintf(hn, sizeof hn, s.step == 1 ? "talker-hidden-step1" : "talker-hidden-step%d", s.step);
++                    debug_dump_1d(&d, hn, fw.hidden_last.data() + (size_t) i * (size_t) hidden, hidden);
+                 }
+             }
+         }

@@ -94,3 +94,45 @@ The output WAV is not stored (about 130 KB). Its sha256 is in `case.json`.
 `gen_goldens.sh` was run twice into separate output dirs and the trees were compared with
 `diff -r` with identical results (all files byte-identical, manifest identical). Any byte
 difference means a non-deterministic reference and must be investigated before trusting the goldens.
+
+## Code predictor dumps (parity debugging)
+
+`dump.patch` also patches `src/code-predictor-forward.h` and `src/pipeline-tts.cpp`. With
+`QWEN_DUMP_DIR` set (for the talker hidden dumps) and `QWEN_CP_DUMP_DIR=<dir>` set, one run writes
+per frame `t` (raw little-endian f32, no header):
+
+| File | Content |
+| --- | --- |
+| `cp-logits-f{t:03}.bin` | the 15 group logits `[15, 2048]` (before temperature) |
+| `cp-layers-f{t:03}.bin` | every layer output of every pass: pass 0 is `[2, 1024]`, passes 1..14 `[1, 1024]`, 5 layers each, pass-major |
+| `cp-stages-f{t:03}.bin` | 10 intra-layer stages per layer per pass: norm1, q_proj, k_proj, v_proj, q_rope, k_rope, attn (pre o_proj), x_attn, norm2, ffn_gu |
+
+`QWEN_DUMP_DIR` additionally writes `talker-hidden-step{t}.bin` for every step `t >= 1` (the
+post-norm hidden that feeds frame `t`; frame 0 is the last row of `talker-hidden-prefill-final.bin`).
+These are scratch-only (about 140 KB per frame set for logits, several MB for stages), not goldens.
+The taps use `ggml_set_output`, which changes buffer reuse but not values (codes verified identical).
+
+Run in the scratch dir, then point the Rust tests at the dumps:
+
+```sh
+QWEN_CP_DUMP_DIR=$D/plain QWEN_DUMP_DIR=$D/plain qwen-tts ...same args as gen_goldens.sh... < text.txt
+QWEN_CP_DUMP_PLAIN=$D/plain QWEN_CP_DUMP_CLONE=$D/clone \
+  cargo test --release -p metanoia-qwen --test code_predictor_tf -- --ignored --nocapture
+```
+
+`*_cp_oracle_hidden` feeds the predictor the oracle's own talker hidden and asserts >= 98% (it is
+100%, bit-exact logits). `*_cp_stage_bisect` asserts every intra-layer stage is bit-identical and
+otherwise names the first differing (pass, layer, stage). `plain_cp_logits_trace` prints per-group
+logits error and whether the Rust sampler reproduces the golden code from the C++ logits.
+
+### Findings (2026-11-26)
+
+- Sampler, Philox schedule (`16t + k`), pass structure and KV handling were already correct:
+  `sample_sub` on the C++ logits reproduces every golden code.
+- Predictor logits were off by 0.2 to 1.3 once a rare ulp difference flipped a Q8_0 activation
+  rounding. Two causes, both fixed: (1) RoPE: the oracle is built with FP contraction, so
+  `x0*cos - x1*sin` is `fma(x0, cos, -(x1*sin))` and `x0*sin + x1*cos` is `fma(x0, sin, x1*cos)`;
+  (2) softmax*V in the predictor is `ggml_vec_dot_f32` over the 16-key padded window (four 4-lane
+  accumulators, then `x0+=x2`, `x1+=x3`, `x0+=x1`, pairwise horizontal add), not a `key % 4` fma chain.
+- Remaining gap to 98% with the Rust talker hidden: the talker hidden state is not bit-exact
+  (mean relative L2 error about 2.5% over steps), which the sampling of acoustic codes amplifies.

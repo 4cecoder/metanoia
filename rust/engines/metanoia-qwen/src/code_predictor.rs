@@ -14,8 +14,12 @@
 //! - Code `k` is drawn with Philox subsequence `c0_subseq + k`. With the talker's c0 draw
 //!   at `16 t`, the acoustic draws of frame `t` are `16t+1 ..= 16t+15`.
 //!
-//! The RoPE is plain 1D NEOX (half-split) at `code_pred.rope.freq_base`, which is
-//! [`MRope`] with an all-zero section, since the predictor feeds one position on every axis.
+//! The RoPE is plain 1D NEOX (half-split) at `code_pred.rope.freq_base`. It is implemented
+//! here ([`PredictorRope`]) rather than with [`crate::rope::MRope`] because the oracle's
+//! plain-rope kernel is compiled with FP contraction: each rotated element is
+//! `fma(x0, cos, -(x1 * sin))` / `fma(x0, sin, x1 * cos)`, which differs by an ulp from the
+//! unfused form that the talker's M-RoPE path matches. One ulp is enough to flip a Q8_0
+//! activation rounding and move the logits by 0.3.
 
 use candle_core::{Device, Tensor};
 
@@ -25,7 +29,7 @@ use crate::kv_cache::KvCache;
 use crate::nn::{
     dot_f32_ggml, ggml_expf, host_f32, load_dense, load_linear, rms_norm, swiglu, Linear,
 };
-use crate::rope::{MRope, Position};
+use crate::rope::Position;
 use crate::sampling::{sample_sub, SubParams};
 use crate::{Error, Result};
 
@@ -172,14 +176,19 @@ impl CodePredictorWeights {
 #[derive(Debug)]
 pub struct CodePredictor {
     weights: CodePredictorWeights,
-    rope: MRope,
+    rope: PredictorRope,
     cache: KvCache,
+    /// Diagnostics: when `Some`, every layer output of every pass is appended (flattened rows).
+    pub layer_taps: Option<Vec<Vec<f32>>>,
+    /// Diagnostics: when `Some`, the 11 intra-layer stages of every layer of every pass are
+    /// appended (see `layer_forward`; same order as the oracle's `cp-stages-f*.bin`).
+    pub stage_taps: Option<Vec<Vec<f32>>>,
 }
 
 impl CodePredictor {
     pub fn new(weights: CodePredictorWeights) -> Result<Self> {
         let hd = weights.cfg.head_dim as usize;
-        let rope = MRope::new(hd, weights.cfg.rope_theta, [0, 0, 0], false)?;
+        let rope = PredictorRope::new(hd, weights.cfg.rope_theta)?;
         // Positions 0..=15: the prefill writes 0 and 1, then pass k writes k.
         let cache = KvCache::new(
             weights.cfg.num_hidden_layers as usize,
@@ -192,6 +201,8 @@ impl CodePredictor {
             weights,
             rope,
             cache,
+            layer_taps: None,
+            stage_taps: None,
         })
     }
 
@@ -217,6 +228,22 @@ impl CodePredictor {
         c0_subseq: i64,
         forced: Option<&[u32; ACOUSTIC_GROUPS]>,
     ) -> Result<[u32; ACOUSTIC_GROUPS]> {
+        Ok(self
+            .predict_frame_trace(talker_hidden, c0, params, seed, c0_subseq, forced)?
+            .0)
+    }
+
+    /// Like [`Self::predict_frame`], also returning the raw logits of every group
+    /// (`[15][vocab]`, before temperature) for parity diagnostics.
+    pub fn predict_frame_trace(
+        &mut self,
+        talker_hidden: &[f32],
+        c0: u32,
+        params: &SubParams,
+        seed: i64,
+        c0_subseq: i64,
+        forced: Option<&[u32; ACOUSTIC_GROUPS]>,
+    ) -> Result<([u32; ACOUSTIC_GROUPS], Vec<Vec<f32>>)> {
         let th = self.weights.talker_hidden;
         if talker_hidden.len() != th {
             return Err(Error::Config(format!(
@@ -247,6 +274,7 @@ impl CodePredictor {
         let mut logits = self.run(&prefill, &[[0, 0, 0], [1, 1, 1]], 0)?;
 
         let mut out = [0u32; ACOUSTIC_GROUPS];
+        let mut trace = Vec::with_capacity(ACOUSTIC_GROUPS);
         for k in 1..=ACOUSTIC_GROUPS {
             if k > 1 {
                 // Pass k: the input code is code k-1 (sampled, or golden under forcing).
@@ -258,8 +286,9 @@ impl CodePredictor {
             let draw = sample_sub(&logits, params, seed, acoustic_subseq(c0_subseq, k));
             out[k - 1] = u32::try_from(draw)
                 .map_err(|_| Error::Config("sampled code does not fit u32".into()))?;
+            trace.push(logits.clone());
         }
-        Ok(out)
+        Ok((out, trace))
     }
 
     /// Runs `input` rows (talker width, `[T, talker_hidden]`) through `mtp_proj` and the
@@ -281,7 +310,20 @@ impl CodePredictor {
         };
         let start = self.cache.len();
         for (l, layer) in w.layers.iter().enumerate() {
-            x = layer_forward(layer, &x, positions, &self.rope, cfg, &self.cache, l, start)?;
+            x = layer_forward(
+                layer,
+                &x,
+                positions,
+                &self.rope,
+                cfg,
+                &self.cache,
+                l,
+                start,
+                &mut self.stage_taps,
+            )?;
+            if let Some(taps) = self.layer_taps.as_mut() {
+                taps.push(host_f32(&x)?);
+            }
         }
         self.cache.advance(t)?;
         let h = rms_norm(&x, &w.norm, cfg.rms_norm_eps)?;
@@ -301,12 +343,19 @@ fn layer_forward(
     layer: &CpLayer,
     x: &Tensor,
     positions: &[Position],
-    rope: &MRope,
+    rope: &PredictorRope,
     cfg: &CodePredictorConfig,
     cache: &KvCache,
     l: usize,
     start: usize,
+    taps: &mut Option<Vec<Vec<f32>>>,
 ) -> Result<Tensor> {
+    let mut tap = |t: &Tensor| -> Result<()> {
+        if let Some(v) = taps.as_mut() {
+            v.push(host_f32(t)?);
+        }
+        Ok(())
+    };
     let t = x.dim(0)?;
     let (nq, nkv, hd) = (
         cfg.num_attention_heads as usize,
@@ -316,13 +365,19 @@ fn layer_forward(
     let eps = cfg.rms_norm_eps;
 
     let h = rms_norm(x, &layer.input_norm, eps)?;
+    tap(&h)?;
     let q = layer.q.forward(&h)?.reshape((t, nq, hd))?;
     let k = layer.k.forward(&h)?.reshape((t, nkv, hd))?;
     let v = layer.v.forward(&h)?.reshape((t, nkv, hd))?;
+    tap(&q)?;
+    tap(&k)?;
+    tap(&v)?;
     let q = rms_norm(&q, &layer.q_norm, eps)?;
     let k = rms_norm(&k, &layer.k_norm, eps)?;
     let q = rope.apply(&q, positions)?;
     let k = rope.apply(&k, positions)?;
+    tap(&q)?;
+    tap(&k)?;
 
     // Cache layout is [kv_heads, T, hd].
     let k_c = k.transpose(0, 1)?.contiguous()?;
@@ -338,10 +393,14 @@ fn layer_forward(
         start,
     )?;
     let attn = attn.transpose(0, 1)?.contiguous()?.reshape((t, nq * hd))?;
+    tap(&attn)?;
     let x = (x + layer.o.forward(&attn)?)?;
+    tap(&x)?;
 
     let h2 = rms_norm(&x, &layer.post_attn_norm, eps)?;
+    tap(&h2)?;
     let mlp = swiglu(&layer.gate.forward(&h2)?, &layer.up.forward(&h2)?)?;
+    tap(&mlp)?;
     Ok((x + layer.down.forward(&mlp)?)?)
 }
 
@@ -384,16 +443,90 @@ fn attention(q: &Tensor, k: &Tensor, v: &Tensor, group: usize, start: usize) -> 
             }
             let dst = &mut out[(h * t + i) * hd..(h * t + i + 1) * hd];
             for (d, o) in dst.iter_mut().enumerate() {
-                let mut acc = [0f32; 4];
-                for (key, &w) in p.iter().enumerate() {
-                    let val = vv[(kvh * s + key) * hd + d];
-                    acc[key % 4] = w.mul_add(val, acc[key % 4]);
-                }
-                *o = (acc[0] + acc[1]) + (acc[2] + acc[3]);
+                *o = value_sum_ggml(&p, |key| vv[(kvh * s + key) * hd + d], s);
             }
         }
     }
     Ok(Tensor::from_vec(out, (nq, t, hd), q.device())?)
+}
+
+/// Plain NEOX RoPE of the predictor, matching ggml's `rope_cache_init` + `rotate_pairs` with the
+/// oracle's fused multiply-adds (see the module docs).
+#[derive(Debug, Clone)]
+struct PredictorRope {
+    head_dim: usize,
+    theta_scale: f32,
+}
+
+impl PredictorRope {
+    fn new(head_dim: usize, theta: f32) -> Result<Self> {
+        if head_dim == 0 || head_dim % 2 != 0 {
+            return Err(Error::Config(format!(
+                "rope head_dim {head_dim} must be even"
+            )));
+        }
+        Ok(Self {
+            head_dim,
+            theta_scale: theta.powf(-2.0f32 / head_dim as f32),
+        })
+    }
+
+    /// Rotates `x` `[T, heads, head_dim]`; row `i` sits at position `positions[i][0]`.
+    fn apply(&self, x: &Tensor, positions: &[Position]) -> Result<Tensor> {
+        let (t, heads, d) = x.dims3()?;
+        if d != self.head_dim || t != positions.len() {
+            return Err(Error::Config(format!(
+                "predictor rope got [{t}, {heads}, {d}] with {} positions",
+                positions.len()
+            )));
+        }
+        let half = d / 2;
+        let mut v = host_f32(x)?;
+        for (ti, pos) in positions.iter().enumerate() {
+            let mut theta = pos[0] as f32;
+            let cs: Vec<(f32, f32)> = (0..half)
+                .map(|_| {
+                    let out = (theta.cos(), theta.sin());
+                    theta *= self.theta_scale;
+                    out
+                })
+                .collect();
+            for h in 0..heads {
+                let base = (ti * heads + h) * d;
+                for (j, &(cos, sin)) in cs.iter().enumerate() {
+                    let (x0, x1) = (v[base + j], v[base + half + j]);
+                    v[base + j] = x0.mul_add(cos, -(x1 * sin));
+                    v[base + half + j] = x0.mul_add(sin, x1 * cos);
+                }
+            }
+        }
+        Ok(Tensor::from_vec(v, (t, heads, d), x.device())?)
+    }
+}
+
+/// `ggml_vec_dot_f32` over the cache window padded to `n_pad` keys (the oracle multiplies the
+/// transposed V by the scores with `ne0 = n_kv_pad = 16`, masked keys carry probability 0).
+/// NEON layout: four 4-lane accumulators, `fma` per 16-key block, then `x0 += x2`, `x1 += x3`,
+/// `x0 += x1` and the pairwise horizontal add `(l0 + l1) + (l2 + l3)`.
+fn value_sum_ggml(p: &[f32], value: impl Fn(usize) -> f32, n_pad: usize) -> f32 {
+    let mut sum = [[0f32; 4]; 4];
+    for base in (0..n_pad.next_multiple_of(16)).step_by(16) {
+        for (j, acc) in sum.iter_mut().enumerate() {
+            for (lane, a) in acc.iter_mut().enumerate() {
+                let key = base + 4 * j + lane;
+                if let Some(&w) = p.get(key) {
+                    *a = w.mul_add(value(key), *a);
+                }
+            }
+        }
+    }
+    let mut x = [[0f32; 4]; 2];
+    for lane in 0..4 {
+        x[0][lane] = sum[0][lane] + sum[2][lane];
+        x[1][lane] = sum[1][lane] + sum[3][lane];
+    }
+    let v: Vec<f32> = (0..4).map(|l| x[0][l] + x[1][l]).collect();
+    (v[0] + v[1]) + (v[2] + v[3])
 }
 
 #[cfg(test)]
@@ -415,6 +548,50 @@ mod tests {
             assert!(acoustic_subseq(base, ACOUSTIC_GROUPS) < next_c0);
             assert_eq!(acoustic_subseq(base, 1), base + 1);
         }
+    }
+
+    #[test]
+    fn value_sum_uses_ggml_four_by_four_accumulators() {
+        // Keys 0 and 4 share lane 0 of different accumulators (sum0 and sum1): the oracle adds
+        // their separately rounded products. It does not fuse key 4 into the key-0 chain
+        // (`acc[key % 4]` fma), which rounds differently for inexact products.
+        let mut separated = 0;
+        for i in 1..400u32 {
+            let (w0, w4) = (0.1 + i as f32 * 0.0013, 0.7 - i as f32 * 0.0009);
+            let (v0, v4) = (1.0 + i as f32 * 0.0171, -0.3 + i as f32 * 0.0093);
+            let p = [w0, 0.0, 0.0, 0.0, w4];
+            let v = [v0, 0.0, 0.0, 0.0, v4];
+            let got = value_sum_ggml(&p, |k| v[k], 16);
+            assert_eq!(got, (w0 * v0) + (w4 * v4));
+            separated += usize::from(got != w4.mul_add(v4, w0 * v0));
+        }
+        assert!(
+            separated > 0,
+            "no input separated the two accumulation orders"
+        );
+    }
+
+    #[test]
+    fn rope_fuses_the_first_product_like_clang_fp_contract() {
+        // fma(x0, cos, -(x1*sin)) differs from x0*cos - x1*sin for some inputs; the predictor
+        // must follow the fused form (and the talker's M-RoPE must not, see rope.rs).
+        let rope = PredictorRope::new(4, 1e4).unwrap();
+        let mut separated = 0;
+        for n in 1..200u32 {
+            let x0 = 1.0f32 + n as f32 * 0.0137;
+            let x1 = 0.31f32 + n as f32 * 0.0071;
+            let x = Tensor::from_vec(vec![x0, 0.5, x1, -0.25], (1, 1, 4), &Device::Cpu).unwrap();
+            let pos = n % 15 + 1;
+            let y = host_f32(&rope.apply(&x, &[[pos; 3]]).unwrap()).unwrap();
+            let (c, s) = ((pos as f32).cos(), (pos as f32).sin());
+            assert_eq!(y[0], x0.mul_add(c, -(x1 * s)));
+            assert_eq!(y[2], x0.mul_add(s, x1 * c));
+            separated += usize::from(y[0] != x0 * c - x1 * s);
+        }
+        assert!(
+            separated > 0,
+            "no input separated fused from unfused rotation"
+        );
     }
 
     #[test]

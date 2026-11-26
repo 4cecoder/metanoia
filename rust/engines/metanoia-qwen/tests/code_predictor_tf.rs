@@ -9,6 +9,11 @@
 //! Philox subsequence of acoustic code `k` is `16t + k`, using the sub-talker params of the
 //! oracle run.
 //!
+//! Parity is split in two (see `rust/tools/qwen-oracle/README.md`, \"Code predictor dumps\"):
+//! `*_cp_oracle_hidden` / `*_cp_stage_bisect` feed the predictor the oracle's own talker hidden
+//! (env `QWEN_CP_DUMP_PLAIN` / `QWEN_CP_DUMP_CLONE`) and must be bit-exact; the `*_code_predictor_tf`
+//! tests feed it the Rust talker hidden and are limited by the talker's own float drift.
+//!
 //! Model-free: `acoustic_draws_follow_c0_of_their_frame` is in `src/code_predictor.rs`.
 //! Model: `plain_code_predictor_tf` and `clone_jordan_code_predictor_tf` (ignored; needs the
 //! talker GGUF via `METANOIA_MODEL_DIR`). Run with:
@@ -375,4 +380,396 @@ fn clone_jordan_code_predictor_tf() {
     let golden = golden_frames("clone_jordan");
     let prefill = clone_prefill(&l);
     run_case("clone_jordan", &mut l, prefill, &golden);
+}
+
+/// Diagnostic against a C++ per-group logits dump (`QWEN_CP_DUMP_DIR`, see qwen-oracle README).
+fn logits_trace(case: &str, dump_env: &str, l: &mut Loaded, prefill: PrefillEmbeds) {
+    let Ok(dir) = std::env::var(dump_env) else {
+        eprintln!("[{case}] {dump_env} not set; skipping logits trace");
+        return;
+    };
+    let golden = golden_frames(case);
+    let cfg = RunConfig {
+        seed: SEED,
+        params: talker_params(),
+        codec: l.codec,
+    };
+    let out = TeacherForcedRun::new(&mut l.talker, cfg)
+        .run(&prefill, &golden)
+        .expect("talker run");
+    let vocab = 2048usize;
+    {
+        let (_, oh) = read_bin(case, "talker-hidden-step1.bin");
+        let rh = &out.steps[1].hidden;
+        let herr = oh
+            .iter()
+            .zip(rh)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0f32, f32::max);
+        let hmax = oh.iter().map(|a| a.abs()).fold(0f32, f32::max);
+        eprintln!(
+            "[{case}] step-1 hidden max_abs_err {herr:.5} (max |h| {hmax:.2}, len {})",
+            oh.len()
+        );
+        let bytes = std::fs::read(format!("{dir}/cp-logits-f001.bin")).expect("cp dump");
+        let f1 = golden[1];
+        let forced1: [u32; ACOUSTIC_GROUPS] = f1[1..].try_into().expect("15");
+        let (_, tr) =
+            l.cp.predict_frame_trace(
+                &oh,
+                f1[0],
+                &sub_params(),
+                SEED,
+                c0_subseq(1, FRAME_CODES),
+                Some(&forced1),
+            )
+            .expect("trace");
+        for g in [0usize, 1, 7, 14] {
+            let e = (0..vocab)
+                .map(|i| {
+                    (f32::from_le_bytes(
+                        bytes[g * vocab * 4 + 4 * i..g * vocab * 4 + 4 * i + 4]
+                            .try_into()
+                            .unwrap(),
+                    ) - tr[g][i])
+                        .abs()
+                })
+                .fold(0f32, f32::max);
+            let lmax = tr[g].iter().map(|a| a.abs()).fold(0f32, f32::max);
+            eprintln!(
+                "[{case}] oracle-hidden frame1 g{}: logit err {e:.3} (max |logit| {lmax:.1})",
+                g + 1
+            );
+        }
+    }
+    for (t, frame) in golden.iter().enumerate() {
+        let bytes = std::fs::read(format!("{dir}/cp-logits-f{t:03}.bin")).expect("cp dump");
+        let forced: [u32; ACOUSTIC_GROUPS] = frame[1..].try_into().expect("15");
+        let (pred, trace) =
+            l.cp.predict_frame_trace(
+                &out.steps[t].hidden,
+                frame[0],
+                &sub_params(),
+                SEED,
+                c0_subseq(t, FRAME_CODES),
+                Some(&forced),
+            )
+            .expect("trace");
+        let mut line = format!("[{case}] f{t:02}:");
+        for g in 0..ACOUSTIC_GROUPS {
+            let off = g * vocab * 4;
+            let cpp: Vec<f32> = (0..vocab)
+                .map(|i| {
+                    f32::from_le_bytes(bytes[off + 4 * i..off + 4 * i + 4].try_into().unwrap())
+                })
+                .collect();
+            let maxerr = cpp
+                .iter()
+                .zip(&trace[g])
+                .map(|(a, b)| (a - b).abs())
+                .fold(0f32, f32::max);
+            let am = |v: &[f32]| {
+                v.iter()
+                    .enumerate()
+                    .fold((0, f32::MIN), |b, (i, &x)| if x > b.1 { (i, x) } else { b })
+                    .0
+            };
+            let cpp_draw = metanoia_qwen::sampling::sample_sub(
+                &cpp,
+                &sub_params(),
+                SEED,
+                metanoia_qwen::code_predictor::acoustic_subseq(c0_subseq(t, FRAME_CODES), g + 1),
+            ) as u32;
+            let mut top50: Vec<usize> = (0..vocab).collect();
+            top50.sort_by(|&a, &b| cpp[b].total_cmp(&cpp[a]));
+            let top_err = top50[..50]
+                .iter()
+                .map(|&i| (cpp[i] - trace[g][i]).abs())
+                .fold(0f32, f32::max);
+            line.push_str(&format!(
+                " c{}t{:.2}",
+                u8::from(cpp_draw == forced[g]),
+                top_err
+            ));
+            line.push_str(&format!(
+                " g{}:{}{}e{:.2}",
+                g + 1,
+                if pred[g] == forced[g] { "ok" } else { "XX" },
+                if am(&cpp) == am(&trace[g]) { "=" } else { "!" },
+                maxerr
+            ));
+        }
+        eprintln!("{line}");
+    }
+}
+
+#[test]
+#[ignore = "needs the talker GGUF and a C++ dump dir"]
+fn plain_cp_logits_trace() {
+    let mut l = load();
+    let prefill = plain_prefill(&l);
+    logits_trace("plain", "QWEN_CP_DUMP_PLAIN", &mut l, prefill);
+}
+
+/// Reads a dumper `.bin` from an arbitrary directory (same layout as `read_bin`).
+fn read_bin_at(path: &std::path::Path) -> Vec<f32> {
+    let bytes = std::fs::read(path).expect("read dump bin");
+    let ndims = i32::from_le_bytes(bytes[0..4].try_into().unwrap()) as usize;
+    let start = 4 + 4 * ndims;
+    bytes[start..]
+        .chunks_exact(4)
+        .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+        .collect()
+}
+
+/// Splits predictor parity from talker-hidden accuracy: runs the predictor teacher-forced with
+/// (a) the Rust talker hidden and (b) the oracle's own per-step talker hidden
+/// (`talker-hidden-step{t}.bin`, `t >= 1`, and the last row of `talker-hidden-prefill-final.bin`
+/// for `t = 0`; both dumped by the patched oracle into `QWEN_CP_DUMP_DIR`).
+fn oracle_hidden_case(case: &str, dump_env: &str, l: &mut Loaded, prefill: PrefillEmbeds) {
+    let Ok(dir) = std::env::var(dump_env) else {
+        eprintln!("[{case}] {dump_env} not set; skipping oracle-hidden check");
+        return;
+    };
+    let dir = PathBuf::from(dir);
+    let golden = golden_frames(case);
+    let cfg = RunConfig {
+        seed: SEED,
+        params: talker_params(),
+        codec: l.codec,
+    };
+    let out = TeacherForcedRun::new(&mut l.talker, cfg)
+        .run(&prefill, &golden)
+        .expect("talker run");
+    let mut oracle: Vec<Vec<f32>> = Vec::new();
+    let pre = read_bin_at(&dir.join("talker-hidden-prefill-final.bin"));
+    let hs = pre.len() / (pre.len() / 1024).max(1);
+    oracle.push(pre[pre.len() - hs..].to_vec());
+    for t in 1..golden.len() {
+        oracle.push(read_bin_at(&dir.join(format!("talker-hidden-step{t}.bin"))));
+    }
+    let mut oracle_steps = out.steps.clone();
+    let mut herr_sum = 0f64;
+    for (t, st) in oracle_steps.iter_mut().enumerate() {
+        let (mut num, mut den) = (0f64, 0f64);
+        for (a, b) in oracle[t].iter().zip(&st.hidden) {
+            num += f64::from(a - b).powi(2);
+            den += f64::from(*a).powi(2);
+        }
+        herr_sum += (num / den).sqrt();
+        st.hidden = oracle[t].clone();
+    }
+    // Per-group logits error with the oracle hidden, averaged over frames.
+    let mut gerr = [0f64; ACOUSTIC_GROUPS];
+    for (t, frame) in golden.iter().enumerate() {
+        let bytes = std::fs::read(dir.join(format!("cp-logits-f{t:03}.bin"))).expect("cp dump");
+        let forced: [u32; ACOUSTIC_GROUPS] = frame[1..].try_into().expect("15");
+        let (_, tr) =
+            l.cp.predict_frame_trace(
+                &oracle_steps[t].hidden,
+                frame[0],
+                &sub_params(),
+                SEED,
+                c0_subseq(t, FRAME_CODES),
+                Some(&forced),
+            )
+            .expect("trace");
+        for g in 0..ACOUSTIC_GROUPS {
+            let off = g * 2048 * 4;
+            let e = (0..2048)
+                .map(|i| {
+                    let c =
+                        f32::from_le_bytes(bytes[off + 4 * i..off + 4 * i + 4].try_into().unwrap());
+                    f64::from((c - tr[g][i]).abs())
+                })
+                .fold(0f64, f64::max);
+            gerr[g] += e / golden.len() as f64;
+            if t < 8 {
+                eprint!(" {e:.1e}");
+            }
+        }
+        if t < 8 {
+            eprintln!(" <- frame {t}");
+        }
+    }
+    eprint!("[{case}] mean max-abs logits err per group (oracle hidden):");
+    for (g, e) in gerr.iter().enumerate() {
+        eprint!(" {}:{e:.4}", g + 1);
+    }
+    eprintln!();
+    let rep = predictor_tf(&mut l.cp, &oracle_steps, &golden);
+    let total = golden.len() * ACOUSTIC_GROUPS;
+    let matched: usize = rep.per_group.iter().sum();
+    eprintln!(
+        "[{case}] talker hidden rel L2 err vs oracle (mean over steps): {:.4}",
+        herr_sum / golden.len() as f64
+    );
+    eprintln!(
+        "[{case}] predictor with ORACLE hidden: {matched}/{total} = {:.2}%",
+        matched as f64 / total as f64 * 100.0
+    );
+    eprint!("[{case}] per-group (oracle hidden):");
+    for (g, n) in rep.per_group.iter().enumerate() {
+        eprint!(" {}:{:.1}", g + 1, *n as f64 / golden.len() as f64 * 100.0);
+    }
+    eprintln!();
+    let mean_ms = rep.frame_ms.iter().sum::<f64>() / golden.len() as f64;
+    eprintln!("[{case}] predictor mean {mean_ms:.2} ms/frame");
+    assert!(
+        matched as f64 / total as f64 >= MIN_AGREEMENT,
+        "{case}: predictor with oracle hidden below {:.0}%",
+        MIN_AGREEMENT * 100.0
+    );
+}
+
+#[test]
+#[ignore = "needs the talker GGUF and a C++ dump dir"]
+fn plain_cp_oracle_hidden() {
+    let mut l = load();
+    let prefill = plain_prefill(&l);
+    oracle_hidden_case("plain", "QWEN_CP_DUMP_PLAIN", &mut l, prefill);
+}
+
+/// Layer-by-layer comparison of the predictor against the oracle's per-layer dump
+/// (`cp-layers-f{t}.bin`, every pass x layer output, `[T, 1024]`), oracle hidden as input.
+/// Prints the first (pass, layer) whose output differs from the oracle, per frame.
+fn layer_bisect(case: &str, dump_env: &str, l: &mut Loaded, frames: usize) {
+    let Ok(dir) = std::env::var(dump_env) else {
+        return;
+    };
+    let dir = PathBuf::from(dir);
+    let golden = golden_frames(case);
+    let pre = read_bin_at(&dir.join("talker-hidden-prefill-final.bin"));
+    let hs = 1024usize;
+    for (t, frame) in golden.iter().enumerate().take(frames) {
+        let h = if t == 0 {
+            pre[pre.len() - hs..].to_vec()
+        } else {
+            read_bin_at(&dir.join(format!("talker-hidden-step{t}.bin")))
+        };
+        let bytes = std::fs::read(dir.join(format!("cp-layers-f{t:03}.bin"))).expect("layers dump");
+        let cpp: Vec<f32> = bytes
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        let forced: [u32; ACOUSTIC_GROUPS] = frame[1..].try_into().expect("15");
+        l.cp.layer_taps = Some(Vec::new());
+        l.cp.predict_frame(
+            &h,
+            frame[0],
+            &sub_params(),
+            SEED,
+            c0_subseq(t, FRAME_CODES),
+            Some(&forced),
+        )
+        .expect("predict");
+        let taps = l.cp.layer_taps.take().unwrap_or_default();
+        let mut off = 0usize;
+        let mut first = None;
+        for (i, tap) in taps.iter().enumerate() {
+            let n = tap.len();
+            let c = &cpp[off..off + n];
+            off += n;
+            let (mut maxe, mut at) = (0f32, 0usize);
+            for (j, (a, b)) in c.iter().zip(tap).enumerate() {
+                let e = (a - b).abs();
+                if e > maxe {
+                    maxe = e;
+                    at = j;
+                }
+            }
+            if maxe > 0.0 && first.is_none() {
+                first = Some((i / 5, i % 5, maxe, at, c[at], tap[at]));
+            }
+        }
+        eprintln!(
+            "[{case}] frame {t}: first differing (pass, layer, maxerr, idx, cpp, rust) = {first:?}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs the talker GGUF and a C++ dump dir"]
+fn plain_cp_layer_bisect() {
+    let mut l = load();
+    layer_bisect("plain", "QWEN_CP_DUMP_PLAIN", &mut l, 8);
+}
+
+/// Intra-layer bisect (`cp-stages-f{t}.bin`): first differing stage of the first differing pass.
+fn stage_bisect(case: &str, dump_env: &str, l: &mut Loaded, frames: usize) {
+    const NAMES: [&str; 10] = [
+        "norm1", "q_proj", "k_proj", "v_proj", "q_rope", "k_rope", "attn", "x_attn", "norm2",
+        "ffn_gu",
+    ];
+    let Ok(dir) = std::env::var(dump_env) else {
+        return;
+    };
+    let dir = PathBuf::from(dir);
+    let golden = golden_frames(case);
+    let pre = read_bin_at(&dir.join("talker-hidden-prefill-final.bin"));
+    for (t, frame) in golden.iter().enumerate().take(frames) {
+        let h = if t == 0 {
+            pre[pre.len() - 1024..].to_vec()
+        } else {
+            read_bin_at(&dir.join(format!("talker-hidden-step{t}.bin")))
+        };
+        let bytes = std::fs::read(dir.join(format!("cp-stages-f{t:03}.bin"))).expect("stages dump");
+        let cpp: Vec<f32> = bytes
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        let forced: [u32; ACOUSTIC_GROUPS] = frame[1..].try_into().expect("15");
+        l.cp.stage_taps = Some(Vec::new());
+        l.cp.predict_frame(
+            &h,
+            frame[0],
+            &sub_params(),
+            SEED,
+            c0_subseq(t, FRAME_CODES),
+            Some(&forced),
+        )
+        .expect("predict");
+        let taps = l.cp.stage_taps.take().unwrap_or_default();
+        let mut off = 0usize;
+        let mut found = None;
+        for (i, tap) in taps.iter().enumerate() {
+            let n = tap.len();
+            let c = &cpp[off..off + n];
+            off += n;
+            let bad = c.iter().zip(tap).position(|(a, b)| a != b);
+            if let Some(j) = bad {
+                found = Some((i / 10 / 5, i / 10 % 5, NAMES[i % 10], j, c[j], tap[j]));
+                break;
+            }
+        }
+        eprintln!(
+            "[{case}] frame {t}: first differing (pass, layer, stage, idx, cpp, rust) = {found:?}"
+        );
+        assert!(
+            found.is_none(),
+            "{case}: frame {t} predictor stage not bit-exact: {found:?}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs the talker GGUF and a C++ dump dir"]
+fn plain_cp_stage_bisect() {
+    let mut l = load();
+    stage_bisect("plain", "QWEN_CP_DUMP_PLAIN", &mut l, 8);
+}
+
+#[test]
+#[ignore = "needs the talker GGUF and a C++ dump dir"]
+fn clone_jordan_cp_oracle_hidden() {
+    let mut l = load();
+    let prefill = clone_prefill(&l);
+    oracle_hidden_case("clone_jordan", "QWEN_CP_DUMP_CLONE", &mut l, prefill);
+}
+
+#[test]
+#[ignore = "needs the talker GGUF and a C++ dump dir"]
+fn clone_jordan_cp_stage_bisect() {
+    let mut l = load();
+    stage_bisect("clone_jordan", "QWEN_CP_DUMP_CLONE", &mut l, 8);
 }
