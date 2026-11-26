@@ -288,3 +288,25 @@ The content goal is a **large, aligned body of the sources themselves**: every w
 - All loaded lazily so cold start stays fast.
 
 The source verification lives in `docs/CONTENT_SOURCES.md`, as a matrix of works × languages with tiers A/B/C.
+
+### Provenance: every book and every witness explains itself
+
+| Table | Holds |
+| --- | --- |
+| `work_info` | per work: original language(s) (with certainty: attested / scholarly consensus / disputed), composition date range, place, authorship tradition vs critical view, genre, canonical status per tradition, and a short descriptor (≤ 120 words, neutral tone) |
+| `manuscripts` | id, siglum (B, א, A, …), name (Codex Vaticanus, …), language, date (century range), location/shelfmark, contents summary |
+| `witness_sources` | witness × manuscript × unit range, with role (base / filler / collated / variant apparatus). Example: Swete Genesis 1:1–46:28 is base A because B is lacunose |
+| `lineage` | translation graph: witness `derived_from` witness or original, with translator/editor, year, method (translation / revision / critical edition / transcription / modernization). Example: Hebrew original → Greek LXX → Brenton English (1851) → LXXM (machine modernization) |
+| `citations` | **every** provenance field cites a source: edition preface page, standard reference work, or catalogue URL. Uncited fields fail the content build |
+
+**UI**
+
+- An **"About this book"** card with the original language, date, translation chain and status per canon.
+- A **provenance strip** above the reader showing which manuscript(s) the current verse range comes from in the selected witness, with changes marked where the base switches mid-book.
+- A **lineage graph** showing original → versions → translations, so the reader can see "who translated it into what".
+
+**Accuracy**
+
+- Descriptors and provenance are curated data, not generated text. Every row needs a citation.
+- A reviewer pass checks the citations, and a test rejects rows without them.
+- Disputed facts are stored as disputed, with both positions noted.
