@@ -383,3 +383,11 @@ id = "PY5.misc"
 title = "gen_icon.py -> Rust (resvg/tiny-skia) icon generator; port useful python tests to Rust; delete superseded test scripts"
 wave = 7
 status = "todo"
+
+[[task]]
+id = "SEC1.deps-advisories"
+title = "Fix cargo-deny advisories: zip 2.6 -> 9.x (7 advisories: symlink escape, perms, abort) and rusqlite 0.32 -> 0.43 (bundled SQLite CVE-2026-119375); then cargo deny check in CI"
+wave = 6
+status = "todo"
+deps = ["PY2.content-db"]
+accept = "cargo deny check (advisories ok); cargo test --workspace"
