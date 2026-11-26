@@ -1,0 +1,14 @@
+{ "name": "tab_study", "window": [1280, 800], "step_delay_ms": 400,
+  "steps": [
+    { "click": { "label": "Study" } },
+    { "assert": { "path": "active_tab", "equals": "study" } },
+    { "dispatch": { "type": "navigate", "passage": { "version": "NKJV", "book": "John", "chapter": 3, "verse": null } } },
+    { "wait_for": { "path": "chapter", "variant": "ready" }, "timeout_ms": 3000 },
+    { "dispatch": { "type": "toggle_panel", "panel": "interlinear" } },
+    { "assert": { "path": "panels.interlinear", "equals": true } },
+    { "dispatch": { "type": "toggle_panel", "panel": "interlinear" } },
+    { "assert": { "path": "panels.interlinear", "equals": false } },
+    { "dispatch": { "type": "toggle_panel", "panel": "lexicon" } },
+    { "assert": { "path": "panels.lexicon", "equals": true } },
+    { "screenshot": "study_john3" }
+  ] }
