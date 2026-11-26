@@ -71,3 +71,43 @@ fn cli_rejects_missing_source() {
         .unwrap();
     assert!(!out.status.success());
 }
+
+#[test]
+fn cli_pack_content_obb_and_fts_subcommands() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = common::copy_fixture(tmp.path(), "bible.db");
+    let root = tmp.path().join("repo");
+    std::fs::create_dir_all(root.join("data")).unwrap();
+    std::fs::write(root.join("data/voices.json"), "{}").unwrap();
+    let out = tmp.path().join("out");
+    let res = bin()
+        .args(["pack", "content", "--db"])
+        .arg(&db)
+        .args([
+            "--version",
+            "3",
+            "--obb",
+            "--pkg",
+            "com.bytecats.metanoia",
+            "--root",
+        ])
+        .arg(&root)
+        .arg("--out")
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(
+        res.status.success(),
+        "{}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+    assert!(out.join("patch.3.com.bytecats.metanoia.obb").exists());
+
+    let db2 = common::copy_fixture(tmp.path(), "fts.db");
+    let res = bin().args(["fts", "--db"]).arg(&db2).output().unwrap();
+    assert!(
+        res.status.success(),
+        "{}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+}

@@ -34,3 +34,25 @@ pub fn golden_rows(name: &str) -> Vec<VerseRow> {
     });
     rows
 }
+
+/// The tracked real content DB. Tests must only ever read it through a copy.
+pub fn real_db() -> PathBuf {
+    PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../data/bible.db"
+    ))
+}
+
+/// Copies the real `data/bible.db` into `dir` under `name` and returns the copy.
+pub fn copy_real(dir: &std::path::Path, name: &str) -> PathBuf {
+    let dst = dir.join(name);
+    std::fs::copy(real_db(), &dst).unwrap();
+    dst
+}
+
+/// Copies the small fixture DB (Jude + John 3-4, see `golden/db/make_db_goldens.py`).
+pub fn copy_fixture(dir: &std::path::Path, name: &str) -> PathBuf {
+    let dst = dir.join(name);
+    std::fs::copy(fixture("content/bible_fixture.db"), &dst).unwrap();
+    dst
+}

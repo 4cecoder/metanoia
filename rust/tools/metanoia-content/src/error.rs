@@ -22,6 +22,14 @@ pub enum ContentError {
     NoSourceRows { path: String, version: String },
     #[error("source database not found: {0}")]
     SourceNotFound(String),
+    #[error("file not found: {0}")]
+    FileNotFound(String),
+    #[error("json error: {0}")]
+    Serde(#[from] serde_json::Error),
+    #[error("asset pack error: {0}")]
+    Asset(#[from] metanoia_assets::AssetError),
+    #[error("user database error: {0}")]
+    UserDb(#[from] metanoia_db::user::UserDbError),
 }
 
 pub type Result<T> = std::result::Result<T, ContentError>;

@@ -7,6 +7,11 @@
 //! - [`html`] and [`brenton`]: Brenton LXXE importer (`import_brenton_septuagint.py`).
 //! - [`modernize`]: deterministic LXXE -> LXXM moderniser (`modernize_brenton.py`).
 //! - [`db`]: shared SQLite schema and batched writes.
+//! - [`split`], [`user_split`], [`migrate`], [`recover`], [`fts`], [`strongs`]:
+//!   DB-side tools (`split_db.py`, `split_user_data_db.py`,
+//!   `migrate_add_interlinear_source.py`, `recover_missing.py`, plus new FTS and
+//!   strongs normalisation). Goldens: `tests/golden/db/`.
+//! - [`pack`]: versioned content pack (`bible.db` + voices + WAVs) via `metanoia-assets`.
 
 /// Compile a literal regex pattern once. Every pattern in this crate is a
 /// compile-time constant exercised by the test suite, so the failure arm is
@@ -30,11 +35,20 @@ pub(crate) use re;
 
 pub mod brenton;
 pub mod db;
+pub mod dump;
 pub mod error;
+pub mod fts;
 pub mod html;
 pub mod json_book;
+pub mod log;
+pub mod migrate;
 pub mod modernize;
+pub mod pack;
+pub mod recover;
+pub mod split;
+pub mod strongs;
 pub mod summary;
+pub mod user_split;
 pub mod usfm;
 pub mod web;
 

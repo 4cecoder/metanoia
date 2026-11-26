@@ -4,9 +4,14 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
-use metanoia_content::{brenton, modernize, web, ContentError, Summary};
+use metanoia_content::pack::{build_content_pack, verify_pack, ContentPackOptions};
+use metanoia_content::{
+    brenton, fts, migrate, modernize, recover, split, strongs, user_split, web, ContentError,
+    Summary,
+};
+use metanoia_core::canon::Canon;
 
-/// Build Metanoia content shards (WEB, Brenton LXXE, modernised LXXM) in SQLite.
+/// Build Metanoia content (WEB, Brenton LXXE, LXXM) and DB tools (split, FTS, packs).
 #[derive(Debug, Parser)]
 #[command(name = "metanoia-content", version, about)]
 struct Cli {
@@ -23,6 +28,15 @@ struct WebSource {
     /// Directory of per-book JSON files (`Books.json` optional).
     #[arg(long, value_name = "DIR")]
     json_dir: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+enum CanonArg {
+    All,
+    Protestant,
+    Catholic,
+    Orthodox,
+    Ethiopian,
 }
 
 #[derive(Debug, Subcommand)]
@@ -56,6 +70,85 @@ enum Command {
         #[arg(long, default_value = "LXXM")]
         version_out: String,
     },
+    /// Shard the content DB into per-version files plus manifest.json (split_db.py).
+    Split {
+        #[arg(long, default_value = "data/bible.db")]
+        source: PathBuf,
+        #[arg(long, default_value = "data/db")]
+        out: PathBuf,
+        /// Defaults to `<out>/manifest.json`.
+        #[arg(long)]
+        manifest: Option<PathBuf>,
+    },
+    /// Move user tables out of the content DB into library.db (split_user_data_db.py).
+    SplitUser {
+        #[arg(long, default_value = "data/bible.db")]
+        content: PathBuf,
+        #[arg(long, default_value = "data/library.db")]
+        library: PathBuf,
+    },
+    /// Add and backfill interlinear.source (migrate_add_interlinear_source.py). Idempotent.
+    MigrateInterlinearSource {
+        #[arg(long, default_value = "data/bible.db")]
+        db: PathBuf,
+    },
+    /// Report missing books, chapters and verse gaps for a version (DB side only).
+    RecoverMissing {
+        #[arg(long, default_value = "data/bible.db")]
+        db: PathBuf,
+        #[arg(long, default_value = "NKJV")]
+        version: String,
+        #[arg(long, value_enum, default_value = "all")]
+        canon: CanonArg,
+    },
+    /// Build the verses_fts FTS5 index and its triggers.
+    Fts {
+        #[arg(long, default_value = "data/bible.db")]
+        db: PathBuf,
+    },
+    /// Add interlinear.strongs_norm (G/H-prefixed Strong's numbers) for the lexicon join.
+    StrongsNormalize {
+        #[arg(long, default_value = "data/bible.db")]
+        db: PathBuf,
+    },
+    /// Build or verify a versioned asset pack.
+    Pack {
+        #[command(subcommand)]
+        kind: PackCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum PackCommand {
+    /// Content pack: bible.db (+FTS, strongs_norm) + voices.json + WAVs.
+    Content {
+        #[arg(long, value_name = "FILE")]
+        db: PathBuf,
+        #[arg(long)]
+        version: u32,
+        #[arg(long, value_name = "DIR")]
+        out: PathBuf,
+        /// Repo root for relative audio paths.
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+        /// Defaults to `<root>/data/voices.json`.
+        #[arg(long)]
+        voices: Option<PathBuf>,
+        /// Write the Android OBB name (`patch.<ver>.<pkg>.obb`) instead of `content-<ver>.pack`.
+        #[arg(long)]
+        obb: bool,
+        #[arg(long, default_value = "com.bytecats.metanoia")]
+        pkg: String,
+        #[arg(long, default_value = "0.1.0")]
+        min_core: String,
+    },
+    /// Verify every file of a pack against its manifest.
+    Verify {
+        #[arg(long, value_name = "FILE")]
+        pack: PathBuf,
+        #[arg(long, default_value = "0.1.0")]
+        core_version: String,
+    },
 }
 
 fn report(summary: &Summary, db: &Path) {
@@ -74,6 +167,16 @@ fn report(summary: &Summary, db: &Path) {
         summary.version,
         db.display()
     );
+}
+
+fn canon_filter(arg: CanonArg) -> Option<Canon> {
+    match arg {
+        CanonArg::All => None,
+        CanonArg::Protestant => Some(Canon::Protestant),
+        CanonArg::Catholic => Some(Canon::Catholic),
+        CanonArg::Orthodox => Some(Canon::Orthodox),
+        CanonArg::Ethiopian => Some(Canon::Ethiopian),
+    }
 }
 
 fn run(cli: Cli) -> Result<(), ContentError> {
@@ -106,6 +209,73 @@ fn run(cli: Cli) -> Result<(), ContentError> {
                 modernize::modernize_db(&db, source.as_deref(), &version_in, &version_out, &name)?;
             report(&summary, &db);
         }
+        Command::Split {
+            source,
+            out,
+            manifest,
+        } => {
+            let manifest_path = manifest.unwrap_or_else(|| out.join("manifest.json"));
+            let value = split::split_db(&source, &out, &manifest_path)?;
+            if let Some(shards) = value["shards"].as_array() {
+                for s in shards {
+                    println!("  {}: {} bytes", s["file"], s["bytes"]);
+                }
+            }
+            println!("Wrote {}", manifest_path.display());
+        }
+        Command::SplitUser { content, library } => {
+            let log = user_split::split_user_data(&content, &library)?;
+            print!("{}", log.stdout());
+        }
+        Command::MigrateInterlinearSource { db } => {
+            let log = migrate::migrate_interlinear_source(&db)?;
+            print!("{}", log.stdout());
+        }
+        Command::RecoverMissing { db, version, canon } => {
+            let report = recover::recover_missing(&db, &version, canon_filter(canon))?;
+            let text = serde_json::to_string_pretty(&report)?;
+            println!("{text}");
+        }
+        Command::Fts { db } => {
+            let report = fts::build_fts(&db)?;
+            println!("verses_fts: {} rows indexed", report.indexed_rows);
+        }
+        Command::StrongsNormalize { db } => {
+            let report = strongs::normalize_strongs(&db)?;
+            println!(
+                "strongs_norm: {} of {} rows resolved ({} unresolved)",
+                report.resolved, report.rows_with_strongs, report.unresolved
+            );
+        }
+        Command::Pack { kind } => match kind {
+            PackCommand::Content {
+                db,
+                version,
+                out,
+                root,
+                voices,
+                obb,
+                pkg,
+                min_core,
+            } => {
+                let voices = voices.unwrap_or_else(|| root.join("data/voices.json"));
+                let opts = ContentPackOptions {
+                    db,
+                    version,
+                    out_dir: out,
+                    voices,
+                    root,
+                    obb_package: obb.then_some(pkg),
+                    min_core,
+                };
+                let path = build_content_pack(&opts)?;
+                println!("{}", path.display());
+            }
+            PackCommand::Verify { pack, core_version } => {
+                verify_pack(&pack, &core_version)?;
+                println!("ok {}", pack.display());
+            }
+        },
     }
     Ok(())
 }
