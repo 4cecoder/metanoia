@@ -199,7 +199,7 @@ kotlin = [
   "mobile/app/src/main/java/com/bytecats/metanoia/tts/RemoteVoice.kt",
   "mobile/app/src/main/java/com/bytecats/metanoia/tts/TTSManager.kt",
 ]
-rust = ["crates/metanoia-tts"]
+rust = ["engines/metanoia-tts"]
 status = "todo"
 
 [[feature]]
@@ -216,14 +216,14 @@ kotlin = [
   "mobile/app/src/main/java/com/bytecats/metanoia/tts/GGUFReader.kt",
   "mobile/app/src/main/java/com/bytecats/metanoia/tts/BPETokenizer.kt",
 ]
-rust = ["crates/metanoia-tts"]
+rust = ["engines/metanoia-tts"]
 status = "todo"
 
 [[feature]]
 id = "tts.voice_clone"
 title = "Voice cloning lab"
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/VoiceLabScreen.kt"]
-rust = ["crates/metanoia-tts"]
+rust = ["engines/metanoia-tts"]
 status = "todo"
 
 [[feature]]

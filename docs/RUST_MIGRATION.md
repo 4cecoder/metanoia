@@ -150,3 +150,54 @@ status = "ported"                    # todo | porting | ported | verified | zig-
 
 - `dispatch` sends a `metanoia_state::Action` (JSON); `click`/`type` drive real egui widgets by accessibility label (AccessKit); `assert`/`wait_for` evaluate a dotted path into `State` serialized as JSON (serde external tagging: `Job` is `"idle"`, `"loading"`, `{"ready": …}` or `{"failed": "msg"}`; matchers: `equals`, `contains`, `variant` = the enum tag).
 - The desktop app, when given `--script`, prints one JSON line per step to stdout: `{"step":3,"ok":true,"ms":12}` / `{"step":4,"ok":false,"error":"..."}` and a final `{"done":true,"passed":N,"failed":M}`; exit code 0 iff all pass. Screenshots go to `rust/target/mh/screens/<scenario>/<name>.png`.
+
+---
+
+# v2 decisions (2026-11-26, founder direction)
+
+1. **Pure Rust everywhere.** Desktop (macOS/Linux/Windows) is egui + wgpu. Every Zig and Python engine is ported to Rust. The only non-Rust code left is Android-only UI and platform glue (Compose/M3 Kotlin over a thin JNI layer).
+2. **TTS + voice cloning is a 1:1 pure-Rust port of qwentts.cpp** (Qwen3-TTS 12 Hz), *not* an FFI wrapper. qwentts.cpp @ `90efdc60` is the **oracle only**: it's built in a scratch dir to dump golden tensors, and nothing links to it. STT is dropped from scope.
+3. **Python removed.** `tools/tts_server.py`, `mlx_engine.py`, `torch_engine.py`, `tools/metanoia_server/` (gateway) and `tools/bible/*` content tools become Rust: the TTS engine above plus `metanoia-content` (content-pack builder: WEB/Brenton import, DB split, lexicon/interlinear caching, FTS build). `pyproject.toml`/`uv.lock` go away when the parity rows are green.
+4. **Split by volatility, packaged by kind.**
+
+## Volatility tiers (workspace layout)
+
+| Tier | Dir | Crates | Changes when |
+| --- | --- | --- | --- |
+| L0 foundation | `rust/foundation/` | `metanoia-core` (canon, refs, models, stats), `metanoia-assets` (pack format), `metanoia-protocol` (TTS worker + app-control wire types) | almost never |
+| L1 data | `rust/data/` | `metanoia-db` (content + user DB) | schema changes |
+| L1 app | `rust/app/` | `metanoia-state` (reducer), `metanoia-runtime` (effects), `metanoia-control` (control server/client) | features change |
+| L2 adapters | `rust/adapters/` | `metanoia-scrape`, `metanoia-update` | external sites/services change |
+| L3 engines | `rust/engines/` | `metanoia-qwen` (pure-Rust Qwen3-TTS), `metanoia-tts` (engine trait, voices, WAV, chunking, remote) | models/kernels change |
+| L4 apps | `rust/apps/` | `metanoia-desktop` (egui), `metanoia-jni` (Android) | UI changes |
+| tools | `rust/tools/` | `metanoia-harness` (`mh`), `metanoia-content` | dev workflow |
+
+Rule: a crate may only depend on the same or lower tiers. `mh` checks this (todo: `mh deps`).
+
+## Split binaries
+
+| Binary | Crate | Contains | Ships in |
+| --- | --- | --- | --- |
+| `metanoia` | apps/metanoia-desktop | reader UI + runtime, no engine | app bundle (updates often) |
+| `metanoia-tts` | engines/metanoia-qwen (bin) | resident TTS/clone worker, `metanoia-protocol` over stdio | app bundle, separate so engine updates/crashes don't touch the reader |
+| `metanoia-scraper` | adapters/metanoia-scrape (bin) | live interlinear/lexicon fetch companion | app bundle |
+| `mh`, `metanoia-pack`, `metanoia-content` | tools | dev/build only | never shipped |
+| `libmetanoia_jni.so` | apps/metanoia-jni | core+db+state+runtime+qwen for Android | APK (arm64-v8a) |
+
+Payloads are unchanged from the asset-pack table: content pack and models pack are versioned separately from code.
+
+## Pure-Rust Qwen3-TTS port plan
+
+- Tensor layer: **candle** (pure Rust; GGUF + Q8_0 quantized matmul; CPU NEON/AVX and Metal). Model code sits behind a small `Backend` seam so a wgpu/Vulkan backend can be added for Android later without touching model code.
+- Module map, 1:1 with qwentts.cpp `src/`: `bpe` + `utf8` → `prompt` (prompt-builder) → `gguf` (weights) → `kv_cache` → `talker` (talker-forward) → `code_predictor` (MTP head) → `sampling` (Philox PRNG + rep-penalty → temp → top-k → top-p → multinomial) → `audio` (io, resample, mel) → `speaker` (speaker encoder extract/forward, x-vector) → `codec::encode` (seanet encoder, encoder transformer, RVQ encode) → `codec::decode` (RVQ decode, tokenizer transformer, convnext, causal transconv, DAC v2 decoder) → `pipeline` (tts, codec, streaming).
+- Parity oracle: `tools/qwen-oracle/` scripts build qwentts.cpp (CPU, scratch dir, never committed) with a tensor-dump patch and write small goldens (token ids, PRNG streams, per-layer hidden-state slices with hashes, final codes, WAV hashes) to `rust/engines/metanoia-qwen/tests/golden/`. Every Rust module has a golden test: exact on integer paths (tokenizer, PRNG, codes), `max_abs_err` bounded on float paths.
+- Real-model tests are `#[ignore]` and run with `mh test --models` (needs `METANOIA_MODEL_DIR`, which holds the two GGUFs, 1.2 GB).
+
+## App control protocol (agentic + headed E2E)
+
+The desktop app is fully drivable from the CLI so agents can QA it adversarially while the founder watches.
+
+- `metanoia --control <socket>` (default `$TMPDIR/metanoia-<pid>.sock`, also written to `rust/target/mh/app.sock`) runs a newline-delimited JSON server **inside the real headed app**. Commands run on the UI thread between frames.
+- Commands (`metanoia-protocol::control`): `ping`, `state {path?}`, `dispatch {action}`, `click {label}`, `type {label, text}`, `key {key, modifiers}`, `scroll {label?, dy}`, `tree` (AccessKit node dump: role, label, value, bounds, enabled), `find {label|role}`, `wait_for {path, matcher, timeout_ms}`, `screenshot {name}` (PNG via egui viewport screenshot), `resize {w,h}`, `quit`. Every response is `{ok, value?|error, frame, ms}`.
+- `mh app launch [--release]` (headed, prints the socket), `mh app <command> …` for each command above, `mh app tree`, and `mh app repl` for interactive driving. `mh ui` scenarios are just lists of these commands. The `--script` mode replays one through the same handler.
+- **Adversarial QA** (`mh qa`): a scenario generator does random and edge-case action sequences (rapid nav, bounds, empty or huge search, unicode, resize storms, double clicks, kill/restart persistence). It runs headed with an invariant checker (no panic, state JSON valid, UI tree has no overlaps/offscreen primary controls, persisted user data survives restart). Failures are saved as replayable scenarios under `rust/scenarios/regressions/`.

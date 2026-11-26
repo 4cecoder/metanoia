@@ -5,8 +5,8 @@ members = [
     "data/*",       # L1: storage schema + queries
     "app/*",        # L1: state + effect runtime shared by every UI
     "adapters/*",   # L2: external sites/services; changes when they do
-    # "engines/*",  # enabled when the first engine crate lands    # L3: AI engines; own release cadence, heavy
-    # "apps/*",     # enabled when the desktop crate lands       # L4: UIs and FFI (egui desktop, Android JNI)
+    "engines/*",    # L3: AI engines; own release cadence, heavy
+    "apps/*",       # L4: UIs and FFI (egui desktop, Android JNI)
     "tools/*",      # dev/build tooling (mh harness, pack/content builders)
     "crates/*",     # transitional: crates not yet sorted into a tier
 ]
@@ -26,6 +26,9 @@ metanoia-state = { path = "app/metanoia-state" }
 metanoia-runtime = { path = "app/metanoia-runtime" }
 metanoia-scrape = { path = "adapters/metanoia-scrape" }
 metanoia-harness = { path = "tools/metanoia-harness" }
+metanoia-protocol = { path = "foundation/metanoia-protocol" }
+metanoia-qwen = { path = "engines/metanoia-qwen" }
+metanoia-tts = { path = "engines/metanoia-tts" }
 # external
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

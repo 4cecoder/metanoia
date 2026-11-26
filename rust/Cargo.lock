@@ -935,6 +935,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "metanoia-desktop"
+version = "0.1.0"
+
+[[package]]
 name = "metanoia-harness"
 version = "0.1.0"
 dependencies = [
@@ -947,6 +951,14 @@ dependencies = [
  "thiserror",
  "toml",
 ]
+
+[[package]]
+name = "metanoia-protocol"
+version = "0.1.0"
+
+[[package]]
+name = "metanoia-qwen"
+version = "0.1.0"
 
 [[package]]
 name = "metanoia-runtime"
