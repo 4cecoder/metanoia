@@ -14,6 +14,17 @@ use crate::error::{io_err, ContentError, Result};
 pub const MANIFEST_VERSION: u32 = 1;
 
 /// Tables every shard has a slot for, in the Python `all_tables` order.
+/// Personal tables that must never ship inside a content shard. The legacy
+/// Python splitter copied them into every shard (privacy leak); they live in
+/// `user.db` now (see `metanoia_db::user`).
+pub const USER_TABLES: [&str; 5] = [
+    "notes",
+    "highlights",
+    "bookmarks",
+    "lexical_favorites",
+    "vocab_list",
+];
+
 pub const ALL_TABLES: [&str; 7] = [
     "verses",
     "interlinear",
@@ -172,6 +183,9 @@ fn create_shard(source: &Path, out_dir: &Path, shard: &ShardSpec) -> Result<Valu
     }
 
     let conn = Connection::open(&tmp)?;
+    for t in USER_TABLES {
+        conn.execute_batch(&format!("DROP TABLE IF EXISTS {t}"))?;
+    }
     let keep_tables: BTreeSet<&str> = shard.tables.iter().copied().collect();
     match shard.keep_sql {
         Some(keep) => {

@@ -36,6 +36,10 @@ fn split_matches_python_oracle_manifest_schema_counts_and_rows() {
     assert_eq!(got, want, "manifest.json differs from Python oracle");
 
     for (file, shard) in golden["shards"].as_object().unwrap() {
+        // Intentional divergence: the Python splitter leaked user tables (notes,
+        // highlights, ...) into every content shard. Rust drops them, so compare
+        // against the oracle with user tables removed.
+        let shard = &without_user_tables(shard);
         let dumped = dump_db(&out.join(file)).unwrap();
         assert_eq!(&dumped, shard, "shard {file} differs from Python oracle");
     }
@@ -69,4 +73,54 @@ fn split_reports_missing_source() {
         err,
         metanoia_content::ContentError::SourceNotFound(_)
     ));
+}
+
+fn without_user_tables(shard: &Value) -> Value {
+    let mut shard = shard.clone();
+    let user = metanoia_content::split::USER_TABLES;
+    if let Some(tables) = shard["tables"].as_object_mut() {
+        tables.retain(|name, _| !user.contains(&name.as_str()) && name != "sqlite_sequence");
+    }
+    if let Some(schema) = shard["schema"].as_array_mut() {
+        schema.retain(|stmt| {
+            let s = stmt.as_str().unwrap_or_default();
+            // sqlite_sequence only exists for the AUTOINCREMENT user tables.
+            !s.starts_with("CREATE TABLE sqlite_sequence")
+                && !user.iter().any(|t| {
+                    s.starts_with(&format!("CREATE TABLE {t} "))
+                        || s.starts_with(&format!("CREATE TABLE {t}("))
+                        || s.contains(&format!(" ON {t}("))
+                        || s.contains(&format!(" ON {t} ("))
+                })
+        });
+    }
+    shard
+}
+
+#[test]
+fn shards_never_contain_user_data() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = common::copy_fixture(tmp.path(), "source.db");
+    let out = tmp.path().join("db");
+    split_db(&src, &out, &out.join("manifest.json")).unwrap();
+    let mut shards = 0;
+    for entry in std::fs::read_dir(&out).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) != Some("db") {
+            continue;
+        }
+        shards += 1;
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        for t in metanoia_content::split::USER_TABLES {
+            let exists: i64 = conn
+                .query_row(
+                    "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?1",
+                    [t],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(exists, 0, "{} contains user table {t}", path.display());
+        }
+    }
+    assert!(shards > 0, "no shards written");
 }
