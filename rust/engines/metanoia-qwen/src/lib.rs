@@ -5,10 +5,16 @@
 //! - [`bpe`] (`bpe.h`): byte-level BPE tokenizer and pre-tokenizer
 //! - [`gguf`] (`gguf-weights.h`): memory-mapped GGUF access and tensor loading
 //! - [`config`] (`talker-weights.h` and codec readers): hyperparameters
+//! - [`prompt`] (`prompt-builder.h`): talker prompt id sequences
+//! - [`philox`] (`philox.h`): Philox4x32-10 uniform PRNG
+//! - [`sampling`] (`sampling.h`, `sampling-graph.h`): repetition penalty, temperature, top-k, top-p, multinomial
 
 pub mod bpe;
 pub mod config;
 pub mod gguf;
+pub mod philox;
+pub mod prompt;
+pub mod sampling;
 pub mod utf8;
 
 pub use bpe::Tokenizer;
