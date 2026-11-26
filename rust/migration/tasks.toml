@@ -447,3 +447,18 @@ status = "todo"
 deps = ["W6.control-wiring"]
 crate = "metanoia-ui, metanoia-glass, metanoia-desktop"
 accept = "offscreen snapshots of 8 tabs + checklist review; kittest snapshot baselines"
+
+[[task]]
+id = "UC.usecases"
+title = "Real-world use cases U1-U11 (docs/USE_CASES.md) as headed scenarios usecase_*.json + parity rows; all green = finished"
+wave = 8
+status = "todo"
+deps = ["W6.control-wiring", "W7.qwen-pipeline"]
+accept = "cargo mh ui usecase_* all pass headed; timing budgets met"
+
+[[task]]
+id = "SHIP.merge"
+title = "Rebase rust-core on origin/master, full gate, push, one squashed PR, squash-merge to master (founder approved 2026-11-26)"
+wave = 9
+status = "todo"
+deps = ["UC.usecases", "QA1.gap-hunt-loop", "UPG1.rust-deps"]
