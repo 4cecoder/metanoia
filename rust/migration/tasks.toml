@@ -399,3 +399,34 @@ status = "active"
 owner = "W6 wire control + snapshots"
 deps = ["W5.control-server", "W6.desktop-glass-tabs"]
 accept = "cargo mh app launch/ping/click/state/tree/screenshot/quit; screens/offscreen/*.png"
+
+# ---- Upgrades + performance (founder: "upgrade any packages", "really fast") ----
+
+[[task]]
+id = "UPG1.rust-deps"
+title = "Upgrade every Rust dependency to latest (cargo upgrade --incompatible), fix breakage, cargo deny clean"
+wave = 7
+status = "todo"
+deps = ["SEC1.deps-advisories"]
+accept = "cargo outdated shows none; cargo test --workspace; cargo deny check"
+
+[[task]]
+id = "UPG2.android-deps"
+title = "Upgrade Android toolchain: AGP, Kotlin, Compose BOM, androidx, OkHttp, jsoup, test libs in mobile/gradle/libs.versions.toml; compileSdk/targetSdk latest"
+wave = 7
+status = "todo"
+accept = "./gradlew testDebugUnitTest assembleDebug (JDK 21)"
+
+[[task]]
+id = "PERF1.engine"
+title = "Qwen speed: NEON/SIMD q8 kernel (safe std::arch via portable path), Metal backend for talker/codec, streaming decode; target RTF < 0.3 on M-series CPU"
+wave = 8
+status = "todo"
+deps = ["W7.qwen-pipeline"]
+
+[[task]]
+id = "PERF2.app"
+title = "App speed: cold start < 300 ms, chapter switch < 16 ms, search < 50 ms (FTS), idle 0% CPU (no repaint loop), release profile LTO/PGO; mh bench"
+wave = 8
+status = "todo"
+deps = ["W6.control-wiring"]
