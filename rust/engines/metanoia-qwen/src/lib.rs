@@ -55,3 +55,6 @@ pub enum Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+pub mod audio;
+pub mod mel;
+pub mod speaker;
