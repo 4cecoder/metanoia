@@ -34,6 +34,7 @@ macro_rules! re {
 pub(crate) use re;
 
 pub mod brenton;
+pub mod corpus;
 pub mod db;
 pub mod dump;
 pub mod error;
@@ -45,12 +46,14 @@ pub mod migrate;
 pub mod modernize;
 pub mod pack;
 pub mod recover;
+pub mod rp;
 pub mod split;
 pub mod strongs;
 pub mod summary;
 pub mod user_split;
 pub mod usfm;
 pub mod web;
+pub mod witness_usfm;
 
 pub use error::ContentError;
 pub use summary::{BookCount, Summary};

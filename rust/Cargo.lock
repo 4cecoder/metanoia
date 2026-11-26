@@ -2947,6 +2947,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "metanoia-sync"
+version = "0.1.0"
+
+[[package]]
 name = "metanoia-telemetry"
 version = "0.1.0"
 dependencies = [

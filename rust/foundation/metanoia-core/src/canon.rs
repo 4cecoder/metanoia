@@ -51,6 +51,8 @@ pub enum BookSection {
     PaulineEpistles,
     GeneralEpistles,
     Apocalyptic,
+    /// Outside every canon (empty `canons` set).
+    Pseudepigrapha,
 }
 
 impl BookSection {
@@ -81,6 +83,9 @@ const E: Canon = Canon::Ethiopian;
 const UNIVERSAL: &[Canon] = &[P, C, O, E];
 const DEUTERO: &[Canon] = &[C, O, E];
 const ETH_ONLY: &[Canon] = &[E];
+const ORTHODOX_ONLY: &[Canon] = &[O];
+/// Empty canon set: the book is outside every canon (pseudepigrapha).
+const NO_CANON: &[Canon] = &[];
 
 use BookSection as S;
 use Testament as Te;
@@ -123,6 +128,13 @@ const SPECS: &[Spec] = &[
     ("Judith", 16, Te::Old, DEUTERO, T::Septuagint, S::Deuterocanonical, true),
     ("1Maccabees", 16, Te::Old, DEUTERO, T::Septuagint, S::Deuterocanonical, true),
     ("2Maccabees", 15, Te::Old, DEUTERO, T::Septuagint, S::Deuterocanonical, true),
+    // Orthodox-only (LXX/Slavonic appendix books)
+    ("1Esdras", 9, Te::Old, ORTHODOX_ONLY, T::Septuagint, S::Deuterocanonical, true),
+    ("3Maccabees", 7, Te::Old, ORTHODOX_ONLY, T::Septuagint, S::Deuterocanonical, true),
+    ("4Maccabees", 18, Te::Old, ORTHODOX_ONLY, T::Septuagint, S::Deuterocanonical, true),
+    ("PrayerofManasseh", 1, Te::Old, ORTHODOX_ONLY, T::Septuagint, S::Deuterocanonical, true),
+    ("Psalm151", 1, Te::Old, ORTHODOX_ONLY, T::Septuagint, S::Deuterocanonical, true),
+    ("Odes", 14, Te::Old, ORTHODOX_ONLY, T::Septuagint, S::Deuterocanonical, true),
     // Wisdom
     ("Job", 42, Te::Old, UNIVERSAL, T::Masoretic, S::Wisdom, false),
     ("Psalms", 150, Te::Old, UNIVERSAL, T::Masoretic, S::Wisdom, false),
@@ -132,12 +144,16 @@ const SPECS: &[Spec] = &[
     ("Wisdom", 19, Te::Old, DEUTERO, T::Septuagint, S::Wisdom, true),
     ("Sirach", 51, Te::Old, DEUTERO, T::Septuagint, S::Wisdom, true),
     ("Baruch", 5, Te::Old, DEUTERO, T::Septuagint, S::Wisdom, true),
+    ("LetterofJeremiah", 1, Te::Old, DEUTERO, T::Septuagint, S::Wisdom, true),
     // Major prophets
     ("Isaiah", 66, Te::Old, UNIVERSAL, T::Masoretic, S::MajorProphets, false),
     ("Jeremiah", 52, Te::Old, UNIVERSAL, T::Masoretic, S::MajorProphets, false),
     ("Lamentations", 5, Te::Old, UNIVERSAL, T::Masoretic, S::MajorProphets, false),
     ("Ezekiel", 48, Te::Old, UNIVERSAL, T::Masoretic, S::MajorProphets, false),
     ("Daniel", 12, Te::Old, UNIVERSAL, T::Masoretic, S::MajorProphets, false),
+    // Greek Daniel additions (LXX), Catholic/Orthodox
+    ("Susanna", 1, Te::Old, DEUTERO, T::Septuagint, S::MajorProphets, true),
+    ("Bel", 1, Te::Old, DEUTERO, T::Septuagint, S::MajorProphets, true),
     // Minor prophets
     ("Hosea", 14, Te::Old, UNIVERSAL, T::Masoretic, S::MinorProphets, false),
     ("Joel", 3, Te::Old, UNIVERSAL, T::Masoretic, S::MinorProphets, false),
@@ -166,6 +182,18 @@ const SPECS: &[Spec] = &[
     ("2Dominos", 1, Te::Eth, ETH_ONLY, T::Ethiopic, S::EthiopianCanon, false),
     ("Qalementos", 1, Te::Eth, ETH_ONLY, T::Ethiopic, S::EthiopianCanon, false),
     ("Didasqalia", 1, Te::Eth, ETH_ONLY, T::Ethiopic, S::EthiopianCanon, false),
+    // Pseudepigrapha: outside every canon. Chapter counts are the usual
+    // chapter/section divisions of the critical editions; testaments count as chapters.
+    ("PsalmsofSolomon", 18, Te::Old, NO_CANON, T::Septuagint, S::Pseudepigrapha, true),
+    ("4Ezra", 16, Te::Old, NO_CANON, T::Septuagint, S::Pseudepigrapha, true),
+    ("TestamentsofTheTwelvePatriarchs", 12, Te::Old, NO_CANON, T::Septuagint, S::Pseudepigrapha, true),
+    ("2Baruch", 87, Te::Old, NO_CANON, T::Septuagint, S::Pseudepigrapha, true),
+    ("3Baruch", 17, Te::Old, NO_CANON, T::Septuagint, S::Pseudepigrapha, true),
+    ("AscensionofIsaiah", 11, Te::Old, NO_CANON, T::Septuagint, S::Pseudepigrapha, true),
+    ("LifeofAdamandEve", 51, Te::Old, NO_CANON, T::Septuagint, S::Pseudepigrapha, true),
+    ("LetterofAristeas", 1, Te::Old, NO_CANON, T::Septuagint, S::Pseudepigrapha, true),
+    ("ApocalypseofAbraham", 32, Te::Old, NO_CANON, T::Septuagint, S::Pseudepigrapha, true),
+    ("OdesofSolomon", 42, Te::Old, NO_CANON, T::Septuagint, S::Pseudepigrapha, true),
     // New Testament
     ("Matthew", 28, Te::New, UNIVERSAL, T::NewTestament, S::Gospels, false),
     ("Mark", 16, Te::New, UNIVERSAL, T::NewTestament, S::Gospels, false),
@@ -334,7 +362,9 @@ impl BibleBook {
     /// Human-readable canonical status.
     pub fn canonical_status(&self) -> String {
         let c = &self.canons;
-        if c.len() == 1 && c.contains(&Canon::Protestant) {
+        if c.is_empty() {
+            "Pseudepigrapha (outside every canon)".into()
+        } else if c.len() == 1 && c.contains(&Canon::Protestant) {
             "Protestant".into()
         } else if c.len() == 4 {
             "Universal".into()
@@ -357,8 +387,8 @@ impl BibleBook {
 
     /// Display name: "1John" becomes "1 John", "SongofSolomon" becomes "Song of Solomon".
     pub fn display_name(&self) -> String {
-        if self.name == "SongofSolomon" {
-            return "Song of Solomon".into();
+        if let Some((_, spaced)) = SPACED_NAMES.iter().find(|(n, _)| *n == self.name) {
+            return (*spaced).to_string();
         }
         let digits = self.name.chars().take_while(|c| c.is_ascii_digit()).count();
         if digits > 0 && digits < self.name.len() {
@@ -380,6 +410,24 @@ impl BibleBook {
     }
 }
 
+/// Display names for books whose canonical name has no digit prefix to split.
+const SPACED_NAMES: &[(&str, &str)] = &[
+    ("SongofSolomon", "Song of Solomon"),
+    ("PrayerofManasseh", "Prayer of Manasseh"),
+    ("Psalm151", "Psalm 151"),
+    ("LetterofJeremiah", "Letter of Jeremiah"),
+    ("PsalmsofSolomon", "Psalms of Solomon"),
+    (
+        "TestamentsofTheTwelvePatriarchs",
+        "Testaments of the Twelve Patriarchs",
+    ),
+    ("AscensionofIsaiah", "Ascension of Isaiah"),
+    ("LifeofAdamandEve", "Life of Adam and Eve"),
+    ("LetterofAristeas", "Letter of Aristeas"),
+    ("ApocalypseofAbraham", "Apocalypse of Abraham"),
+    ("OdesofSolomon", "Odes of Solomon"),
+];
+
 /// Explicit ordering within each section (Kotlin `BOOK_ORDER_WITHIN_SECTION`).
 fn section_order(section: BookSection) -> &'static [&'static str] {
     match section {
@@ -398,7 +446,18 @@ fn section_order(section: BookSection) -> &'static [&'static str] {
             "Nehemiah",
             "Esther",
         ],
-        S::Deuterocanonical => &["Tobit", "Judith", "1Maccabees", "2Maccabees"],
+        S::Deuterocanonical => &[
+            "Tobit",
+            "Judith",
+            "1Maccabees",
+            "2Maccabees",
+            "1Esdras",
+            "3Maccabees",
+            "4Maccabees",
+            "PrayerofManasseh",
+            "Psalm151",
+            "Odes",
+        ],
         S::Wisdom => &[
             "Job",
             "Psalms",
@@ -408,8 +467,17 @@ fn section_order(section: BookSection) -> &'static [&'static str] {
             "Wisdom",
             "Sirach",
             "Baruch",
+            "LetterofJeremiah",
         ],
-        S::MajorProphets => &["Isaiah", "Jeremiah", "Lamentations", "Ezekiel", "Daniel"],
+        S::MajorProphets => &[
+            "Isaiah",
+            "Jeremiah",
+            "Lamentations",
+            "Ezekiel",
+            "Daniel",
+            "Susanna",
+            "Bel",
+        ],
         S::MinorProphets => &[
             "Hosea",
             "Joel",
@@ -461,6 +529,18 @@ fn section_order(section: BookSection) -> &'static [&'static str] {
             "Hebrews", "James", "1Peter", "2Peter", "1John", "2John", "3John", "Jude",
         ],
         S::Apocalyptic => &["Revelation"],
+        S::Pseudepigrapha => &[
+            "PsalmsofSolomon",
+            "4Ezra",
+            "TestamentsofTheTwelvePatriarchs",
+            "2Baruch",
+            "3Baruch",
+            "AscensionofIsaiah",
+            "LifeofAdamandEve",
+            "LetterofAristeas",
+            "ApocalypseofAbraham",
+            "OdesofSolomon",
+        ],
     }
 }
 

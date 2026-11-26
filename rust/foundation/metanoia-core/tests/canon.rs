@@ -138,7 +138,8 @@ fn catholic_canon_has_more_than_66_and_includes_protestant() {
             b.name
         );
     }
-    assert_eq!(catholic.len(), 73, "Catholic canon is 73 books");
+    // 73 before the deuterocanon additions (Letter of Jeremiah, Susanna, Bel).
+    assert_eq!(catholic.len(), 76, "Catholic canon is 76 books");
 }
 
 #[test]
@@ -360,11 +361,9 @@ fn total_book_count_is_reasonable() {
     let total = books().len();
     assert!(total > 73, "more than Catholic canon");
     assert!(total >= 81, "at least Ethiopian canon");
-    assert!(total < 100);
-    assert_eq!(
-        total, 87,
-        "matches tools/bible_books.json and src/bible_db.zig"
-    );
+    assert!(total < 120);
+    // 87 in tools/bible_books.json plus 19 added books (see `new_books_*` tests).
+    assert_eq!(total, 106);
 }
 
 #[test]
@@ -383,9 +382,13 @@ fn all_books_have_valid_chapter_counts() {
 }
 
 #[test]
-fn all_books_belong_to_at_least_one_canon() {
+fn all_books_belong_to_at_least_one_canon_except_pseudepigrapha() {
     for b in books() {
-        assert!(!b.canons.is_empty(), "{}", b.name);
+        if b.section == BookSection::Pseudepigrapha {
+            assert!(b.canons.is_empty(), "{}", b.name);
+        } else {
+            assert!(!b.canons.is_empty(), "{}", b.name);
+        }
     }
 }
 
@@ -422,7 +425,8 @@ fn matches_tools_bible_books_json() {
     let raw = std::fs::read_to_string(path).expect("tools/bible_books.json");
     let json: serde_json::Value = serde_json::from_str(&raw).unwrap();
     let entries = json.as_array().unwrap();
-    assert_eq!(entries.len(), books().len());
+    // The JSON predates the deuterocanon/pseudepigrapha additions (19 books).
+    assert_eq!(entries.len() + 19, books().len());
     for entry in entries {
         let name = entry["name"].as_str().unwrap();
         let book = find(name);
@@ -521,4 +525,120 @@ fn apocrypha_flag_is_set_for_tobit_not_genesis() {
 fn find_book_is_exact_name_lookup() {
     assert_eq!(find_book("Genesis").map(|b| b.chapters), Some(50));
     assert!(find_book("genesis").is_none());
+}
+
+// ---- Deuterocanon and pseudepigrapha additions -----------------------------
+
+#[test]
+fn new_books_are_present_with_expected_chapter_counts() {
+    let expected = [
+        ("1Esdras", 9),
+        ("3Maccabees", 7),
+        ("4Maccabees", 18),
+        ("PrayerofManasseh", 1),
+        ("Psalm151", 1),
+        ("Odes", 14),
+        ("LetterofJeremiah", 1),
+        ("Susanna", 1),
+        ("Bel", 1),
+        ("PsalmsofSolomon", 18),
+        ("4Ezra", 16),
+        ("TestamentsofTheTwelvePatriarchs", 12),
+        ("2Baruch", 87),
+        ("3Baruch", 17),
+        ("AscensionofIsaiah", 11),
+        ("LifeofAdamandEve", 51),
+        ("LetterofAristeas", 1),
+        ("ApocalypseofAbraham", 32),
+        ("OdesofSolomon", 42),
+    ];
+    for (name, chapters) in expected {
+        assert_eq!(find(name).chapters, chapters, "{name}");
+    }
+}
+
+#[test]
+fn new_orthodox_books_are_in_orthodox_canon_only() {
+    for n in [
+        "1Esdras",
+        "3Maccabees",
+        "4Maccabees",
+        "PrayerofManasseh",
+        "Psalm151",
+        "Odes",
+    ] {
+        let b = find(n);
+        assert_eq!(b.canons, set(&[Canon::Orthodox]), "{n}");
+        assert_eq!(b.section, BookSection::Deuterocanonical, "{n}");
+        assert!(b.is_apocrypha, "{n}");
+    }
+}
+
+#[test]
+fn new_catholic_additions_are_deuterocanonical() {
+    for n in ["LetterofJeremiah", "Susanna", "Bel"] {
+        let b = find(n);
+        assert!(b.is_deuterocanonical(), "{n}");
+        assert!(b.canons.contains(&Canon::Catholic), "{n}");
+        assert!(b.canons.contains(&Canon::Orthodox), "{n}");
+        assert!(!b.canons.contains(&Canon::Protestant), "{n}");
+    }
+    assert_eq!(find("LetterofJeremiah").section, BookSection::Wisdom);
+    assert_eq!(find("Susanna").section, BookSection::MajorProphets);
+}
+
+#[test]
+fn pseudepigrapha_are_outside_every_canon() {
+    let pseud: Vec<&BibleBook> = books()
+        .iter()
+        .filter(|b| b.section == BookSection::Pseudepigrapha)
+        .collect();
+    assert_eq!(pseud.len(), 10);
+    for b in &pseud {
+        assert!(b.canons.is_empty(), "{}", b.name);
+        assert_eq!(
+            b.canonical_status(),
+            "Pseudepigrapha (outside every canon)",
+            "{}",
+            b.name
+        );
+    }
+    // Excluded from every canon preset, including the Ethiopian one.
+    let ethiopian = in_canonical_order_for(books(), &ethiopian_preset());
+    assert!(ethiopian
+        .iter()
+        .all(|b| b.section != BookSection::Pseudepigrapha));
+}
+
+#[test]
+fn enoch_and_jubilees_are_not_duplicated() {
+    // 1 Enoch and Jubilees already exist as Ethiopian-canon rows; no duplicates.
+    assert_eq!(find("Enoch").chapters, 108);
+    assert_eq!(find("Jubilees").chapters, 50);
+    assert!(books().iter().all(|b| b.name != "1Enoch"));
+}
+
+#[test]
+fn display_names_for_multi_word_additions_are_spaced() {
+    assert_eq!(
+        find("PrayerofManasseh").display_name(),
+        "Prayer of Manasseh"
+    );
+    assert_eq!(
+        find("LetterofJeremiah").display_name(),
+        "Letter of Jeremiah"
+    );
+    assert_eq!(find("4Ezra").display_name(), "4 Ezra");
+    assert_eq!(find("1Esdras").display_name(), "1 Esdras");
+    assert_eq!(find("OdesofSolomon").display_name(), "Odes of Solomon");
+    assert_eq!(find("Genesis").display_name(), "Genesis");
+}
+
+#[test]
+fn new_book_names_are_unique_and_abbreviation_targets_still_exist() {
+    let all: BTreeSet<&str> = books().iter().map(|b| b.name.as_str()).collect();
+    assert_eq!(all.len(), books().len());
+    for (_, target) in BIBLE_ABBREVIATIONS {
+        assert!(find_book(target).is_some(), "{target}");
+    }
 }

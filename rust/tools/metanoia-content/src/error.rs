@@ -22,6 +22,8 @@ pub enum ContentError {
     NoSourceRows { path: String, version: String },
     #[error("source database not found: {0}")]
     SourceNotFound(String),
+    #[error("unknown work {0:?} (not in the canon table)")]
+    UnknownWork(String),
     #[error("file not found: {0}")]
     FileNotFound(String),
     #[error("json error: {0}")]

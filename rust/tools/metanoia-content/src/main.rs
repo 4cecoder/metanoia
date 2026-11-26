@@ -5,9 +5,10 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 use metanoia_content::pack::{build_content_pack, verify_pack, ContentPackOptions};
+use metanoia_content::witness_usfm::{self, UsfmSource};
 use metanoia_content::{
-    brenton, fts, migrate, modernize, recover, split, strongs, user_split, web, ContentError,
-    Summary,
+    brenton, corpus, fts, migrate, modernize, recover, rp, split, strongs, user_split, web,
+    ContentError, Summary,
 };
 use metanoia_core::canon::Canon;
 
@@ -111,11 +112,47 @@ enum Command {
         #[arg(long, default_value = "data/bible.db")]
         db: PathBuf,
     },
+    /// Schema v2: import Robinson-Pierpont 2018 (NT, grc, CC0) with tokens into a v2 corpus DB.
+    ImportRp {
+        /// Extracted `editions/rp2018-2023` directory (contains `csv/`).
+        #[arg(long, value_name = "DIR")]
+        src: PathBuf,
+        #[arg(long, value_name = "OUT.db")]
+        db: PathBuf,
+    },
+    /// Schema v2: import an eBible USFM witness (WEB or Brenton) into a v2 corpus DB.
+    ImportUsfmWitness {
+        /// Extracted eBible USFM directory (e.g. unzipped eng-web_usfm.zip).
+        #[arg(long, value_name = "DIR")]
+        usfm_dir: PathBuf,
+        #[arg(long, value_enum)]
+        witness: UsfmWitnessArg,
+        #[arg(long, value_name = "OUT.db")]
+        db: PathBuf,
+    },
+    /// Schema v2: copy only shipping witnesses (open licenses) into a pack DB.
+    CorpusExport {
+        #[arg(long, value_name = "SRC.db")]
+        src: PathBuf,
+        #[arg(long, value_name = "OUT.db")]
+        out: PathBuf,
+    },
+    /// Schema v2: print per-witness counts (books, chapters, verses, tokens).
+    CorpusCounts {
+        #[arg(long, value_name = "DB")]
+        db: PathBuf,
+    },
     /// Build or verify a versioned asset pack.
     Pack {
         #[command(subcommand)]
         kind: PackCommand,
     },
+}
+
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+enum UsfmWitnessArg {
+    Web,
+    Brenton,
 }
 
 #[derive(Debug, Subcommand)]
@@ -246,6 +283,78 @@ fn run(cli: Cli) -> Result<(), ContentError> {
                 "strongs_norm: {} of {} rows resolved ({} unresolved)",
                 report.resolved, report.rows_with_strongs, report.unresolved
             );
+        }
+        Command::ImportRp { src, db } => {
+            let report = rp::import_rp(&src, &db)?;
+            println!(
+                "grc-rp2018: {} books, {} chapters, {} verses, {} tokens -> {}",
+                report.counts.books,
+                report.counts.chapters,
+                report.counts.verses,
+                report.counts.tokens,
+                db.display()
+            );
+            if !report.missing_books.is_empty() {
+                println!("missing books: {}", report.missing_books.join(", "));
+            }
+            println!("verses without tokens: {}", report.verses_without_tokens);
+        }
+        Command::ImportUsfmWitness {
+            usfm_dir,
+            witness,
+            db,
+        } => {
+            let source = match witness {
+                UsfmWitnessArg::Web => UsfmSource::Web,
+                UsfmWitnessArg::Brenton => UsfmSource::Brenton,
+            };
+            let report = witness_usfm::import_usfm_dir(&usfm_dir, &db, source)?;
+            for (work, (chapters, verses)) in &report.per_book {
+                println!("{work}: {chapters} chapters, {verses} verses");
+            }
+            for file in &report.unmapped_files {
+                println!("unmapped {file} -- skipped");
+            }
+            for note in &report.skipped_duplicates {
+                println!("skipped duplicate {note}");
+            }
+            if !report.skipped_psalms.is_empty() {
+                println!(
+                    "skipped MT psalms (ambiguous LXX chapter): {:?}",
+                    report.skipped_psalms
+                );
+            }
+            println!(
+                "{}: {} books, {} chapters, {} verses, {} tokens -> {}",
+                report.counts.witness,
+                report.counts.books,
+                report.counts.chapters,
+                report.counts.verses,
+                report.counts.tokens,
+                db.display()
+            );
+        }
+        Command::CorpusExport { src, out } => {
+            let ids = corpus::export_shipping(&src, &out)?;
+            println!(
+                "exported {} shipping witnesses: {}",
+                ids.len(),
+                ids.join(", ")
+            );
+        }
+        Command::CorpusCounts { db } => {
+            let conn = corpus::open_readonly(&db)?;
+            let mut stmt = conn.prepare("SELECT id FROM witnesses ORDER BY id")?;
+            let ids = stmt
+                .query_map([], |r| r.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            for id in ids {
+                let c = corpus::witness_counts(&conn, &id)?;
+                println!(
+                    "{}: ships={} books={} chapters={} verses={} tokens={}",
+                    c.witness, c.ships, c.books, c.chapters, c.verses, c.tokens
+                );
+            }
         }
         Command::Pack { kind } => match kind {
             PackCommand::Content {
