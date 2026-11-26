@@ -438,3 +438,12 @@ wave = 7
 status = "todo"
 deps = ["W6.control-wiring", "W6.qa-adversarial"]
 accept = "mh all green; mh status: 0 parity rows below 'ported' for in-scope features"
+
+[[task]]
+id = "UI2.sleek-panels"
+title = "Panels v2 per DESIGN_SYSTEM 'Panels v2': crisp glass core, specular edges, bevel-only refraction, depth levels, accent bars, Lucide icons, micro-interactions, grain; snapshot baselines"
+wave = 7
+status = "todo"
+deps = ["W6.control-wiring"]
+crate = "metanoia-ui, metanoia-glass, metanoia-desktop"
+accept = "offscreen snapshots of 8 tabs + checklist review; kittest snapshot baselines"

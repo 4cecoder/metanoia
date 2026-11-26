@@ -64,3 +64,26 @@ Rendered in wgpu through an `egui_wgpu` paint callback that draws the full-windo
 - **Reading column:** a centered card on glass with verse rows ("Verse N" accessible labels). Hovering a row reveals verse actions (highlight, note, copy, interlinear, play from here).
 - **Right inspector (glass, collapsible):** context for the selection (interlinear words, lexicon entry, cross references, notes).
 - **Status pill (bottom):** passage, verse count, narration progress, background job spinner.
+
+## Panels v2: sleek, futuristic, not smoke (founder feedback 2026-11-26)
+
+The fluid is **ambient**. It stays low-contrast and is mostly visible at panel edges and behind the rail. The front-facing panels must read as **crisp precision glass**, not haze.
+
+- **Clear-glass core:** panel interiors get a light blur (radius 6–10 px at 1x) and high transparency, with a faint vertical tint gradient (top `rgba(40,46,72,0.62)` to bottom `rgba(18,20,34,0.70)`). Text sits on a near-solid inner surface for contrast (WCAG AA ≥ 4.5:1 for scripture).
+- **Edges do the work:**
+  - a 1 px **specular top edge**: a linear gradient from `accent` at 0% to transparent at 60%, opacity 0.55
+  - a 1 px hairline border `rgba(200,215,255,0.10)`
+  - a 1 px **inner glow** `rgba(125,207,255,0.08)`, 12 px inset
+  - an outer soft shadow (0 12 32 `rgba(0,0,0,0.45)`) plus a tight contact shadow (0 1 2 `rgba(0,0,0,0.6)`)
+- **Refraction only at the bevel:** lens distortion is confined to a 10–14 px rim band (SDF-based), with ±1 px chromatic split there only. The center is undistorted.
+- **Light sweep:** a slow 45° specular sheen crosses a panel once on focus or hover, over 900 ms. It is disabled under reduce motion.
+- **Depth levels:** rail (z1) < top bar (z2) < reading card (z3) < inspector/popovers (z4). Each level adds +4% tint opacity and a longer shadow.
+- **Accent lines:** the active rail tab gets a 2 px cyan→teal gradient bar with a soft glow (blur 8, opacity 0.35). The focused input gets a 1.5 px accent ring with an outer glow. Selected verses get a left 3 px gold bar, not a full fill.
+- **Typography polish:**
+  - Inter 600 with letter-spacing −0.01em for headings
+  - 11 px uppercase tracking +0.08em for section labels (`fg.muted`)
+  - tabular numerals for verse numbers, set in `fg.muted` at 0.8× size and superscript-aligned
+- **Iconography:** a single-weight 1.5 px stroke line icon set (Lucide, ISC license, rendered from SVG to egui shapes at build time). It replaces the unicode glyphs.
+- **Micro-interactions (≤160 ms):** buttons scale to 0.98 on press, hover lifts the tint by 4%, tab switches cross-fade the content, and the chapter change slides 12 px with fade.
+- **Background:** the deep navy plus fluid dye stays at ≤ 18% luminance contrast, with a subtle 3% film-grain noise to prevent banding.
+- **Acceptance:** offscreen snapshots of all 8 tabs reviewed side by side against this checklist, and a `glass_panels` kittest snapshot diff stored as a baseline.
