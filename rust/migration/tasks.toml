@@ -590,7 +590,7 @@ deps = ["W7.qwen-pipeline", "PERF1.engine", "W9.android"]
 
 [[task]]
 id = "MEDIA.grab"
-title = "adapters/metanoia-media: pure-Rust port of yt-dlp's YouTube audio path (Unlicense) - player JS sig/n-param via boa engine (evaluate rusty_ytdl MIT as base), adaptive audio stream selection, time-range download, direct media URLs; fixture tests on saved player JS; 'cargo mh media smoke' live check; metanoia-grab binary + JNI entry"
+title = "mediagrab: standalone library crate (no metanoia deps, own semver/README/LICENSE MIT-or-Apache, own CLI) - pure-Rust port of yt-dlp YouTube audio path (Unlicense source), boa JS for sig/n-param, stream selection, time-range download, direct media URLs; fixture tests + live smoke; thin adapters/metanoia-media wrapper (clip handoff, cache, JNI)"
 wave = 9
 status = "todo"
 deps = ["W7.qwen-pipeline"]
