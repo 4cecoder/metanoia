@@ -1,13 +1,15 @@
 //! Effect executor. Connects the pure reducer in `metanoia-state` to IO:
 //! the content DB (read-only), the user DB, the settings file and an audio sink.
 //!
-//! `dispatch` reduces an `Action` and runs the returned `Effect`s. Loads, searches
-//! and synthesis run on a small worker pool; their results come back as `Action`s
-//! that `poll` feeds into the store. Settings are persisted synchronously (small
-//! atomic writes, so ordering stays simple).
+//! `dispatch` reduces an `Action` and runs the returned `Effect`s. Content loads,
+//! searches, synthesis and user-data reads run on a small worker pool; their results
+//! come back as `Action`s that `poll` feeds into the store. Settings, the session and
+//! user-data writes are applied synchronously on the calling thread (small atomic
+//! writes, so ordering stays simple).
 
 mod audio;
 mod index;
+mod user_read;
 mod worker;
 
 use std::fmt;
@@ -15,12 +17,13 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use metanoia_db::user::{UserDb, UserDbError};
 use metanoia_db::{ContentDb, DbError};
-use metanoia_state::{Action, Effect, Settings, State, Store};
+use metanoia_state::{Action, Effect, Session, Settings, State, Store};
+use serde::Serialize;
 
 pub use audio::{AudioSink, Emitter, NoopAudio};
 
@@ -63,6 +66,7 @@ pub struct Runtime {
     audio: Arc<dyn AudioSink>,
     in_flight: usize,
     last_error: Option<String>,
+    clipboard: Option<String>,
 }
 
 impl fmt::Debug for Runtime {
@@ -82,7 +86,9 @@ impl Runtime {
         Self::with_audio(paths, Arc::new(NoopAudio))
     }
 
-    /// Like `new`, with a custom TTS backend.
+    /// Like `new`, with a custom TTS backend. When a saved session exists
+    /// (`session.json` beside the settings file), its passage, tab and inspector
+    /// state are restored and the passage is loaded.
     pub fn with_audio(paths: Paths, audio: Arc<dyn AudioSink>) -> Result<Runtime, RuntimeError> {
         let index = {
             let content = ContentDb::open_readonly(&paths.content_db)?;
@@ -90,10 +96,14 @@ impl Runtime {
         };
         let user_db = UserDb::open(&paths.user_db)?;
         let (settings, settings_error) = load_settings(&paths.settings_json);
+        let (session, session_error) = load_session(&session_path(&paths.settings_json));
 
         let mut state = State::default();
         state.tts.voice = settings.selected_voice.clone();
         state.settings = settings;
+        if let Some(session) = &session {
+            session.restore_into(&mut state);
+        }
         let store = Store::new(state, Box::new(index));
 
         let (tx, rx) = crossbeam_channel::unbounded();
@@ -101,9 +111,14 @@ impl Runtime {
             tx,
             waker: WakerSlot::default(),
         };
-        let jobs = worker::spawn_pool(&paths.content_db, audio.clone(), channel.clone())?;
+        let jobs = worker::spawn_pool(
+            &paths.content_db,
+            &paths.user_db,
+            audio.clone(),
+            channel.clone(),
+        )?;
 
-        Ok(Runtime {
+        let mut runtime = Runtime {
             store,
             paths,
             user_db,
@@ -112,8 +127,15 @@ impl Runtime {
             rx,
             audio,
             in_flight: 0,
-            last_error: settings_error,
-        })
+            last_error: settings_error.or(session_error),
+            clipboard: None,
+        };
+        if let Some(session) = session {
+            runtime.dispatch(Action::Navigate {
+                passage: session.passage,
+            });
+        }
+        Ok(runtime)
     }
 
     /// Reduces `action`, then runs the returned effects.
@@ -185,10 +207,16 @@ impl Runtime {
         &self.user_db
     }
 
-    /// Most recent non-fatal problem: a settings write that failed, or an
-    /// unreadable settings file that was replaced by defaults.
+    /// Most recent non-fatal problem: a settings or session write that failed, or an
+    /// unreadable settings or session file that was replaced by defaults.
     pub fn last_error(&self) -> Option<&str> {
         self.last_error.as_deref()
+    }
+
+    /// Text the last `CopyToClipboard` effect asked for, once. The UI shell should
+    /// call this after dispatching and place the text on the system clipboard.
+    pub fn take_clipboard(&mut self) -> Option<String> {
+        self.clipboard.take()
     }
 
     fn handle(&mut self, msg: Msg) {
@@ -210,11 +238,93 @@ impl Runtime {
                 Effect::PauseAudio => self.audio.pause(),
                 Effect::ResumeAudio => self.audio.resume(),
                 Effect::PersistSettings(settings) => {
-                    if let Err(e) = persist_settings(&self.paths.settings_json, &settings) {
+                    if let Err(e) = persist_json(&self.paths.settings_json, &settings) {
                         self.last_error = Some(e.to_string());
                     }
                 }
+                Effect::PersistSession(session) => {
+                    let path = session_path(&self.paths.settings_json);
+                    if let Err(e) = persist_json(&path, &session) {
+                        self.last_error = Some(e.to_string());
+                    }
+                }
+                Effect::LoadAnnotations(passage) => self.spawn(Job::Annotations(passage)),
+                Effect::SetHighlight {
+                    passage,
+                    verses,
+                    color,
+                } => {
+                    let (book, chapter) = (passage.book.as_str(), u32::from(passage.chapter));
+                    let result = verses.iter().try_for_each(|&v| {
+                        self.user_db
+                            .set_highlight(book, chapter, u32::from(v), color.as_deref())
+                    });
+                    self.user_write(result);
+                }
+                Effect::SaveNote {
+                    passage,
+                    verse,
+                    content,
+                } => {
+                    let result = self.user_db.add_note(
+                        &passage.book,
+                        u32::from(passage.chapter),
+                        u32::from(verse),
+                        &content,
+                    );
+                    self.user_write(result.map(|_| ()));
+                }
+                Effect::DeleteNote { id } => {
+                    let result = self.user_db.delete_note(id).map(|_| ());
+                    self.user_write(result);
+                }
+                Effect::ToggleBookmark {
+                    passage,
+                    verse,
+                    bookmark_id,
+                } => {
+                    let result = match bookmark_id {
+                        Some(id) => self.user_db.delete_bookmark(id).map(|_| ()),
+                        None => self
+                            .user_db
+                            .add_bookmark(
+                                &passage.book,
+                                u32::from(passage.chapter),
+                                u32::from(verse),
+                                None,
+                            )
+                            .map(|_| ()),
+                    };
+                    self.user_write(result);
+                }
+                Effect::CopyToClipboard { text } => self.clipboard = Some(text),
+                Effect::LoadStudy { passage, verse } => {
+                    self.spawn(Job::Study { passage, verse });
+                }
+                Effect::LoadLexicon { strongs } => self.spawn(Job::Lexicon { strongs }),
+                Effect::LoadNotes => self.spawn(Job::Notes),
+                Effect::LoadLibrary => self.spawn(Job::Library),
+                Effect::LoadStats => self.spawn(Job::Stats {
+                    now_ms: now_millis(),
+                }),
+                Effect::RecordChapterRead { passage, at_ms } => {
+                    let result = self.user_db.record_chapter_read(
+                        &passage.book,
+                        u32::from(passage.chapter),
+                        at_ms,
+                    );
+                    self.user_write(result);
+                }
             }
+        }
+    }
+
+    /// Reports a failed user-data write through the state, so the UI can show it.
+    fn user_write(&mut self, result: Result<(), UserDbError>) {
+        if let Err(e) = result {
+            self.dispatch(Action::UserDataFailed {
+                error: e.to_string(),
+            });
         }
     }
 
@@ -230,27 +340,45 @@ impl Runtime {
 /// Reads settings, falling back to defaults. The error (if any) is reported
 /// through `Runtime::last_error`; the file is left alone until the next save.
 fn load_settings(path: &Path) -> (Settings, Option<String>) {
-    match fs::read_to_string(path) {
-        Ok(text) => match serde_json::from_str::<Settings>(&text) {
-            Ok(settings) => (settings, None),
-            Err(e) => (
-                Settings::default(),
-                Some(format!(
-                    "{}: unreadable, using defaults: {e}",
-                    path.display()
-                )),
-            ),
-        },
-        Err(e) if e.kind() == io::ErrorKind::NotFound => (Settings::default(), None),
-        Err(e) => (
-            Settings::default(),
-            Some(format!("{}: {e}", path.display())),
-        ),
+    match read_json::<Settings>(path) {
+        Ok(Some(settings)) => (settings, None),
+        Ok(None) => (Settings::default(), None),
+        Err(e) => (Settings::default(), Some(e)),
     }
 }
 
+/// The saved session, `session.json` beside the settings file. Missing means none.
+fn session_path(settings_json: &Path) -> PathBuf {
+    settings_json.with_file_name("session.json")
+}
+
+fn load_session(path: &Path) -> (Option<Session>, Option<String>) {
+    match read_json::<Session>(path) {
+        Ok(session) => (session, None),
+        Err(e) => (None, Some(e)),
+    }
+}
+
+/// `Ok(None)` when the file does not exist; `Err` holds a message for an unreadable file.
+fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>, String> {
+    match fs::read_to_string(path) {
+        Ok(text) => serde_json::from_str::<T>(&text)
+            .map(Some)
+            .map_err(|e| format!("{}: unreadable, using defaults: {e}", path.display())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+fn now_millis() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
 /// Writes JSON to `<path>.json.tmp`, fsyncs, then renames over `path`.
-fn persist_settings(path: &Path, settings: &Settings) -> Result<(), RuntimeError> {
+fn persist_json<T: Serialize>(path: &Path, value: &T) -> Result<(), RuntimeError> {
     let io_err = |source| RuntimeError::Io {
         path: path.to_path_buf(),
         source,
@@ -258,7 +386,7 @@ fn persist_settings(path: &Path, settings: &Settings) -> Result<(), RuntimeError
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent).map_err(io_err)?;
     }
-    let json = serde_json::to_vec_pretty(settings)?;
+    let json = serde_json::to_vec_pretty(value)?;
     let tmp = path.with_extension("json.tmp");
     let mut file = fs::File::create(&tmp).map_err(io_err)?;
     file.write_all(&json).map_err(io_err)?;

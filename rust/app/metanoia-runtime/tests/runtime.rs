@@ -191,8 +191,14 @@ fn poll_reports_state_change_once_results_arrive() {
     });
     assert!(!rt.poll());
     rt.dispatch(navigate("NKJV", "John", 3));
-    rx.recv_timeout(IDLE).expect("waker fired");
-    assert!(rt.poll());
+    // Navigation also loads annotations. An empty annotation load leaves state
+    // unchanged, so wait for the first poll that reports a change.
+    let mut changed = false;
+    while !changed {
+        rx.recv_timeout(IDLE).expect("waker fired");
+        changed = rt.poll();
+    }
+    assert!(rt.run_until_idle(IDLE));
     assert!(!rt.poll());
     assert!(matches!(rt.state().chapter, Job::Ready(_)));
 }

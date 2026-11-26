@@ -1,17 +1,24 @@
 //! Shared app state: one `State`, pure `reduce`, and a `Store` that wraps both.
 //!
 //! UIs send `Action`s and render `State`. `reduce` returns `Effect`s (load,
-//! search, synthesize, persist) which the runtime executes; their results come
-//! back as `Action`s. This crate has no IO and no other metanoia dependencies.
+//! search, synthesize, persist, user-data writes) which the runtime executes; their
+//! results come back as `Action`s. This crate has no IO and no other metanoia
+//! dependencies.
 
 mod action;
 mod model;
 mod reducer;
+mod session;
 mod settings;
 mod store;
 
 pub use action::{Action, Effect};
-pub use model::{Job, Panel, Panels, Passage, SearchHit, State, Tts, TtsStatus, Verse};
-pub use reducer::{reduce, Canon};
-pub use settings::{Settings, SettingsPatch};
+pub use model::{
+    BookCount, BookmarkEntry, ChapterAnnotations, ChapterCount, CrossRefView, HighlightEntry, Job,
+    LexiconView, LibraryData, NoteSummary, Panel, Panels, Passage, ReadingClock, SearchHit, State,
+    StatsSummary, StudyData, StudyWord, Tab, Tts, TtsStatus, Verse,
+};
+pub use reducer::{reduce, Canon, CHAPTER_READ_AFTER_MS};
+pub use session::Session;
+pub use settings::{GlassQuality, Settings, SettingsPatch};
 pub use store::Store;

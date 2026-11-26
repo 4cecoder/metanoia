@@ -4,6 +4,20 @@ mod support;
 use metanoia_state::*;
 use support::*;
 
+/// Effects of a navigation to `passage` from a default (Reader) state.
+fn nav_effects(passage: Passage) -> Vec<Effect> {
+    let session = Session {
+        passage: passage.clone(),
+        active_tab: Tab::Reader,
+        inspector_open: false,
+    };
+    vec![
+        Effect::LoadChapter(passage.clone()),
+        Effect::LoadAnnotations(passage),
+        Effect::PersistSession(session),
+    ]
+}
+
 fn reduce_with(state: &mut State, action: Action) -> Vec<Effect> {
     reduce(state, action, &TestCanon::new())
 }
@@ -73,14 +87,14 @@ fn table_one_case_per_action() {
             Action::Navigate {
                 passage: p("John", 3, Some(16)),
             },
-            vec![Effect::LoadChapter(p("John", 3, Some(16)))],
+            nav_effects(p("John", 3, Some(16))),
             |s| s.passage.verse == Some(16) && s.chapter == Job::Loading && s.selection.is_empty(),
         ),
         (
             "next_chapter inside book",
             default_state,
             Action::NextChapter,
-            vec![Effect::LoadChapter(p("Genesis", 2, None))],
+            nav_effects(p("Genesis", 2, None)),
             |s| s.passage.chapter == 2 && s.passage.book == "Genesis",
         ),
         (
@@ -91,7 +105,7 @@ fn table_one_case_per_action() {
                 s
             },
             Action::PrevChapter,
-            vec![Effect::LoadChapter(p("Genesis", 1, None))],
+            nav_effects(p("Genesis", 1, None)),
             |s| s.passage.chapter == 1,
         ),
         (
@@ -321,7 +335,7 @@ fn next_chapter_at_last_chapter_wraps_to_next_book() {
     let mut s = default_state();
     s.passage = p("Genesis", 50, Some(3));
     let effects = reduce_with(&mut s, Action::NextChapter);
-    assert_eq!(effects, vec![Effect::LoadChapter(p("Exodus", 1, None))]);
+    assert_eq!(effects, nav_effects(p("Exodus", 1, None)));
     assert_eq!(s.passage.book, "Exodus");
     assert_eq!(s.passage.chapter, 1);
     assert_eq!(s.passage.verse, None);
@@ -332,7 +346,7 @@ fn prev_chapter_at_first_chapter_wraps_to_last_chapter_of_prev_book() {
     let mut s = default_state();
     s.passage = p("Exodus", 1, None);
     let effects = reduce_with(&mut s, Action::PrevChapter);
-    assert_eq!(effects, vec![Effect::LoadChapter(p("Genesis", 50, None))]);
+    assert_eq!(effects, nav_effects(p("Genesis", 50, None)));
 }
 
 #[test]

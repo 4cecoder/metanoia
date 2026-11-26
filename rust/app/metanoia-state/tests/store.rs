@@ -13,7 +13,8 @@ fn dispatch_returns_effects_and_updates_state() {
     let effects = store.dispatch(Action::Navigate {
         passage: p("John", 3, None),
     });
-    assert_eq!(effects, vec![Effect::LoadChapter(p("John", 3, None))]);
+    assert_eq!(effects[0], Effect::LoadChapter(p("John", 3, None)));
+    assert!(effects.contains(&Effect::LoadAnnotations(p("John", 3, None))));
     assert_eq!(store.state().passage.book, "John");
 }
 
@@ -47,8 +48,8 @@ fn dispatch_json_applies_action_and_returns_effects_json() {
     let out = store.dispatch_json(r#"{"type":"next_chapter"}"#).unwrap();
     let effects: serde_json::Value = serde_json::from_str(&out).unwrap();
     assert_eq!(
-        effects,
-        serde_json::json!([{"type": "load_chapter", "version": "NKJV", "book": "Genesis", "chapter": 2, "verse": null}])
+        effects[0],
+        serde_json::json!({"type": "load_chapter", "version": "NKJV", "book": "Genesis", "chapter": 2, "verse": null})
     );
     assert_eq!(store.state().passage.chapter, 2);
 }

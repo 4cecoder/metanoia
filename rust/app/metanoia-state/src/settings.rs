@@ -26,6 +26,25 @@ pub struct Settings {
     pub nightly_updates_enabled: bool,
     pub last_update_check_millis: i64,
     pub dismissed_update_sha: String,
+    /// Accent colour as `#RRGGBB`.
+    pub accent_color: String,
+    /// UI scale factor, clamped to 0.8..=1.6.
+    pub ui_scale: f32,
+    pub reduce_motion: bool,
+    pub glass_quality: GlassQuality,
+    /// Translation used when a passage does not name one.
+    pub default_version: String,
+    pub show_verse_numbers: bool,
+}
+
+/// How much the glass panels animate and blur.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GlassQuality {
+    Off,
+    Static,
+    #[default]
+    Fluid,
 }
 
 impl Default for Settings {
@@ -53,6 +72,12 @@ impl Default for Settings {
             nightly_updates_enabled: false,
             last_update_check_millis: 0,
             dismissed_update_sha: String::new(),
+            accent_color: "#22d3ee".to_string(),
+            ui_scale: 1.0,
+            reduce_motion: false,
+            glass_quality: GlassQuality::default(),
+            default_version: "NKJV".to_string(),
+            show_verse_numbers: true,
         }
     }
 }
@@ -83,6 +108,12 @@ pub struct SettingsPatch {
     pub nightly_updates_enabled: Option<bool>,
     pub last_update_check_millis: Option<i64>,
     pub dismissed_update_sha: Option<String>,
+    pub accent_color: Option<String>,
+    pub ui_scale: Option<f32>,
+    pub reduce_motion: Option<bool>,
+    pub glass_quality: Option<GlassQuality>,
+    pub default_version: Option<String>,
+    pub show_verse_numbers: Option<bool>,
 }
 
 impl Settings {
@@ -116,10 +147,17 @@ impl Settings {
             nightly_updates_enabled,
             last_update_check_millis,
             dismissed_update_sha,
+            accent_color,
+            ui_scale,
+            reduce_motion,
+            glass_quality,
+            default_version,
+            show_verse_numbers,
         );
         self.speech_speed = self.speech_speed.clamp(0.5, 2.0);
         self.speech_temperature = self.speech_temperature.clamp(0.1, 1.0);
         self.english_font_size = self.english_font_size.clamp(10, 48);
         self.ancient_font_size = self.ancient_font_size.clamp(10, 48);
+        self.ui_scale = self.ui_scale.clamp(0.8, 1.6);
     }
 }
