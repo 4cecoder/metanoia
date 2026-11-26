@@ -6,6 +6,15 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+metanoia-state = { path = "../metanoia-state" }
+metanoia-db = { path = "../metanoia-db" }
+metanoia-core = { path = "../metanoia-core" }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+crossbeam-channel = "0.5"
+
+[dev-dependencies]
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

@@ -140,13 +140,13 @@ status = "ported"                    # todo | porting | ported | verified | zig-
 { "name": "reader_navigate", "window": [1280, 800], "step_delay_ms": 400,
   "steps": [
     { "dispatch": { "type": "Navigate", "passage": { "version": "NKJV", "book": "John", "chapter": 3, "verse": null } } },
-    { "wait_for": { "path": "chapter.status", "equals": "Ready" }, "timeout_ms": 3000 },
-    { "assert": { "path": "chapter.verses.15.text", "contains": "For God so loved" } },
+    { "wait_for": { "path": "chapter", "variant": "ready" }, "timeout_ms": 3000 },
+    { "assert": { "path": "chapter.ready.15.text", "contains": "For God so loved" } },
     { "click": { "label": "Next chapter" } },
     { "assert": { "path": "passage.chapter", "equals": 4 } },
     { "screenshot": "john4" }
   ] }
 ```
 
-- `dispatch` sends a `metanoia_state::Action` (JSON); `click`/`type` drive real egui widgets by accessibility label (AccessKit); `assert`/`wait_for` evaluate a dotted path into `State` serialized as JSON (`Job` serializes as `{status, value}`).
+- `dispatch` sends a `metanoia_state::Action` (JSON); `click`/`type` drive real egui widgets by accessibility label (AccessKit); `assert`/`wait_for` evaluate a dotted path into `State` serialized as JSON (serde external tagging: `Job` is `"idle"`, `"loading"`, `{"ready": …}` or `{"failed": "msg"}`; matchers: `equals`, `contains`, `variant` = the enum tag).
 - The desktop app, when given `--script`, prints one JSON line per step to stdout: `{"step":3,"ok":true,"ms":12}` / `{"step":4,"ok":false,"error":"..."}` and a final `{"done":true,"passed":N,"failed":M}`; exit code 0 iff all pass. Screenshots go to `rust/target/mh/screens/<scenario>/<name>.png`.
