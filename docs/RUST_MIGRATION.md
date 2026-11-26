@@ -465,3 +465,39 @@ Deferred until the baseline passes its use cases: the Fathers and later layers, 
 - The base is **one continuous Greek Bible**: the LXX (Swete) and the NT (RP2018) in Orthodox order, read as a single text. English (Brenton for the OT, WEB for the NT) is an optional parallel pane.
 - Navigation must be smooth across book boundaries.
 - All data is ingested by one offline pipeline (`cargo mh content sync`). Extracurricular layers are built on top later.
+
+## Voice cloning on Android, native and real-time (founder 2026-11-26)
+
+**Capture**
+
+- Record: Kotlin `AudioRecord`, 24 kHz mono, with a level meter.
+- Import: a local file, or a URL download (from a page the user provides; the user is responsible for the rights to a voice they clone).
+- **Clip editor**: waveform, start/end handles, preview. A Rust `voice::suggest_clip` picks the cleanest 10–20 s span (VAD/energy, SNR estimate, clipping detection). Output is normalized to 24 kHz mono.
+
+**Modes**
+
+- **x-vector only:** no transcript needed. Speaker encoder parity is already proven.
+- **In-context (ICL):** higher quality, with a transcript typed by the user or produced by Android's on-device `SpeechRecognizer` (platform API in Kotlin, no new engine).
+
+**Voices** are stored in `user.db` as WAV clip + embedding + transcript + consent note, and sync like other user data.
+
+**Real-time engine targets** (Pixel 9 Pro XL, Tensor G4 CPU first):
+
+- First audio ≤ 1.5 s, sustained RTF < 1.0 with streaming playback (AudioTrack) while synthesizing the next verse.
+
+**Performance work**
+
+- int8 `sdot`/`i8mm` dot products for the Q8_0 matmul via safe `std::arch` intrinsics behind a portable fallback (NEON on arm64, AVX2 on x86).
+- Batch the 15 code-predictor groups' shared work.
+- Streaming codec decode.
+- KV-cache reuse across verses.
+- Thread pool sized to the big cores.
+- Optional Vulkan compute path later.
+- Measure on device over adb via `mh android attach` with a `bench` control command.
+
+**Gates (in order)**
+
+1. Code predictor ≥ 98% teacher-forced.
+2. Codec SNR ≥ 40 dB.
+3. End-to-end WER/similarity on desktop.
+4. Real-time on the Pixel.

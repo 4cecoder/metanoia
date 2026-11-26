@@ -573,3 +573,17 @@ title = "Smooth navigation: continuous scroll across chapters/books, quick-jump 
 wave = 8
 status = "todo"
 deps = ["APP.v2-corpus"]
+
+[[task]]
+id = "VOICE.capture"
+title = "Voice capture & clip: Rust suggest_clip (VAD/SNR/clipping) + normalize; desktop Voice tab recorder/importer/clip editor; Android Compose recorder (AudioRecord), file/URL import, waveform clip editor, optional SpeechRecognizer transcript; voices in user.db"
+wave = 9
+status = "todo"
+deps = ["W7.qwen-pipeline"]
+
+[[task]]
+id = "VOICE.android-realtime"
+title = "Real-time Qwen clone on Pixel: sdot/i8mm safe-intrinsic q8 kernels, batched code predictor, streaming codec, AudioTrack streaming, big-core pool; bench over adb; first audio <= 1.5 s, RTF < 1.0"
+wave = 9
+status = "todo"
+deps = ["W7.qwen-pipeline", "PERF1.engine", "W9.android"]
