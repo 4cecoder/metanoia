@@ -2,8 +2,10 @@
 
 use egui::{RichText, ScrollArea, Ui};
 use metanoia_state::{Action, Job, Passage, State};
+use metanoia_ui::section_header;
 use metanoia_ui::tokens::space;
-use metanoia_ui::{section_header, set_label};
+
+use super::set_label;
 
 use crate::format::book_display_name;
 

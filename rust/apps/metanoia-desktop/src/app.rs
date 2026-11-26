@@ -10,8 +10,11 @@ use metanoia_ui::glass_panel;
 use metanoia_ui::tokens::{radius, space};
 
 use crate::catalog::Catalog;
+#[cfg(unix)]
+use crate::control::ControlState;
 use crate::glass::GlassPanels;
 use crate::theme;
+use crate::ui_registry::{self, UiNode};
 use crate::views::{self, TABS};
 
 /// Seconds between `Tick` actions (read-time clock and stats refresh).
@@ -27,6 +30,12 @@ pub struct DesktopApp {
     glass_key: Option<(GlassQuality, bool)>,
     glass_error: Option<String>,
     last_tick: Option<Instant>,
+    /// Frames drawn so far (control protocol `frame`).
+    frame: u64,
+    /// Labelled widgets drawn in the last frame.
+    ui_nodes: Vec<UiNode>,
+    #[cfg(unix)]
+    pub(crate) control: ControlState,
 }
 
 impl std::fmt::Debug for DesktopApp {
@@ -68,7 +77,21 @@ impl DesktopApp {
             glass_key: None,
             glass_error: None,
             last_tick: None,
+            frame: 0,
+            ui_nodes: Vec::new(),
+            #[cfg(unix)]
+            control: ControlState::default(),
         }
+    }
+
+    /// Labelled widgets drawn in the last frame, in draw order.
+    pub fn ui_nodes(&self) -> &[UiNode] {
+        &self.ui_nodes
+    }
+
+    /// Frames drawn so far.
+    pub fn frame_number(&self) -> u64 {
+        self.frame
     }
 
     /// Gives the app the wgpu render state. The glass background is built from it on the first frame.
@@ -160,12 +183,20 @@ impl DesktopApp {
     /// Renders the whole window. Collects the user's actions, then dispatches them.
     pub fn show(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
+        self.frame += 1;
+        ui_registry::begin_frame();
         self.sync_glass();
         let settings = self.runtime.state().settings.clone();
         theme::apply(&ctx, &settings);
         ctx.request_repaint_after(TICK);
         if let Some(glass) = self.glass.as_mut() {
             glass.begin_frame(&ctx);
+        } else {
+            // Frosted fallback fill. Painted before the views: the background layer is drawn in
+            // insertion order, so a fill added after them would cover the whole window.
+            let fill = theme::palette(&settings).bg_deep;
+            ctx.layer_painter(LayerId::background())
+                .rect_filled(ctx.content_rect(), 0.0, fill);
         }
 
         let mut actions: Vec<Action> = Vec::new();
@@ -183,6 +214,7 @@ impl DesktopApp {
             }
             central(ui, state, &self.catalog, &mut sink, &mut actions);
         }
+        self.ui_nodes = ui_registry::end_frame();
         for action in actions {
             self.dispatch(action);
         }
@@ -193,13 +225,8 @@ impl DesktopApp {
             }
         }
 
-        match self.glass.as_mut() {
-            Some(glass) => glass.paint_background(&ctx),
-            None => {
-                let fill = theme::palette(&settings).bg_deep;
-                ctx.layer_painter(LayerId::background())
-                    .rect_filled(ctx.content_rect(), 0.0, fill);
-            }
+        if let Some(glass) = self.glass.as_mut() {
+            glass.paint_background(&ctx);
         }
     }
 }
@@ -277,8 +304,15 @@ fn now_millis() -> i64 {
 }
 
 impl eframe::App for DesktopApp {
-    fn logic(&mut self, _ctx: &Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.logic();
+        #[cfg(unix)]
+        self.pump_control(ctx);
+    }
+
+    #[cfg(unix)]
+    fn raw_input_hook(&mut self, _ctx: &Context, raw_input: &mut egui::RawInput) {
+        self.apply_control_input(raw_input);
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {

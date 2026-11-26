@@ -2,10 +2,13 @@
 
 pub mod app;
 pub mod catalog;
+#[cfg(unix)]
+pub mod control;
 pub mod format;
 pub mod glass;
 pub mod paths;
 pub mod theme;
+pub mod ui_registry;
 pub mod views;
 
 pub use app::DesktopApp;

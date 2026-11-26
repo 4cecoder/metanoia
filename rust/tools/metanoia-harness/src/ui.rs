@@ -13,7 +13,7 @@ use crate::scenario::{Scenario, StepKind};
 use crate::{HarnessError, Result};
 
 /// Default app binary, relative to the rust workspace root.
-pub const DEFAULT_APP: &str = "target/debug/metanoia-desktop";
+pub const DEFAULT_APP: &str = "target/debug/metanoia";
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {

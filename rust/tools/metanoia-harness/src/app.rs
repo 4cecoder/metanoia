@@ -17,7 +17,7 @@ use crate::ui::DEFAULT_APP;
 use crate::{HarnessError, Result};
 
 /// Release build of the desktop app, relative to the rust workspace root.
-pub const RELEASE_APP: &str = "target/release/metanoia-desktop";
+pub const RELEASE_APP: &str = "target/release/metanoia";
 /// Socket used when neither `--socket` nor a launch record is available.
 pub const DEFAULT_SOCKET: &str = "target/mh/app.sock";
 /// Record of the last launch (pid, socket, app path).

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use metanoia_desktop::catalog::Catalog;
-use metanoia_desktop::paths::{default_data_dir, find_content_db, parse_args};
+use metanoia_desktop::paths::{default_data_dir, find_content_db, parse_args, Cli};
 use metanoia_desktop::DesktopApp;
 use metanoia_runtime::{Paths, Runtime};
 
@@ -13,7 +13,9 @@ fn main() -> ExitCode {
         Ok(cli) => cli,
         Err(msg) => {
             eprintln!("metanoia: {msg}");
-            eprintln!("usage: metanoia [--content-db PATH] [--data-dir PATH] [--window WxH]");
+            eprintln!(
+                "usage: metanoia [--content-db PATH] [--data-dir PATH] [--window WxH] [--control PATH] [--screens DIR]"
+            );
             return ExitCode::from(2);
         }
     };
@@ -58,6 +60,14 @@ fn main() -> ExitCode {
         }
     };
 
+    let control_server = match start_control(&cli) {
+        Ok(server) => server,
+        Err(msg) => {
+            eprintln!("metanoia: {msg}");
+            return ExitCode::FAILURE;
+        }
+    };
+
     let (w, h) = cli.window;
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
@@ -74,6 +84,10 @@ fn main() -> ExitCode {
         Box::new(move |cc| {
             let mut app = DesktopApp::new(runtime, catalog, &cc.egui_ctx);
             app.attach_render_state(cc.wgpu_render_state.clone());
+            #[cfg(unix)]
+            if let Some(server) = control_server {
+                app.attach_control(server);
+            }
             Ok(Box::new(app))
         }),
     );
@@ -83,5 +97,31 @@ fn main() -> ExitCode {
             eprintln!("metanoia: window error: {err}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Binds the app-control socket when `--control` is given. The pointer file next to the
+/// socket (`<socket>.json`) holds the socket path, so tools can find a running app.
+#[cfg(unix)]
+fn start_control(cli: &Cli) -> Result<Option<metanoia_control::ControlServer>, String> {
+    let Some(socket) = cli.control.as_ref() else {
+        return Ok(None);
+    };
+    let pointer = PathBuf::from(format!("{}.json", socket.display()));
+    let mut server = metanoia_control::ControlServer::bind_with_pointer(socket, &pointer)
+        .map_err(|e| format!("control socket: {e}"))?;
+    if let Some(dir) = cli.screens.as_ref() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("--screens {}: {e}", dir.display()))?;
+        server.set_screenshot_dir(dir.clone());
+    }
+    Ok(Some(server))
+}
+
+/// The control protocol needs a Unix socket; other platforms refuse the flag.
+#[cfg(not(unix))]
+fn start_control(cli: &Cli) -> Result<Option<()>, String> {
+    match cli.control {
+        Some(_) => Err("--control is only supported on Unix".into()),
+        None => Ok(None),
     }
 }

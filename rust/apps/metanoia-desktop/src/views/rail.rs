@@ -5,8 +5,11 @@ use metanoia_state::{Action, State};
 use metanoia_ui::tokens::{radius, size, space};
 use metanoia_ui::{glass_panel, rail_tab};
 
+use egui::Role;
+
 use super::TABS;
 use crate::glass::GlassPanels;
+use crate::ui_registry::record;
 
 pub fn show(ui: &mut Ui, state: &State, sink: &mut GlassPanels<'_>, actions: &mut Vec<Action>) {
     Panel::left("rail")
@@ -26,7 +29,9 @@ pub fn show(ui: &mut Ui, state: &State, sink: &mut GlassPanels<'_>, actions: &mu
                     );
                     ui.add_space(space::LG);
                     for (tab, label, icon) in TABS {
-                        if rail_tab(ui, icon, label, state.active_tab == tab).clicked() {
+                        let response = rail_tab(ui, icon, label, state.active_tab == tab);
+                        record(&response, Role::Tab, label, None);
+                        if response.clicked() {
                             actions.push(Action::SwitchTab { tab });
                         }
                         ui.add_space(space::XS);

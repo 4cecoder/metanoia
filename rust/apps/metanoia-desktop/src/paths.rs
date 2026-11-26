@@ -8,6 +8,10 @@ pub struct Cli {
     pub content_db: Option<PathBuf>,
     pub data_dir: Option<PathBuf>,
     pub window: (u32, u32),
+    /// Unix socket for the app-control protocol (`--control PATH`).
+    pub control: Option<PathBuf>,
+    /// Directory for control screenshots (`--screens DIR`).
+    pub screens: Option<PathBuf>,
 }
 
 impl Default for Cli {
@@ -16,11 +20,14 @@ impl Default for Cli {
             content_db: None,
             data_dir: None,
             window: (1280, 800),
+            control: None,
+            screens: None,
         }
     }
 }
 
-/// Parses `--content-db PATH`, `--data-dir PATH`, `--window WxH`. Returns a message on bad input.
+/// Parses `--content-db PATH`, `--data-dir PATH`, `--window WxH`, `--control PATH`, `--screens DIR`.
+/// Returns a message on bad input.
 pub fn parse_args<I, S>(args: I) -> Result<Cli, String>
 where
     I: IntoIterator<Item = S>,
@@ -47,6 +54,8 @@ where
             "--content-db" => cli.content_db = Some(PathBuf::from(value("--content-db")?)),
             "--data-dir" => cli.data_dir = Some(PathBuf::from(value("--data-dir")?)),
             "--window" => cli.window = parse_window(&value("--window")?)?,
+            "--control" => cli.control = Some(PathBuf::from(value("--control")?)),
+            "--screens" => cli.screens = Some(PathBuf::from(value("--screens")?)),
             other => return Err(format!("unknown argument: {other}")),
         }
     }

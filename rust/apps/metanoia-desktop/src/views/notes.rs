@@ -2,8 +2,10 @@
 
 use egui::{Button, RichText, ScrollArea, Ui};
 use metanoia_state::{Action, Job, State};
+use metanoia_ui::section_header;
 use metanoia_ui::tokens::{size, space};
-use metanoia_ui::{section_header, set_label};
+
+use super::set_label;
 
 use crate::format::book_display_name;
 

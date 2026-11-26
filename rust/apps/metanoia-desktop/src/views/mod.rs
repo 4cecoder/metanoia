@@ -1,8 +1,10 @@
 //! Rendering only. Views read `State`, and push `Action`s into a buffer that `DesktopApp` dispatches.
 
+use egui::{Response, Role, Ui};
 use metanoia_state::{Action, State, Tab};
+use metanoia_ui::VerseRowResponse;
 
-pub use metanoia_ui::set_label;
+use crate::ui_registry::record;
 
 pub mod inspector;
 pub mod library;
@@ -28,6 +30,60 @@ pub const TABS: [(Tab, &str, &str); 8] = [
     (Tab::Stats, "Stats", "\u{2197}"),
     (Tab::Settings, "Settings", "\u{2022}"),
 ];
+
+/// Labels a widget for accessibility and records it in the control registry.
+pub fn set_label(response: &Response, role: Role, label: &str) {
+    metanoia_ui::set_label(response, role, label);
+    record(response, role, label, None);
+}
+
+/// [`metanoia_ui::segmented`] that also records each option, so control commands can click it.
+pub fn segmented(
+    ui: &mut Ui,
+    group_label: &str,
+    options: &[&str],
+    selected: usize,
+) -> Option<usize> {
+    let mut clicked = None;
+    let group = ui.horizontal(|ui| {
+        for (i, option) in options.iter().enumerate() {
+            let response = metanoia_ui::pill_button(ui, option, i == selected);
+            record(&response, Role::Button, option, None);
+            if response.clicked() {
+                clicked = Some(i);
+            }
+        }
+    });
+    set_label(&group.response, Role::Group, group_label);
+    clicked
+}
+
+/// [`metanoia_ui::stat_tile`] that also records the tile with its value.
+pub fn stat_tile(ui: &mut Ui, label: &str, value: &str, sublabel: &str) -> Response {
+    let response = metanoia_ui::stat_tile(ui, label, value, sublabel);
+    record(&response, Role::Group, label, Some(value));
+    response
+}
+
+/// Records one verse row and its hover actions. Labels match `metanoia_ui::verse_row_styled`.
+pub fn record_verse(r: &VerseRowResponse, n: u16, text: &str) {
+    record(&r.row, Role::ListItem, &format!("Verse {n}"), Some(text));
+    record(
+        &r.highlight,
+        Role::Button,
+        &format!("Highlight verse {n}"),
+        None,
+    );
+    record(&r.note, Role::Button, &format!("Note verse {n}"), None);
+    record(
+        &r.bookmark,
+        Role::Button,
+        &format!("Bookmark verse {n}"),
+        None,
+    );
+    record(&r.copy, Role::Button, &format!("Copy verse {n}"), None);
+    record(&r.study, Role::Button, &format!("Study verse {n}"), None);
+}
 
 /// Makes `verse` the only selected verse. Actions that act on the selection (highlight, bookmark, copy)
 /// use this so they apply to the verse the user hovered.

@@ -2,8 +2,10 @@
 
 use egui::Ui;
 use metanoia_state::{Action, Job, State};
+use metanoia_ui::section_header;
 use metanoia_ui::tokens::{size, space};
-use metanoia_ui::{section_header, stat_tile};
+
+use super::stat_tile;
 
 use crate::format::book_display_name;
 

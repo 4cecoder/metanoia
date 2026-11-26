@@ -3,7 +3,9 @@
 use egui::{Frame, Id, Panel, RichText, Role, ScrollArea, TextEdit, Ui};
 use metanoia_state::{Action, Job, Passage, State};
 use metanoia_ui::tokens::{radius, size, space};
-use metanoia_ui::{glass_panel, section_header, set_label};
+use metanoia_ui::{glass_panel, section_header};
+
+use super::set_label;
 
 use super::note_editor_id;
 use crate::format::book_display_name;

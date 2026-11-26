@@ -2,12 +2,14 @@
 
 use egui::{Button, ComboBox, DragValue, Frame, Key, Panel, Role, TextEdit, Ui};
 use metanoia_state::{Action, Passage, State, Tab};
+use metanoia_ui::glass_panel;
 use metanoia_ui::tokens::{radius, space};
-use metanoia_ui::{glass_panel, set_label};
 
 use crate::catalog::Catalog;
 use crate::format::{book_display_name, chapter_of_label, clamp_chapter};
 use crate::glass::GlassPanels;
+
+use super::set_label;
 
 /// Id of the search field, so the Cmd+K shortcut can focus it.
 pub fn search_id() -> egui::Id {

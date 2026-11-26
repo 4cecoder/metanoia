@@ -57,7 +57,7 @@ fn reader_navigate_converts_to_control_commands() {
     assert_eq!(
         cmds[0],
         Command::Dispatch {
-            action: json!({"type": "Navigate", "passage": {"version": "NKJV", "book": "John", "chapter": 3, "verse": null}}),
+            action: json!({"type": "navigate", "passage": {"version": "NKJV", "book": "John", "chapter": 3, "verse": null}}),
         }
     );
     assert_eq!(

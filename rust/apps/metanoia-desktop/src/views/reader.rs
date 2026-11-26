@@ -5,7 +5,7 @@ use metanoia_state::{Action, Job, State};
 use metanoia_ui::tokens::{highlight_color, size, space};
 use metanoia_ui::{verse_row_styled, VerseStyle};
 
-use super::{note_editor_id, select_only};
+use super::{note_editor_id, record_verse, select_only};
 use crate::format::passage_title;
 
 pub fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
@@ -60,6 +60,7 @@ pub fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                             has_note,
                             bookmarked,
                         );
+                        record_verse(&r, n, &verse.text);
                         if r.row.clicked() {
                             actions.push(Action::SelectVerse { number: n });
                         }

@@ -2,8 +2,10 @@
 
 use egui::{Checkbox, ComboBox, Role, Slider, Ui};
 use metanoia_state::{Action, GlassQuality, SettingsPatch, State};
+use metanoia_ui::section_header;
 use metanoia_ui::tokens::{size, space};
-use metanoia_ui::{section_header, segmented, set_label};
+
+use super::{segmented, set_label};
 
 use crate::theme::{accent_index, ACCENTS};
 
