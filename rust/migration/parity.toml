@@ -1,0 +1,296 @@
+# Feature parity manifest, read by `mh` (crates/metanoia-harness).
+#
+# zig     legacy Zig sources, globs relative to the repo root
+# kotlin  Android sources, globs relative to the repo root
+# rust    Rust sources, globs relative to rust/
+# tests   <crate>::<test target> ("lib" = unit tests, "doc" = doctests)
+# scenarios  names of rust/scenarios/<name>.json
+# status  todo | porting | ported | verified | zig-removed
+#
+# A zig glob belongs to the first feature (in file order) that matches it.
+
+[[feature]]
+id = "reader.chapter"
+title = "Read a chapter"
+zig = ["src/bible_db.zig"]
+kotlin = [
+  "mobile/app/src/main/java/com/bytecats/metanoia/bible/BibleDatabase.kt",
+  "mobile/app/src/main/java/com/bytecats/metanoia/bible/dao/VerseDao.kt",
+]
+rust = ["crates/metanoia-db"]
+tests = ["metanoia-db::content"]
+scenarios = ["reader_navigate"]
+status = "ported"
+
+[[feature]]
+id = "reader.versions"
+title = "Switch Bible versions"
+kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/bible/BibleManager.kt"]
+rust = ["crates/metanoia-db"]
+tests = ["metanoia-db::content"]
+status = "ported"
+
+[[feature]]
+id = "search"
+title = "Search the Bible"
+zig = ["src/ui/components/search.zig"]
+kotlin = [
+  "mobile/app/src/main/java/com/bytecats/metanoia/bible/UniversalBibleSearch.kt",
+  "mobile/app/src/main/java/com/bytecats/metanoia/ui/components/search/UniversalSearchComponents.kt",
+]
+rust = ["crates/metanoia-db"]
+tests = ["metanoia-db::content"]
+status = "ported"
+
+[[feature]]
+id = "canon.books"
+title = "Canon and book metadata"
+kotlin = [
+  "mobile/app/src/main/java/com/bytecats/metanoia/models/BibleBook.kt",
+  "mobile/app/src/main/java/com/bytecats/metanoia/models/BibleConstants.kt",
+  "mobile/app/src/main/java/com/bytecats/metanoia/bible/DeuterocanonRouting.kt",
+]
+rust = ["crates/metanoia-core"]
+tests = ["metanoia-core::canon"]
+status = "ported"
+
+[[feature]]
+id = "reference.parse"
+title = "Parse references like John 3:16"
+kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/models/BibleModels.kt"]
+rust = ["crates/metanoia-core"]
+tests = ["metanoia-core::reference"]
+status = "ported"
+
+[[feature]]
+id = "deeplink"
+title = "Deep links to passages"
+kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/bible/DeepLink.kt"]
+rust = ["crates/metanoia-core"]
+tests = ["metanoia-core::deeplink"]
+status = "ported"
+
+[[feature]]
+id = "reading.stats"
+title = "Reading statistics"
+kotlin = [
+  "mobile/app/src/main/java/com/bytecats/metanoia/bible/ReadingStats.kt",
+  "mobile/app/src/main/java/com/bytecats/metanoia/bible/dao/ReadingAnalyticsDao.kt",
+]
+rust = ["crates/metanoia-core"]
+tests = ["metanoia-core::stats"]
+status = "ported"
+
+[[feature]]
+id = "user.notes"
+title = "Notes on verses"
+kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/bible/dao/NotesDao.kt"]
+rust = ["crates/metanoia-db"]
+tests = ["metanoia-db::user"]
+status = "ported"
+
+[[feature]]
+id = "user.highlights"
+title = "Highlights"
+kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/bible/dao/HighlightsDao.kt"]
+rust = ["crates/metanoia-db"]
+tests = ["metanoia-db::user"]
+status = "ported"
+
+[[feature]]
+id = "user.bookmarks"
+title = "Bookmarks and favorites"
+kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/bible/dao/FavoritesDao.kt"]
+rust = ["crates/metanoia-db"]
+tests = ["metanoia-db::user"]
+status = "ported"
+
+[[feature]]
+id = "user.import_legacy"
+title = "Import legacy user data"
+rust = ["crates/metanoia-db"]
+tests = ["metanoia-db::user"]
+status = "ported"
+
+[[feature]]
+id = "study.interlinear"
+title = "Interlinear study view"
+kotlin = [
+  "mobile/app/src/main/java/com/bytecats/metanoia/bible/dao/InterlinearDao.kt",
+  "mobile/app/src/main/java/com/bytecats/metanoia/ui/components/bible/StudySheet.kt",
+]
+rust = ["crates/metanoia-db"]
+tests = ["metanoia-db::study"]
+status = "ported"
+
+[[feature]]
+id = "study.lexicon"
+title = "Hebrew and Greek lexicon"
+kotlin = [
+  "mobile/app/src/main/java/com/bytecats/metanoia/bible/dao/LexiconDao.kt",
+  "mobile/app/src/main/java/com/bytecats/metanoia/bible/lexicon/HebrewLexiconRepository.kt",
+  "mobile/app/src/main/java/com/bytecats/metanoia/ui/components/bible/LexiconSheet.kt",
+]
+rust = ["crates/metanoia-db"]
+tests = ["metanoia-db::study"]
+status = "ported"
+
+[[feature]]
+id = "assets.packs"
+title = "Content asset packs"
+rust = ["crates/metanoia-assets"]
+tests = ["metanoia-assets::pack"]
+status = "ported"
+
+[[feature]]
+id = "state.reducer"
+title = "App state and reducer"
+zig = ["src/app_state.zig"]
+kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/viewmodel/MainViewModel.kt"]
+rust = ["crates/metanoia-state"]
+tests = [
+  "metanoia-state::reducer",
+  "metanoia-state::serde_roundtrip",
+  "metanoia-state::settings",
+  "metanoia-state::store",
+]
+status = "ported"
+
+# ---- not started / in progress ----
+
+[[feature]]
+id = "scrape.biblehub"
+title = "Scrape BibleHub text"
+zig = ["src/native_scraper.zig"]
+kotlin = [
+  "mobile/app/src/main/java/com/bytecats/metanoia/bible/BibleHubTextScraper.kt",
+  "mobile/app/src/main/java/com/bytecats/metanoia/bible/BibleScraper.kt",
+]
+rust = ["crates/metanoia-scrape"]
+tests = ["metanoia-scrape::biblehub"]
+status = "todo"
+
+[[feature]]
+id = "scrape.gateway"
+title = "Scrape BibleGateway text"
+zig = ["src/scraper_client.zig", "src/scraper_main.zig"]
+kotlin = [
+  "mobile/app/src/main/java/com/bytecats/metanoia/bible/BibleGatewayScraper.kt",
+  "mobile/app/src/main/java/com/bytecats/metanoia/gateway/GatewayClient.kt",
+]
+rust = ["crates/metanoia-scrape"]
+status = "todo"
+
+[[feature]]
+id = "scrape.wikisource"
+title = "Scrape Wikisource apocrypha"
+kotlin = [
+  "mobile/app/src/main/java/com/bytecats/metanoia/bible/WikisourceApocryphaScraper.kt",
+  "mobile/app/src/main/java/com/bytecats/metanoia/bible/WikisourceEnochScraper.kt",
+]
+rust = ["crates/metanoia-scrape"]
+status = "todo"
+
+[[feature]]
+id = "tts.remote"
+title = "Remote TTS voices"
+zig = ["src/tts_client.zig", "src/tts_worker_protocol.zig"]
+kotlin = [
+  "mobile/app/src/main/java/com/bytecats/metanoia/tts/RemoteVoice.kt",
+  "mobile/app/src/main/java/com/bytecats/metanoia/tts/TTSManager.kt",
+]
+rust = ["crates/metanoia-tts"]
+status = "todo"
+
+[[feature]]
+id = "tts.qwen_native"
+title = "Native on-device Qwen TTS"
+zig = [
+  "src/qwen_models.zig",
+  "src/qwen_models_main.zig",
+  "aikit/src/models/qwen3_tts.zig",
+  "aikit/src/capabilities/tts.zig",
+]
+kotlin = [
+  "mobile/app/src/main/java/com/bytecats/metanoia/tts/Qwen3TTSEngine.kt",
+  "mobile/app/src/main/java/com/bytecats/metanoia/tts/GGUFReader.kt",
+  "mobile/app/src/main/java/com/bytecats/metanoia/tts/BPETokenizer.kt",
+]
+rust = ["crates/metanoia-tts"]
+status = "todo"
+
+[[feature]]
+id = "tts.voice_clone"
+title = "Voice cloning lab"
+kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/VoiceLabScreen.kt"]
+rust = ["crates/metanoia-tts"]
+status = "todo"
+
+[[feature]]
+id = "stt"
+title = "Speech to text"
+zig = [
+  "aikit/src/capabilities/stt.zig",
+  "aikit/src/backend/whisper.zig",
+  "aikit/src/models/whisper_stt.zig",
+]
+kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/stt/STTManager.kt"]
+status = "todo"
+
+[[feature]]
+id = "update.checker"
+title = "Check for app updates"
+zig = ["src/services/update_checker.zig"]
+kotlin = [
+  "mobile/app/src/main/java/com/bytecats/metanoia/update/UpdateChecker.kt",
+  "mobile/app/src/main/java/com/bytecats/metanoia/update/ApkInstaller.kt",
+]
+status = "todo"
+
+[[feature]]
+id = "desktop.reader"
+title = "Desktop reader window"
+zig = ["src/ui/components/reader.zig", "src/ui/components/header.zig"]
+kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/BibleScreen.kt"]
+scenarios = ["reader_navigate"]
+status = "todo"
+
+[[feature]]
+id = "desktop.search"
+title = "Desktop search window"
+zig = ["src/kit/components/search_window.zig"]
+status = "todo"
+
+[[feature]]
+id = "desktop.notes"
+title = "Desktop notes"
+kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/CollectionScreen.kt"]
+status = "todo"
+
+[[feature]]
+id = "desktop.interlinear"
+title = "Desktop interlinear view"
+status = "todo"
+
+[[feature]]
+id = "desktop.tts"
+title = "Desktop TTS playback"
+zig = ["src/services/tts_engine.zig"]
+kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/tts/TTSAudioPlayer.kt"]
+status = "todo"
+
+[[feature]]
+id = "desktop.settings"
+title = "Desktop settings"
+zig = ["src/ui/settings_dialog.zig", "src/models/config.zig"]
+kotlin = [
+  "mobile/app/src/main/java/com/bytecats/metanoia/settings/SettingsManager.kt",
+  "mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/settings/*.kt",
+]
+status = "todo"
+
+[[feature]]
+id = "android.jni"
+title = "Android native (JNI) bridge"
+kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/tts/NativeTTSService.kt"]
+status = "todo"

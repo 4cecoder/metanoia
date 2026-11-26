@@ -5,4 +5,5 @@ pub mod biblehub;
 pub mod error;
 pub mod fetch;
 pub mod gateway;
+pub mod routing;
 pub mod wikisource;
