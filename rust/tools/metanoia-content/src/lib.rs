@@ -12,6 +12,9 @@
 //!   `migrate_add_interlinear_source.py`, `recover_missing.py`, plus new FTS and
 //!   strongs normalisation). Goldens: `tests/golden/db/`.
 //! - [`pack`]: versioned content pack (`bible.db` + voices + WAVs) via `metanoia-assets`.
+//! - [`shard`]: volatility-split corpus shards (`core.db`, `witness-<id>.db`, `analysis.db`)
+//!   and the runtime [`shard::ShardSet`] helper; [`index`]: derived FTS/token index;
+//!   [`lexicon`]: Strong's Greek import; [`layer_pack`]: packs by layer with `shards.json`.
 
 /// Compile a literal regex pattern once. Every pattern in this crate is a
 /// compile-time constant exercised by the test suite, so the failure arm is
@@ -40,13 +43,17 @@ pub mod dump;
 pub mod error;
 pub mod fts;
 pub mod html;
+pub mod index;
 pub mod json_book;
+pub mod layer_pack;
+pub mod lexicon;
 pub mod log;
 pub mod migrate;
 pub mod modernize;
 pub mod pack;
 pub mod recover;
 pub mod rp;
+pub mod shard;
 pub mod split;
 pub mod strongs;
 pub mod summary;

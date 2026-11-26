@@ -2930,6 +2930,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "metanoia-insights"
+version = "0.1.0"
+dependencies = [
+ "metanoia-core",
+ "metanoia-telemetry",
+ "proptest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "metanoia-jni"
 version = "0.1.0"
 dependencies = [

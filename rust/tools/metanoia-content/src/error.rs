@@ -26,6 +26,14 @@ pub enum ContentError {
     UnknownWork(String),
     #[error("file not found: {0}")]
     FileNotFound(String),
+    #[error("witness {0:?} is not in the corpus witness registry")]
+    UnknownWitness(String),
+    #[error("witness {0:?} does not ship (its license does not allow redistribution)")]
+    LicenseRefused(String),
+    #[error("shard not found: {0}")]
+    ShardNotFound(String),
+    #[error("invalid shard {path}: {message}")]
+    InvalidShard { path: String, message: String },
     #[error("json error: {0}")]
     Serde(#[from] serde_json::Error),
     #[error("asset pack error: {0}")]

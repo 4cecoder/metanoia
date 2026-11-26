@@ -4,11 +4,13 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
+use metanoia_content::layer_pack::{build_packs, PackOptions};
 use metanoia_content::pack::{build_content_pack, verify_pack, ContentPackOptions};
+use metanoia_content::shard::{self, ShardSet};
 use metanoia_content::witness_usfm::{self, UsfmSource};
 use metanoia_content::{
-    brenton, corpus, fts, migrate, modernize, recover, rp, split, strongs, user_split, web,
-    ContentError, Summary,
+    brenton, corpus, fts, index, lexicon, migrate, modernize, recover, rp, split, strongs,
+    user_split, web, ContentError, Summary,
 };
 use metanoia_core::canon::Canon;
 
@@ -141,6 +143,48 @@ enum Command {
     CorpusCounts {
         #[arg(long, value_name = "DB")]
         db: PathBuf,
+    },
+    /// Volatility shards: core.db, witness-<id>.db per shipping witness, analysis.db, index.db.
+    Shard {
+        #[arg(long, value_name = "CORPUS.db")]
+        corpus: PathBuf,
+        #[arg(long, value_name = "DIR")]
+        out: PathBuf,
+    },
+    /// Import the OpenScriptures Strong's Greek dictionary (CC-BY-SA) as lexicon-strongs-greek.db.
+    ImportLexicon {
+        #[arg(long, value_name = "FILE.js")]
+        strongs_js: PathBuf,
+        #[arg(long, value_name = "DIR")]
+        out: PathBuf,
+    },
+    /// Rebuild index.db in a shards directory from its witness shards.
+    Reindex {
+        #[arg(long, value_name = "DIR")]
+        shards: PathBuf,
+    },
+    /// Group shards into layer packs (content-*, lexicon), each with a shards.json manifest.
+    Packs {
+        #[arg(long, value_name = "DIR")]
+        shards: PathBuf,
+        #[arg(long, value_name = "DIR")]
+        out: PathBuf,
+        #[arg(long)]
+        version: u32,
+        /// Write Android OBB names (`patch.<ver>.<pkg>.<pack>.obb`).
+        #[arg(long)]
+        obb: bool,
+        #[arg(long, default_value = "com.bytecats.metanoia")]
+        pkg: String,
+        #[arg(long, default_value = "0.1.0")]
+        min_core: String,
+    },
+    /// Time a cold open of core plus one witness shard (ShardSet::open_with).
+    OpenShards {
+        #[arg(long, value_name = "DIR")]
+        shards: PathBuf,
+        #[arg(long)]
+        witness: String,
     },
     /// Build or verify a versioned asset pack.
     Pack {
@@ -355,6 +399,68 @@ fn run(cli: Cli) -> Result<(), ContentError> {
                     c.witness, c.ships, c.books, c.chapters, c.verses, c.tokens
                 );
             }
+        }
+        Command::Shard { corpus, out } => {
+            let report = shard::build_shards(&corpus, &out)?;
+            for file in &report.files {
+                println!("{}: {} bytes", file.name, file.bytes);
+            }
+            for id in &report.refused {
+                println!("refused {id} (license does not ship): registry only");
+            }
+        }
+        Command::ImportLexicon { strongs_js, out } => {
+            let report = lexicon::import_strongs_greek(&strongs_js, &out)?;
+            println!("{} entries -> {}", report.entries, report.path.display());
+        }
+        Command::Reindex { shards } => {
+            let report = index::build_index(&shards, &shards.join(shard::INDEX_FILE))?;
+            for w in &report.witnesses {
+                println!("{}: {} fts rows", w.witness, w.fts_rows);
+            }
+            println!(
+                "tokens: {} lemma, {} strongs",
+                report.lemma_rows, report.strongs_rows
+            );
+        }
+        Command::Packs {
+            shards,
+            out,
+            version,
+            obb,
+            pkg,
+            min_core,
+        } => {
+            let opts = PackOptions {
+                shards,
+                out,
+                version,
+                obb_package: obb.then_some(pkg),
+                min_core,
+            };
+            for pack in build_packs(&opts)? {
+                println!(
+                    "{}: {} bytes, {} shards -> {}",
+                    pack.pack_id,
+                    pack.bytes,
+                    pack.manifest.shards.len(),
+                    pack.path.display()
+                );
+            }
+        }
+        Command::OpenShards { shards, witness } => {
+            let start = std::time::Instant::now();
+            let conn = ShardSet::open_with(&shards, &[witness.as_str()])?;
+            let open_ms = start.elapsed().as_secs_f64() * 1000.0;
+            let n: i64 = conn.query_row(
+                &format!(
+                    "SELECT COUNT(*) FROM {}.texts",
+                    shard::witness_alias(&witness)
+                ),
+                [],
+                |r| r.get(0),
+            )?;
+            println!("cold open core + {witness}: {open_ms:.2} ms ({n} texts)");
         }
         Command::Pack { kind } => match kind {
             PackCommand::Content {
