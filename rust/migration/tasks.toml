@@ -347,3 +347,39 @@ title = "Desktop: metanoia-ui kit + glass background + left-rail tabs + control 
 wave = 6
 status = "todo"
 deps = ["W5.state-v2", "W5.control-server", "W5.glass"]
+
+# ---- Python -> Rust (TDD against each script's real output) ----
+
+[[task]]
+id = "PY1.content-import"
+title = "metanoia-content: import_web.py + import_brenton_septuagint.py + modernize_brenton.py (golden: rows produced from the same source files)"
+wave = 6
+status = "todo"
+crate = "metanoia-content"
+
+[[task]]
+id = "PY2.content-db"
+title = "metanoia-content: split_db.py + migrate_add_interlinear_source.py + FTS build + content pack build (via metanoia-assets)"
+wave = 6
+status = "todo"
+deps = ["PY1.content-import"]
+crate = "metanoia-content"
+
+[[task]]
+id = "PY3.content-scrape"
+title = "metanoia-content: lexicon_scraper.py + interlinear_scraper.py + cache_lxx_interlinear.py + scraper.py on metanoia-scrape (fills the empty lexicon)"
+wave = 7
+status = "todo"
+crate = "metanoia-content"
+
+[[task]]
+id = "PY4.gateway-decision"
+title = "Audit tools/metanoia_server routes: port still-needed ones to a tiny Rust server or drop (per GATEWAY_DEPRECATION_REPORT)"
+wave = 7
+status = "todo"
+
+[[task]]
+id = "PY5.misc"
+title = "gen_icon.py -> Rust (resvg/tiny-skia) icon generator; port useful python tests to Rust; delete superseded test scripts"
+wave = 7
+status = "todo"
