@@ -486,7 +486,8 @@ status = "done"
 id = "CONTENT.swete-ocr"
 title = "Swete LXX: own OCR of PD scans + proofreading pipeline + per-book diff vs Brenton verse structure"
 wave = 8
-status = "todo"
+status = "active"
+owner = "Swete LXX OCR pipeline prototype"
 
 [[task]]
 id = "DSS.engine"
@@ -506,8 +507,7 @@ deps = ["CONTENT.tierA"]
 id = "INS1.insights"
 title = "metanoia-insights: insights.db from journal; rings (read/breadth/depth), canon heatmap, layer/language mix, streaks, weekly recap, achievements; Stats tab redesign"
 wave = 8
-status = "active"
-owner = "INS1 insights engine"
+status = "done"
 
 [[task]]
 id = "SYNC1.core"
