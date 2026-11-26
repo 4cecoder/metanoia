@@ -502,3 +502,22 @@ title = "Split content DBs by volatility: core.db, witness-<id>.db, lexicon-<id>
 wave = 8
 status = "todo"
 deps = ["CONTENT.tierA"]
+
+[[task]]
+id = "INS1.insights"
+title = "metanoia-insights: insights.db from journal; rings (read/breadth/depth), canon heatmap, layer/language mix, streaks, weekly recap, achievements; Stats tab redesign"
+wave = 8
+status = "todo"
+
+[[task]]
+id = "SYNC1.core"
+title = "metanoia-sync: op-log + HLC + LWW/add-wins/tombstones + version vectors; convergence property tests; user.db ops table + migration"
+wave = 8
+status = "todo"
+
+[[task]]
+id = "SYNC2.net"
+title = "metanoia-sync-net: pairing (QR/words), Noise XX (snow), mDNS LAN + tailnet discovery, auto background sync, pack transfer; loopback E2E; Mac<->Pixel tailnet E2E"
+wave = 9
+status = "todo"
+deps = ["SYNC1.core"]

@@ -379,3 +379,55 @@ Goal: a high-quality, ever-growing collection that lets a reader **reassemble ho
 
 - **Packs by layer:** `content-orthodox` (layer 1), `content-ethiopian` (2), `content-second-temple` (3), `content-fathers` (4), `content-analysis` (5). Each has its own version and manifest, so a reader can install or update layers independently. On Android these map to Play Asset Delivery packs or OBB patches.
 - The runtime `ATTACH`es shards on demand. Queries span witnesses via the canonical keys, cold start opens only `core.db` + `user.db` (+ the active witnesses), and every shard has a schema version and checksum in the pack manifest.
+
+## Insights: gamified, on-device reading analytics (founder 2026-11-26)
+
+Like a fitness tracker for study, computed **entirely on device** from the local event journal (`metanoia-telemetry`). Nothing leaves the device except through the user's own sync.
+
+- **Separate DB** `insights.db` (volatile, derived, rebuildable from the journal plus `user.db`). Crate: `app/metanoia-insights`.
+- **Daily rings** (user-set goals):
+  - **Read**: minutes of active reading (focus + scroll + dwell, with idle detection).
+  - **Breadth**: distinct works, chapters or layers touched.
+  - **Depth**: study actions (lexicon lookups, interlinear, compare traditions, notes).
+- **"Where you've been dipping"**:
+  - a heatmap over the canon (book × chapter), coloured by time spent
+  - a layer mix (Orthodox / Ethiopian / Second Temple / Fathers)
+  - a language and witness mix (Greek, English, Ge'ez, Syriac, …)
+  - top lemmas studied, and authors read (Fathers)
+- **Over time:** daily, weekly and monthly trends, streaks (with a grace day), personal records, a weekly recap card ("This week you read 3 h 12 m across 14 works; most time in Psalms (LXX); new: Ephrem the Syrian"), and the time-of-day pattern.
+- **Achievements**, earned and never pushy: e.g. "Read all of the Psalter", "First Ge'ez text", "Compared 3 traditions on one verse", "7-day streak", "Read a work from every layer".
+- **Stats tab** redesign: rings at the top, then a week strip, the heatmap, mixes, recap and badges. All charts are drawn natively in egui. Android mirrors this in Compose from the same JSON.
+- **Tests:** pure aggregation functions over synthetic event streams (idle trimming, day boundaries/timezones, DST, streak grace), and rebuild-from-journal equals incremental.
+
+## Sync: one user, many devices, offline-first over LAN / tailnet
+
+No servers and no accounts. Devices that the user **pairs** form a private sync group.
+
+- **Data model:** every user-data change (notes, highlights, bookmarks, reading events, settings, insights goals) is an **operation** in an append-only op-log (`user.db` table `ops`). Each op carries a hybrid logical clock timestamp, device id and op id.
+- **Merge rules:**
+  - Per-record LWW registers keyed by HLC.
+  - Add-wins sets for highlights and bookmarks.
+  - Notes are text values with LWW; a later upgrade can be a text CRDT for concurrent edits.
+  - Deletes are tombstones.
+- Insights derive from the merged events, so they agree across devices.
+- **Crates:**
+  - `app/metanoia-sync` (pure: op-log, HLC, merge, version vectors, anti-entropy; heavily property-tested so any order of delivery converges)
+  - `adapters/metanoia-sync-net` (transports)
+- **Discovery:**
+  - Same Wi-Fi: mDNS/DNS-SD `_metanoia._tcp`.
+  - **Tailnet:** peers are found via the Tailscale local API / MagicDNS names of paired devices, so phone and Mac sync anywhere the tailnet reaches.
+  - Manual `host:port` is the fallback.
+- **Security:**
+  - Pairing is QR code or 6-word code, exchanging static device keys.
+  - Sessions use the **Noise XX** handshake (`snow` crate) with mutual authentication. Only paired device keys are accepted.
+  - All traffic is end-to-end encrypted even on the LAN, and nothing is accepted from unpaired peers.
+- **Behaviour:**
+  - Automatic background sync when a paired peer is reachable (debounced, with backoff).
+  - Version-vector diff, then streaming missing ops.
+  - Shows "Last synced with Pixel 9 · 2 min ago".
+  - Optional sync of content packs device-to-device, so a phone can fetch packs from the Mac over the LAN instead of downloading.
+- **Android:** same Rust crates via JNI, using the NSD API for mDNS (or the Rust mDNS on a WifiManager multicast lock) and a foreground-service-friendly sync window.
+- **Tests:**
+  - Convergence property tests: random op interleavings and partitions.
+  - Two in-process peers over loopback with Noise; tailnet discovery behind a trait with a fake.
+  - Headed E2E: Mac + Pixel over the tailnet, adding a note on one device and seeing it on the other within 5 s.
