@@ -1,14 +1,12 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+//! Foundation-tier protocol shared by the desktop app and its test tooling.
+//!
+//! - [`control`]: app-control wire types (`Request`, `Response`, `Command`,
+//!   `TreeNode`), NDJSON framing, and a blocking Unix-socket `Client`.
+//! - [`scenario`]: UI scenario parsing, dotted-path evaluation and matchers.
+//!   Each scenario step converts to a [`control::Command`].
+//!
+//! This crate depends only on serde, serde_json and thiserror so every tier
+//! can use it. It must not depend on other metanoia crates.
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+pub mod control;
+pub mod scenario;

@@ -1,5 +1,7 @@
 [workspace]
 resolver = "2"
+# script-only dirs (no Cargo.toml) under tier globs
+exclude = ["tools/qwen-oracle"]
 members = [
     "foundation/*", # L0: pure domain + formats; changes rarely
     "data/*",       # L1: storage schema + queries
@@ -26,6 +28,7 @@ metanoia-runtime = { path = "app/metanoia-runtime" }
 metanoia-scrape = { path = "adapters/metanoia-scrape" }
 metanoia-harness = { path = "tools/metanoia-harness" }
 metanoia-protocol = { path = "foundation/metanoia-protocol" }
+metanoia-telemetry = { path = "app/metanoia-telemetry" }
 metanoia-qwen = { path = "engines/metanoia-qwen" }
 metanoia-tts = { path = "engines/metanoia-tts" }
 # external
