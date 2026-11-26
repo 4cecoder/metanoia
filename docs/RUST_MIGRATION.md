@@ -449,3 +449,13 @@ No Zig, Python or legacy Kotlin file is deleted until **all** of these hold for 
 - **Kotlin is the permanent Android UI layer:** Jetpack Compose + Material 3 screens, navigation, theming (mirroring the design tokens), and Android platform glue (audio focus/MediaSession, notifications, the foreground service for sync, NSD/mDNS, Tailscale intents, file pickers, OBB/asset-pack access, permissions).
 - **Thin JNI boundary:** Kotlin ↔ `metanoia-jni` exchanges action JSON and state snapshots/diffs, plus callbacks (waker, audio chunks). There is no business logic in Kotlin.
 - **Only duplicated business logic is removed,** via the legacy removal gate: Kotlin scrapers, `BibleDatabase`/DAOs, `Qwen3TTSEngine`/`BPETokenizer`/`GGUFReader`, and the data logic in `MainViewModel`. Compose screens are **rewired** to `CoreViewModel`, not deleted.
+
+## BASELINE first (founder 2026-11-26)
+
+Ship a solid baseline before expanding:
+
+1. **LXX:** Brenton English (with the deuterocanon) plus Greek from our Swete OCR as it is proofread.
+2. **Greek NT:** RP2018, with WEB English.
+3. The app reading these with Orthodox order, Greek interlinear, the lexicon and a clean UI.
+
+Deferred until the baseline passes its use cases: the Fathers and later layers, the other ancient versions, the DSS, provenance curation, the timeline, LAN/tailnet sync networking, and further UI polish.

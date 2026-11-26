@@ -172,7 +172,8 @@ accept = "mh tasks; mh deps"
 id = "W5.mh-subsystems"
 title = "mh db/scrape/tts/pack/state subcommands (CLI for every layer)"
 wave = 5
-status = "todo"
+status = "blocked"
+note = "deferred until BASELINE ships (founder 2026-11-26)"
 deps = ["W4.protocol"]
 crate = "metanoia-harness"
 accept = "mh db chapter NKJV John 3; mh scrape route Tobit; mh state reduce"
@@ -465,14 +466,16 @@ deps = ["UC.usecases", "QA1.gap-hunt-loop", "UPG1.rust-deps"]
 id = "LIB1.layers"
 title = "Layered library: Orthodox base, Ethiopian canon, Second Temple/Hellenistic, Early Church writers (to AD 1500); authors table, date axis, citations_of_scripture; Library sections + Timeline + 'Who quotes this verse'"
 wave = 8
-status = "todo"
+status = "blocked"
+note = "deferred until BASELINE ships (founder 2026-11-26)"
 deps = ["CONTENT.tierA"]
 
 [[task]]
 id = "LIB2.sources-research-2"
 title = "Verify sources for layers 2-4: Lightfoot Apostolic Fathers (Greek+Eng), Schaff ANF/NPNF (CCEL), Migne PG/PL scans, First1KGreek license, Philo (Yonge), Josephus (Whiston + Niese), Ge'ez Enoch/Jubilees (Dillmann), Meqabyan, Syriac fathers"
 wave = 7
-status = "todo"
+status = "blocked"
+note = "deferred until BASELINE ships (founder 2026-11-26)"
 
 [[task]]
 id = "CONTENT.tierA"
@@ -491,7 +494,8 @@ owner = "Swete LXX OCR pipeline prototype"
 id = "DSS.engine"
 title = "Dead Sea Scrolls engine: scroll/fragment/column/line model, browser UI, LXX parallels, extant/reconstructed tokens, user-side import of NC datasets (local_only)"
 wave = 8
-status = "todo"
+status = "blocked"
+note = "deferred until BASELINE ships (founder 2026-11-26)"
 deps = ["CONTENT.tierA"]
 
 [[task]]
@@ -517,7 +521,8 @@ status = "done"
 id = "SYNC2.net"
 title = "metanoia-sync-net: pairing (QR/words), Noise XX (snow), mDNS LAN + tailnet discovery, auto background sync, pack transfer; loopback E2E; Mac<->Pixel tailnet E2E"
 wave = 9
-status = "todo"
+status = "blocked"
+note = "deferred until BASELINE ships (founder 2026-11-26)"
 deps = ["SYNC1.core"]
 
 [[task]]
@@ -530,7 +535,8 @@ status = "todo"
 id = "UI3.polish"
 title = "Panels v2 follow-ups: light sweep, tab cross-fade, chapter slide (reduce-motion aware), Stats tile overflow, Day-mode shader tint, centered verse block, glass_panels kittest baseline, GPU-glass snapshot path"
 wave = 8
-status = "todo"
+status = "blocked"
+note = "deferred until BASELINE ships (founder 2026-11-26)"
 
 [[task]]
 id = "APP.v2-corpus"
@@ -543,4 +549,13 @@ owner = "APP v2 corpus switch"
 id = "PERF3.pack-size"
 title = "Shrink content packs: zstd-compressed shard entries for non-mmap shards, drop folded-text duplication in index.db (contentless FTS5 / external content), target orthodox pack < 60 MB"
 wave = 8
+status = "blocked"
+note = "deferred until BASELINE ships (founder 2026-11-26)"
+
+[[task]]
+id = "BASELINE"
+title = "BASELINE: app reads LXX (Brenton English + Swete Greek OCR as it lands) and Greek NT (RP2018) + WEB, Orthodox order, Greek interlinear + lexicon, clean UI; everything else deferred"
+wave = 8
 status = "todo"
+deps = ["APP.v2-corpus", "CONTENT.swete-ocr"]
+accept = "U1-U4, U7, U9 use cases pass headed on the baseline corpus"
