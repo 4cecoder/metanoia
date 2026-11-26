@@ -430,3 +430,11 @@ title = "App speed: cold start < 300 ms, chapter switch < 16 ms, search < 50 ms 
 wave = 8
 status = "todo"
 deps = ["W6.control-wiring"]
+
+[[task]]
+id = "QA1.gap-hunt-loop"
+title = "Recurring: run all scenarios + mh qa adversarial runs via mh app; every failure/gap -> regression scenario + TDD fix task; parity rows promoted to 'verified' only with passing headed scenario"
+wave = 7
+status = "todo"
+deps = ["W6.control-wiring", "W6.qa-adversarial"]
+accept = "mh all green; mh status: 0 parity rows below 'ported' for in-scope features"
