@@ -130,8 +130,7 @@ accept = "cargo test -p metanoia-protocol -p metanoia-harness"
 id = "W4.desktop-shell"
 title = "egui/wgpu desktop shell: reader, nav, labels"
 wave = 4
-status = "active"
-owner = "W4 desktop egui shell"
+status = "done"
 crate = "metanoia-desktop"
 accept = "cargo test -p metanoia-desktop && headed launch"
 
@@ -139,16 +138,14 @@ accept = "cargo test -p metanoia-desktop && headed launch"
 id = "W4.qwen-oracle"
 title = "qwentts.cpp oracle + goldens"
 wave = 4
-status = "active"
-owner = "W4 qwen oracle goldens"
+status = "done"
 accept = "goldens byte-identical across two runs"
 
 [[task]]
 id = "W4.qwen-bpe"
 title = "Qwen GGUF loader + BPE tokenizer"
 wave = 4
-status = "active"
-owner = "W4 qwen gguf + BPE tokenizer"
+status = "done"
 crate = "metanoia-qwen"
 accept = "cargo test -p metanoia-qwen -- --include-ignored (token ids == golden)"
 
@@ -158,7 +155,8 @@ accept = "cargo test -p metanoia-qwen -- --include-ignored (token ids == golden)
 id = "W5.control-server"
 title = "Control server inside headed app + mh app * + repl"
 wave = 5
-status = "todo"
+status = "active"
+owner = "W5 control server + mh app CLI"
 deps = ["W4.protocol", "W4.desktop-shell"]
 crate = "metanoia-desktop"
 accept = "mh app launch; mh app click 'Next chapter'; mh app state passage.chapter"
@@ -193,7 +191,7 @@ accept = "every tab reachable by label via mh app click"
 id = "W5.qwen-sampling"
 title = "Philox PRNG + sampling chain"
 wave = 5
-status = "todo"
+status = "done"
 deps = ["W4.qwen-oracle"]
 crate = "metanoia-qwen"
 accept = "PRNG stream == golden"
@@ -211,7 +209,8 @@ accept = "mh qa --headed --minutes 5 produces report + regressions/"
 id = "W6.qwen-talker"
 title = "KV cache + talker forward"
 wave = 6
-status = "todo"
+status = "active"
+owner = "W6 qwen talker forward + KV"
 deps = ["W4.qwen-bpe", "W4.qwen-oracle"]
 crate = "metanoia-qwen"
 
@@ -308,8 +307,7 @@ deps = ["W9.android", "W6.inspect-cmds"]
 id = "W5.glass"
 title = "Liquid glass: GPU stable-fluids Navier-Stokes + refraction/frost glass panels (wgpu callback)"
 wave = 5
-status = "active"
-owner = "W5 liquid glass Navier-Stokes"
+status = "done"
 crate = "metanoia-glass"
 accept = "cargo test -p metanoia-glass; glass_demo headed screenshot"
 
@@ -325,4 +323,27 @@ crate = "metanoia-ui"
 id = "W5.parity-inventory"
 title = "Inventory every user-facing function in GTK (src/ui), Android (ui/screens) and iOS apps -> parity.toml rows + scenarios"
 wave = 5
+status = "done"
+
+[[task]]
+id = "W5.state-v2"
+title = "State+runtime v2: tabs, verse actions, study, notes, library, stats, persistence, settings"
+wave = 5
+status = "active"
+owner = "W5 state+runtime v2 for tabs"
+accept = "cargo test -p metanoia-state -p metanoia-runtime; desktop still builds"
+
+[[task]]
+id = "W5.android-bridge"
+title = "metanoia-jni + Kotlin NativeCore/CoreViewModel/AssetPacks (coded, not shipped)"
+wave = 5
+status = "active"
+owner = "W5 Android JNI + Kotlin bridge"
+accept = "cargo test -p metanoia-jni; cargo ndk check"
+
+[[task]]
+id = "W6.desktop-glass-tabs"
+title = "Desktop: metanoia-ui kit + glass background + left-rail tabs + control server wiring"
+wave = 6
 status = "todo"
+deps = ["W5.state-v2", "W5.control-server", "W5.glass"]
