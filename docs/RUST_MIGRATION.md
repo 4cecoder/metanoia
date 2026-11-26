@@ -502,3 +502,23 @@ Deferred until the baseline passes its use cases: the Fathers and later layers, 
 3. End-to-end WER/similarity on desktop.
 4. Real-time on the Pixel.
 - **Voice sources:** share-sheet / file / direct-media-URL import plus mic recording, decoded in Rust (symphonia: mp3, m4a/aac, ogg/opus, flac, wav). Every cloned voice requires a per-voice consent attestation. A built-in narrator library ships owned voices plus public-domain LibriVox readers. Personal sideloaded use (no Play Store): **Grab from URL** is built in on desktop and Android through **`mediagrab`**, a standalone library (no Metanoia dependencies, own semver, README, license and CLI; lives at `rust/libs/mediagrab` and can move to its own repo/crates.io) wrapped by a thin `adapters/metanoia-media`. It is a pure-Rust port of yt-dlp's YouTube audio path (yt-dlp is Unlicense). It uses the `boa` JS engine to evaluate the player's signature/n functions, downloads only the marked time range, and lives in the most volatile tier (with its own small binary `metanoia-grab`) so YouTube changes only touch that crate. Share-sheet import also works. Per-voice consent is a recorded checkbox.
+
+## Transcription engine: pure Rust, fast (founder 2026-11-26; STT back in scope)
+
+- **Crate:** `engines/metanoia-asr`, the same engine on desktop and Android (JNI). It uses **Whisper** on candle (pure Rust; candle-transformers' Whisper is MIT/Apache) with quantized GGUF weights. The model tier is picked by device:
+  - desktop: `large-v3-turbo` Q5/Q8, or `distil-large-v3`
+  - phone: `base`/`small` Q8, or distil-small
+  - A **Moonshine** (MIT) backend is evaluated as the low-latency phone option.
+- **Features:** transcript plus **word-level timestamps** (DTW over cross-attention, as whisper.cpp does) for the clip editor, VAD-gated chunking, language detection, initial-prompt biasing (e.g. scripture names), and streaming partial results while recording.
+- **Uses:**
+  - auto-transcript for ICL voice cloning (a clip becomes reference text with no typing)
+  - snapping the clip editor to word boundaries
+  - QA of our own TTS: transcribe synthesized narration and score WER against the verse text, which is the "end to end" gate in the Qwen acceptance
+  - voice search ("find where Jesus says…") later
+- **TDD:**
+  - **Oracle** = whisper.cpp / OpenAI Whisper reference transcripts and timestamps on fixtures. Mel features match exactly.
+  - Token-level greedy-decode agreement ≥ 98% on fixtures.
+  - WER on a LibriSpeech test-clean subset (CC-BY 4.0) within +0.5 pt of the reference.
+  - Word timestamps within 60 ms median.
+- **Speed targets:** desktop RTF ≤ 0.05 (Metal) or ≤ 0.15 (CPU); Pixel 9 RTF ≤ 0.5 with base/small Q8 (shares the int8 `sdot` kernels with the TTS perf work).
+- Models ship in the models pack (`main.*.obb` / `models-<ver>.pack`), separate from content.

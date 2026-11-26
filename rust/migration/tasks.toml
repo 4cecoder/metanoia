@@ -594,3 +594,16 @@ title = "mediagrab: standalone library crate (no metanoia deps, own semver/READM
 wave = 9
 status = "todo"
 deps = ["W7.qwen-pipeline"]
+
+[[task]]
+id = "ASR1.engine"
+title = "engines/metanoia-asr: candle Whisper (GGUF quantized), mel exact vs oracle, greedy+beam decode, word timestamps (DTW), VAD chunking, streaming partials; oracle fixtures from whisper.cpp/openai-whisper; WER on LibriSpeech subset; RTF targets"
+wave = 9
+status = "todo"
+
+[[task]]
+id = "ASR2.integrations"
+title = "ASR integrations: auto-transcript in clip editor (desktop + Android), word-snap clip handles, TTS self-QA WER gate in mh, Android JNI + model tiering; Moonshine evaluation"
+wave = 9
+status = "todo"
+deps = ["ASR1.engine", "VOICE.capture"]
