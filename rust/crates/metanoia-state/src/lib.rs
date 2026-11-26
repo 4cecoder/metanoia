@@ -1,14 +1,17 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+//! Shared app state: one `State`, pure `reduce`, and a `Store` that wraps both.
+//!
+//! UIs send `Action`s and render `State`. `reduce` returns `Effect`s (load,
+//! search, synthesize, persist) which the runtime executes; their results come
+//! back as `Action`s. This crate has no IO and no other metanoia dependencies.
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+mod action;
+mod model;
+mod reducer;
+mod settings;
+mod store;
 
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+pub use action::{Action, Effect};
+pub use model::{Job, Panel, Panels, Passage, SearchHit, State, Tts, TtsStatus, Verse};
+pub use reducer::{reduce, Canon};
+pub use settings::{Settings, SettingsPatch};
+pub use store::Store;

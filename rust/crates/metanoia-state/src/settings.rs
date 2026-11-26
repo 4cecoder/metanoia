@@ -1,0 +1,125 @@
+use serde::{Deserialize, Serialize};
+
+/// Mirrors `SettingsManager.kt`. Defaults are identical to the Kotlin getters.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub use_native_tts: bool,
+    pub selected_voice: String,
+    pub speech_speed: f32,
+    pub speech_temperature: f32,
+    pub custom_model_dir: String,
+    pub gateway_ip: String,
+    pub gateway_port: String,
+    pub use_gateway_bible: bool,
+    pub tpu_enabled: bool,
+    pub speak_definitions_on_tap: bool,
+    pub theme_mode: String,
+    pub english_font_size: i32,
+    pub ancient_font_size: i32,
+    pub haptic_feedback_enabled: bool,
+    pub show_ethiopian_canon: bool,
+    pub show_apocrypha: bool,
+    pub ot_text_tradition: String,
+    pub bible_gateway_version: String,
+    pub scraper_user_agent: String,
+    pub nightly_updates_enabled: bool,
+    pub last_update_check_millis: i64,
+    pub dismissed_update_sha: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            use_native_tts: true,
+            selected_voice: "qwen_tts_2b".to_string(),
+            speech_speed: 1.0,
+            speech_temperature: 0.5,
+            custom_model_dir: String::new(),
+            gateway_ip: "192.168.122.2".to_string(),
+            gateway_port: "8000".to_string(),
+            use_gateway_bible: true,
+            tpu_enabled: true,
+            speak_definitions_on_tap: false,
+            theme_mode: "system".to_string(),
+            english_font_size: 20,
+            ancient_font_size: 22,
+            haptic_feedback_enabled: true,
+            show_ethiopian_canon: true,
+            show_apocrypha: true,
+            ot_text_tradition: "septuagint".to_string(),
+            bible_gateway_version: "NKJV".to_string(),
+            scraper_user_agent: "Mozilla/5.0 (Linux; Android 15; Pixel 9 Pro)".to_string(),
+            nightly_updates_enabled: false,
+            last_update_check_millis: 0,
+            dismissed_update_sha: String::new(),
+        }
+    }
+}
+
+/// Partial update: `None` leaves a field untouched.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SettingsPatch {
+    pub use_native_tts: Option<bool>,
+    pub selected_voice: Option<String>,
+    pub speech_speed: Option<f32>,
+    pub speech_temperature: Option<f32>,
+    pub custom_model_dir: Option<String>,
+    pub gateway_ip: Option<String>,
+    pub gateway_port: Option<String>,
+    pub use_gateway_bible: Option<bool>,
+    pub tpu_enabled: Option<bool>,
+    pub speak_definitions_on_tap: Option<bool>,
+    pub theme_mode: Option<String>,
+    pub english_font_size: Option<i32>,
+    pub ancient_font_size: Option<i32>,
+    pub haptic_feedback_enabled: Option<bool>,
+    pub show_ethiopian_canon: Option<bool>,
+    pub show_apocrypha: Option<bool>,
+    pub ot_text_tradition: Option<String>,
+    pub bible_gateway_version: Option<String>,
+    pub scraper_user_agent: Option<String>,
+    pub nightly_updates_enabled: Option<bool>,
+    pub last_update_check_millis: Option<i64>,
+    pub dismissed_update_sha: Option<String>,
+}
+
+impl Settings {
+    /// Applies a patch, clamping ranges exactly as the Kotlin setters do.
+    pub fn apply(&mut self, patch: &SettingsPatch) {
+        macro_rules! set {
+            ($($f:ident),* $(,)?) => {
+                $( if let Some(v) = &patch.$f { self.$f = v.clone(); } )*
+            };
+        }
+        set!(
+            use_native_tts,
+            selected_voice,
+            speech_speed,
+            speech_temperature,
+            custom_model_dir,
+            gateway_ip,
+            gateway_port,
+            use_gateway_bible,
+            tpu_enabled,
+            speak_definitions_on_tap,
+            theme_mode,
+            english_font_size,
+            ancient_font_size,
+            haptic_feedback_enabled,
+            show_ethiopian_canon,
+            show_apocrypha,
+            ot_text_tradition,
+            bible_gateway_version,
+            scraper_user_agent,
+            nightly_updates_enabled,
+            last_update_check_millis,
+            dismissed_update_sha,
+        );
+        self.speech_speed = self.speech_speed.clamp(0.5, 2.0);
+        self.speech_temperature = self.speech_temperature.clamp(0.1, 1.0);
+        self.english_font_size = self.english_font_size.clamp(10, 48);
+        self.ancient_font_size = self.ancient_font_size.clamp(10, 48);
+    }
+}
