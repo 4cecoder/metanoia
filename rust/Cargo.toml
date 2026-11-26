@@ -34,3 +34,7 @@ panic = "warn"
 dbg_macro = "warn"
 todo = "warn"
 print_stdout = "warn"
+
+# Optimize dependencies in dev/test builds (html5ever, rusqlite, wgpu are slow unoptimized).
+[profile.dev.package."*"]
+opt-level = 2

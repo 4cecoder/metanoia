@@ -150,3 +150,6 @@ site/tsconfig.tsbuildinfo
 # for `zig build run-example` to actually run, same reasoning as the main
 # repo's data/*.wav exceptions above.
 !aikit/testdata/tommy.wav
+
+# Rust build output (workspace target dir)
+rust/target/

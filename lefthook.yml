@@ -1,0 +1,20 @@
+# Git hooks for the Rust workspace (rust/). Install once: `lefthook install`.
+# Run manually: `lefthook run pre-commit`. Never bypass with LEFTHOOK=0 or --no-verify.
+
+pre-commit:
+  parallel: true
+  commands:
+    rust-fmt:
+      root: rust/
+      glob: "*.rs"
+      run: cargo fmt --all -- --check
+    rust-clippy:
+      root: rust/
+      glob: "*.rs"
+      run: cargo clippy --workspace --all-targets -- -D warnings
+
+pre-push:
+  commands:
+    rust-test:
+      root: rust/
+      run: cargo test --workspace

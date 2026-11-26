@@ -1,14 +1,8 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+//! Scrapers for Bible study sources. Pure HTML parsing plus a swappable
+//! `Fetcher` so tests run against checked-in fixtures without the network.
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+pub mod biblehub;
+pub mod error;
+pub mod fetch;
+pub mod gateway;
+pub mod wikisource;
