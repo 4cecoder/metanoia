@@ -352,3 +352,42 @@ vision model or a human gets the crop, the box inside it, the OCR reading and th
   a verified verse drops it back to `proofread`.
 - Each correction is independent: rejected ones (stale `from`, bad index, unknown verse, bad reviewer) are listed with
   a reason and the rest apply, in one transaction (`--dry-run` rolls it back).
+
+## 12. Per-book results so far (vol I only, first full assembly, 2026-11-26)
+
+Private QA against grclxx/Brenton; CER is an upper bound (different recension) and is **only meaningful where chapters
+segment correctly**. Vol II and III OCR was still running; this table must be regenerated with
+`swete-assemble` (`report.md`) when all volumes are done.
+
+| Book | Vol | Leaves | Pages | Verses | vs Brenton | Chapters = Brenton | Words | Validator hits | Low-conf words | CER (private) | Identity | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Genesis | 1 | 33-135 | 103 | 1046 | 1531 | 4/50 | 33019 | 82 | 4257 | 99.8% | 29.2% |  |
+| Exodus | 1 | 136-219 | 84 | 755 | 1163 | 3/40 | 24411 | 49 | 2511 | 103.0% | 20.8% |  |
+| Leviticus | 1 | 220-282 | 63 | 486 | 859 | 2/27 | 18409 | 12 | 1787 | 108.9% | 22.1% |  |
+| Numbers | 1 | 283-370 | 88 | 754 | 1288 | 0/36 | 24682 | 80 | 3434 | 106.8% | 18.8% |  |
+| Deuteronomy | 1 | 371-451 | 81 | 581 | 958 | 1/34 | 22729 | 38 | 2571 | 108.7% | 23.9% |  |
+| Joshua | 1 | 452-506 | 55 | 397 | 643 | 2/24 | 14702 | 29 | 1789 | 98.9% | 26.9% | double text: A text below the B text |
+| Judges | 1 | 507-569 | 63 | 453 | 618 | 1/21 | 16175 | 42 | 2219 | 81.0% | 38.6% | double text: A and B texts |
+| Ruth | 1 | 570-576 | 7 | 77 | 85 | 1/4 | 2068 | 0 | 229 | 23.3% | 76.3% |  |
+| 1Samuel | 1 | 577-662 | 86 | 783 | 791 | 3/31 | 27278 | 75 | 3199 | 93.8% | 24.4% |  |
+| Job | 1 | 663-690 | 28 | 249 | 1068 | 0/42 | 9618 | 14 | 964 | 179.5% | 15.7% |  |
+| 1Samuel | 1 | 691-749 | 59 | 414 | 791 | 1/31 | 16795 | 40 | 2055 | 118.5% | 22.6% |  |
+| Obadiah | 1 | 750-754 | 5 | 37 | 21 | 0/1 | 1297 | 1 | 148 | 137.1% | 36.4% |  |
+| 1Samuel | 1 | 755-773 | 19 | 119 | 791 | 0/31 | 5495 | 19 | 929 | 121.6% | 21.3% |  |
+| 2Kings | 1 | 774-838 | 65 | 515 | 719 | 1/25 | 19415 | 59 | 2714 | 98.8% | 21.6% |  |
+| Exodus | 1 | 839-842 | 4 | 10 | 1163 | 0/40 | 1749 | 154 | 1193 | 656.2% | 22.2% |  |
+| Leviticus | 1 | 843-845 | 3 | 12 | 859 | 0/27 | 1016 | 81 | 657 | 147.8% | 27.3% |  |
+| Numbers | 1 | 846-856 | 11 | 32 | 1288 | 0/36 | 3374 | 244 | 2168 | 285.5% | 12.9% |  |
+| 1Kings | 1 | 857-868 | 11 | 15 | 754 | 0/22 | 1311 | 91 | 792 | 253.7% | 21.4% |  |
+
+Reading the table honestly:
+
+- **Book mapping works for Genesis-Ruth** (leaf ranges match the running heads) but **fails for the Kingdoms and the end of
+  vol I**: the letter after `ΒΑΣΙΛΕΙΩΝ` is not read reliably, so 1-4 Kingdoms split into spurious spans (1Samuel x3, Job,
+  Obadiah, 2Kings) and the last leaves (839-868, back matter/indices) land in Exodus/Leviticus/Numbers/1Kings. Needs
+  the letter read from a tighter crop, a monotone book-order constraint per volume, and an end-of-text cutoff.
+- **Chapter segmentation does not yet hold over whole books**: only 0-4 chapters per book have the Brenton verse count, and
+  CER near 100% means verses drift out of alignment after the first chapter errors. The Genesis 1-3 gains (section 8) were
+  measured on five leaves; a lost chapter start propagates. Next steps: use the running-head chapter (roman, noisy) plus
+  the head verse to re-anchor at every page, and resynchronise when the strip numerals disagree with the count.
+- Ruth (7 leaves) is the one book that segments well (76% identity, 23% CER).
