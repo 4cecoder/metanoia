@@ -5,12 +5,12 @@ import org.junit.Test
 
 class CoreActionTest {
 
-    private val john3 = Passage(version = "NKJV", book = "John", chapter = 3, verse = null)
+    private val john3 = Passage(version = Witnesses.GREEK_BIBLE, book = "John", chapter = 3, verse = null)
 
     @Test
     fun navigateCarriesPassageWithNullVerse() {
         assertEquals(
-            """{"type":"navigate","passage":{"version":"NKJV","book":"John","chapter":3,"verse":null}}""",
+            """{"type":"navigate","passage":{"version":"greek-bible","book":"John","chapter":3,"verse":null}}""",
             CoreAction.navigate(john3),
         )
     }
@@ -18,7 +18,7 @@ class CoreActionTest {
     @Test
     fun navigateWithVerseKeepsIt() {
         assertEquals(
-            """{"type":"navigate","passage":{"version":"NKJV","book":"John","chapter":3,"verse":16}}""",
+            """{"type":"navigate","passage":{"version":"greek-bible","book":"John","chapter":3,"verse":16}}""",
             CoreAction.navigate(john3.copy(verse = 16)),
         )
     }
@@ -27,10 +27,21 @@ class CoreActionTest {
     fun chapterNavigationAndTtsHaveNoFields() {
         assertEquals("""{"type":"next_chapter"}""", CoreAction.nextChapter())
         assertEquals("""{"type":"prev_chapter"}""", CoreAction.prevChapter())
+        assertEquals("""{"type":"prefetch_neighbours"}""", CoreAction.prefetchNeighbours())
         assertEquals("""{"type":"tts_play"}""", CoreAction.ttsPlay())
         assertEquals("""{"type":"tts_pause"}""", CoreAction.ttsPause())
         assertEquals("""{"type":"tts_stop"}""", CoreAction.ttsStop())
         assertEquals("""{"type":"clear_selection"}""", CoreAction.clearSelection())
+    }
+
+    @Test
+    fun readerWindowAndVerseMoveActions() {
+        assertEquals("""{"type":"extend_window","forward":true}""", CoreAction.extendWindow(true))
+        assertEquals(
+            """{"type":"focus_chapter","passage":{"version":"greek-bible","book":"John","chapter":3,"verse":null}}""",
+            CoreAction.focusChapter(john3),
+        )
+        assertEquals("""{"type":"move_verse","delta":1}""", CoreAction.moveVerse(1))
     }
 
     @Test
@@ -69,7 +80,7 @@ class CoreActionTest {
     @Test
     fun openVerseCarriesPassageAndVerse() {
         assertEquals(
-            """{"type":"open_verse","passage":{"version":"NKJV","book":"John","chapter":3,"verse":null},"verse":16}""",
+            """{"type":"open_verse","passage":{"version":"greek-bible","book":"John","chapter":3,"verse":null},"verse":16}""",
             CoreAction.openVerse(john3, 16),
         )
     }

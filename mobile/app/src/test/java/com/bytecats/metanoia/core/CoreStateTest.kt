@@ -3,6 +3,7 @@ package com.bytecats.metanoia.core
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -22,18 +23,24 @@ class CoreStateTest {
     }
 
     @Test
-    fun defaultSnapshotHasGenesisAndIdleJobs() {
+    fun defaultSnapshotHasGreekBibleGenesisAndIdleJobs() {
         val state = CoreState.fromJson(defaultSnapshot())
-        assertEquals(Passage("NKJV", "Genesis", 1, null), state.passage)
+        assertEquals(Passage(Witnesses.GREEK_BIBLE, "Genesis", 1, null), state.passage)
         assertEquals(Job.Idle, state.chapter)
+        assertEquals(Job.Idle, state.parallel)
+        assertEquals(ReaderWindow(), state.reader)
         assertEquals(Job.Idle, state.search)
         assertEquals(Tab.READER, state.activeTab)
         assertEquals(TtsStatus.IDLE, state.tts.status)
         assertEquals(GlassQuality.FLUID, state.settings.glassQuality)
+        assertEquals("orthodox", state.settings.canon)
+        assertEquals(Witnesses.GREEK_BIBLE, state.settings.primaryWitness)
+        assertFalse(state.settings.parallel)
+        assertEquals(Witnesses.ENGLISH_BIBLE, state.settings.parallelWitness)
     }
 
     @Test
-    fun readyChapterAndFailedSearchParse() {
+    fun readyChapterParallelAndFailedSearchParse() {
         val o = JSONObject(defaultSnapshot())
         o.put(
             "chapter",
@@ -44,16 +51,34 @@ class CoreStateTest {
                     .put(JSONObject().put("number", 2).put("text", "The earth was without form")),
             ),
         )
+        o.put(
+            "parallel",
+            JSONObject().put(
+                "ready",
+                JSONArray().put(JSONObject().put("number", 1).put("text", "In the beginning God made")),
+            ),
+        )
         o.put("search", JSONObject().put("failed", "index unavailable"))
-        o.put("passage", JSONObject(o.getJSONObject("passage").toString()).put("book", "John").put("chapter", 3).put("verse", JSONObject.NULL))
+        o.put(
+            "passage",
+            JSONObject(o.getJSONObject("passage").toString())
+                .put("version", "eng-web")
+                .put("book", "John")
+                .put("chapter", 3)
+                .put("verse", JSONObject.NULL),
+        )
         val state = CoreState.fromJson(o.toString())
 
         assertEquals(
             Job.Ready(listOf(Verse(1, "In the beginning"), Verse(2, "The earth was without form"))),
             state.chapter,
         )
+        assertEquals(
+            Job.Ready(listOf(Verse(1, "In the beginning God made"))),
+            state.parallel,
+        )
         assertEquals(Job.Failed("index unavailable"), state.search)
-        assertEquals(Passage("NKJV", "John", 3, null), state.passage)
+        assertEquals(Passage("eng-web", "John", 3, null), state.passage)
     }
 
     @Test
@@ -91,12 +116,23 @@ class CoreStateTest {
     fun selectionAndSettingsOverrides() {
         val o = JSONObject(defaultSnapshot())
         o.put("selection", JSONArray().put(3).put(16))
-        o.put("settings", JSONObject(o.getJSONObject("settings").toString()).put("ui_scale", 1.25).put("glass_quality", "static"))
+        o.put(
+            "settings",
+            JSONObject(o.getJSONObject("settings").toString())
+                .put("ui_scale", 1.25)
+                .put("glass_quality", "static")
+                .put("primary_witness", "grc-rp2018")
+                .put("parallel", true)
+                .put("parallel_witness", "eng-web"),
+        )
         val state = CoreState.fromJson(o.toString())
 
         assertEquals(setOf(3, 16), state.selection)
         assertEquals(1.25f, state.settings.uiScale, 0.0001f)
         assertEquals(GlassQuality.STATIC, state.settings.glassQuality)
+        assertEquals("grc-rp2018", state.settings.primaryWitness)
+        assertTrue(state.settings.parallel)
+        assertEquals("eng-web", state.settings.parallelWitness)
     }
 
     @Test

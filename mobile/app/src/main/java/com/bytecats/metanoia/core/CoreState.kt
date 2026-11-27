@@ -7,6 +7,18 @@ import org.json.JSONObject
 // the serde names in snake_case; Kotlin uses camelCase. Keep the two in sync: a
 // new Rust field must be added here, or it is silently dropped on parse.
 
+/** Default composite witness IDs and canon matching `APP.v2-corpus`. */
+object Witnesses {
+    const val GREEK_BIBLE = "greek-bible"
+    const val ENGLISH_BIBLE = "english-bible"
+    const val DEFAULT_CANON = "orthodox"
+}
+
+/**
+ * A position in the Bible. `chapter` and `verse` use the canonical (LXX) numbering.
+ * `version` holds a witness id (`eng-web`, `grc-rp2018`) or a composite such as
+ * `greek-bible` (wire name kept as `version` for compatibility with Rust state).
+ */
 data class Passage(
     val version: String,
     val book: String,
@@ -85,7 +97,13 @@ data class ChapterAnnotations(
     val bookmarks: Map<Int, Long> = emptyMap(),
 )
 
-data class StudyWord(val originalText: String, val strongs: String, val translation: String)
+data class StudyWord(
+    val originalText: String,
+    val strongs: String,
+    val translation: String,
+    val lemma: String = "",
+    val morph: String = "",
+)
 
 data class CrossRef(val toBook: String, val toChapter: Int, val toVerse: Int)
 
@@ -96,6 +114,8 @@ data class LexiconView(
     val transliteration: String,
     val definition: String,
     val usage: String,
+    val license: String = "",
+    val attribution: String = "",
 )
 
 data class StudyData(
@@ -139,6 +159,31 @@ data class StatsSummary(
 
 data class ReadingClock(val startedMs: Long? = null, val recorded: Boolean = false)
 
+data class ScrollAnchor(
+    val book: String,
+    val chapter: Int,
+    val verse: Int?,
+)
+
+data class ChapterBlock(
+    val passage: Passage,
+    val verses: Job<List<Verse>> = Job.Idle,
+    val parallel: Job<List<Verse>> = Job.Idle,
+)
+
+data class PrefetchedWindow(
+    val passage: Passage,
+    val parallel: Boolean,
+)
+
+data class ReaderWindow(
+    val before: List<ChapterBlock> = emptyList(),
+    val after: List<ChapterBlock> = emptyList(),
+    val anchor: ScrollAnchor? = null,
+    val anchorSeq: Long = 0,
+    val prefetched: PrefetchedWindow? = null,
+)
+
 /** Mirrors `Settings` in settings.rs. Defaults are the Rust defaults. */
 data class Settings(
     val useNativeTts: Boolean = true,
@@ -158,7 +203,6 @@ data class Settings(
     val showEthiopianCanon: Boolean = true,
     val showApocrypha: Boolean = true,
     val otTextTradition: String = "septuagint",
-    val bibleGatewayVersion: String = "NKJV",
     val scraperUserAgent: String = "Mozilla/5.0 (Linux; Android 15; Pixel 9 Pro)",
     val nightlyUpdatesEnabled: Boolean = false,
     val lastUpdateCheckMillis: Long = 0,
@@ -167,14 +211,19 @@ data class Settings(
     val uiScale: Float = 1.0f,
     val reduceMotion: Boolean = false,
     val glassQuality: GlassQuality = GlassQuality.FLUID,
-    val defaultVersion: String = "NKJV",
+    val canon: String = Witnesses.DEFAULT_CANON,
+    val primaryWitness: String = Witnesses.GREEK_BIBLE,
+    val parallel: Boolean = false,
+    val parallelWitness: String = Witnesses.ENGLISH_BIBLE,
     val showVerseNumbers: Boolean = true,
 )
 
 /** The whole `State`. The defaults equal `State::default()` in Rust. */
 data class CoreState(
-    val passage: Passage = Passage("NKJV", "Genesis", 1, null),
+    val passage: Passage = Passage(Witnesses.GREEK_BIBLE, "Genesis", 1, null),
     val chapter: Job<List<Verse>> = Job.Idle,
+    val parallel: Job<List<Verse>> = Job.Idle,
+    val reader: ReaderWindow = ReaderWindow(),
     val selection: Set<Int> = emptySet(),
     val searchQuery: String = "",
     val search: Job<List<SearchHit>> = Job.Idle,
@@ -203,6 +252,12 @@ data class CoreState(
 private fun parseState(o: JSONObject): CoreState = CoreState(
     passage = parsePassage(o.getJSONObject("passage")),
     chapter = parseJob(o.get("chapter")) { arr -> (arr as JSONArray).mapObjects(::parseVerse) },
+    parallel = if (o.has("parallel")) {
+        parseJob(o.get("parallel")) { arr -> (arr as JSONArray).mapObjects(::parseVerse) }
+    } else {
+        Job.Idle
+    },
+    reader = o.optJSONObject("reader")?.let(::parseReaderWindow) ?: ReaderWindow(),
     selection = o.getJSONArray("selection").let { arr -> List(arr.length()) { arr.getInt(it) }.toSet() },
     searchQuery = o.getString("search_query"),
     search = parseJob(o.get("search")) { arr -> (arr as JSONArray).mapObjects(::parseSearchHit) },
@@ -234,6 +289,31 @@ private fun parseState(o: JSONObject): CoreState = CoreState(
         ReadingClock(startedMs = it.optLongOrNull("started_ms"), recorded = it.getBoolean("recorded"))
     },
     userError = o.optStringOrNull("user_error"),
+)
+
+private fun parseReaderWindow(o: JSONObject): ReaderWindow = ReaderWindow(
+    before = o.getJSONArray("before").mapObjects(::parseChapterBlock),
+    after = o.getJSONArray("after").mapObjects(::parseChapterBlock),
+    anchor = o.optJSONObject("anchor")?.let(::parseScrollAnchor),
+    anchorSeq = o.optLong("anchor_seq", 0L),
+    prefetched = o.optJSONArray("prefetched")?.let { arr ->
+        PrefetchedWindow(
+            passage = parsePassage(arr.getJSONObject(0)),
+            parallel = arr.getBoolean(1),
+        )
+    },
+)
+
+private fun parseScrollAnchor(o: JSONObject) = ScrollAnchor(
+    book = o.getString("book"),
+    chapter = o.getInt("chapter"),
+    verse = o.optIntOrNull("verse"),
+)
+
+private fun parseChapterBlock(o: JSONObject) = ChapterBlock(
+    passage = parsePassage(o.getJSONObject("passage")),
+    verses = parseJob(o.get("verses")) { arr -> (arr as JSONArray).mapObjects(::parseVerse) },
+    parallel = parseJob(o.get("parallel")) { arr -> (arr as JSONArray).mapObjects(::parseVerse) },
 )
 
 /**
@@ -296,6 +376,8 @@ private fun parseStudy(o: JSONObject) = StudyData(
             originalText = it.getString("original_text"),
             strongs = it.getString("strongs"),
             translation = it.getString("translation"),
+            lemma = it.optString("lemma", ""),
+            morph = it.optString("morph", ""),
         )
     },
     crossRefs = o.getJSONArray("cross_refs").mapObjects {
@@ -316,6 +398,8 @@ private fun parseLexicon(o: JSONObject) = LexiconView(
     transliteration = o.getString("transliteration"),
     definition = o.getString("definition"),
     usage = o.getString("usage"),
+    license = o.optString("license", ""),
+    attribution = o.optString("attribution", ""),
 )
 
 private fun parseLibrary(o: JSONObject) = LibraryData(
@@ -377,7 +461,6 @@ private fun parseSettings(o: JSONObject): Settings {
         showEthiopianCanon = o.optBoolean("show_ethiopian_canon", d.showEthiopianCanon),
         showApocrypha = o.optBoolean("show_apocrypha", d.showApocrypha),
         otTextTradition = o.optString("ot_text_tradition", d.otTextTradition),
-        bibleGatewayVersion = o.optString("bible_gateway_version", d.bibleGatewayVersion),
         scraperUserAgent = o.optString("scraper_user_agent", d.scraperUserAgent),
         nightlyUpdatesEnabled = o.optBoolean("nightly_updates_enabled", d.nightlyUpdatesEnabled),
         lastUpdateCheckMillis = o.optLong("last_update_check_millis", d.lastUpdateCheckMillis),
@@ -386,7 +469,10 @@ private fun parseSettings(o: JSONObject): Settings {
         uiScale = o.optDouble("ui_scale", d.uiScale.toDouble()).toFloat(),
         reduceMotion = o.optBoolean("reduce_motion", d.reduceMotion),
         glassQuality = GlassQuality.fromWire(o.optString("glass_quality", d.glassQuality.wire)),
-        defaultVersion = o.optString("default_version", d.defaultVersion),
+        canon = o.optString("canon", d.canon),
+        primaryWitness = o.optString("primary_witness", d.primaryWitness),
+        parallel = o.optBoolean("parallel", d.parallel),
+        parallelWitness = o.optString("parallel_witness", d.parallelWitness),
         showVerseNumbers = o.optBoolean("show_verse_numbers", d.showVerseNumbers),
     )
 }
@@ -414,7 +500,15 @@ object CoreAction {
 
     fun prevChapter(): String = obj("prev_chapter")
 
+    fun extendWindow(forward: Boolean): String = obj("extend_window", "forward" to forward)
+
+    fun focusChapter(passage: Passage): String = obj("focus_chapter", "passage" to passage)
+
+    fun prefetchNeighbours(): String = obj("prefetch_neighbours")
+
     fun selectVerse(number: Int): String = obj("select_verse", "number" to number)
+
+    fun moveVerse(delta: Int): String = obj("move_verse", "delta" to delta)
 
     fun clearSelection(): String = obj("clear_selection")
 

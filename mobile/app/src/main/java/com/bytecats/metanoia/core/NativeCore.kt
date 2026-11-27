@@ -27,20 +27,23 @@ object NativeCore {
     }
 
     /**
-     * Opens the core. [settingsJson] is the path of the settings file (the name is
-     * historical; the file holds JSON). Missing settings fall back to defaults.
+     * Opens the core. [contentDir] is the sharded content directory (`files/content`)
+     * holding `core.db`, witness shards, `index.db` and any installed lexicon shards.
+     * [settingsPath] is the path of the settings file (holding JSON). Missing settings
+     * fall back to defaults.
      *
      * @throws IllegalStateException when a DB cannot be opened.
      */
-    fun open(contentDb: String, userDb: String, settingsPath: String): CoreHandle {
+    fun open(contentDir: String, userDb: String, settingsPath: String): CoreHandle {
         check(loaded)
-        return CoreHandle(nativeInit(contentDb, userDb, settingsPath))
+        return CoreHandle(nativeInit(contentDir, userDb, settingsPath))
     }
 
     /**
      * Finds and verifies the OBB packs for [packageName] in [obbDir] and extracts the
-     * content DB into [filesDir] when it is newer. Returns the JSON read by [AssetPacks].
-     * Never throws for a bad pack. Problems are listed in the returned JSON.
+     * content layer packs (`content-orthodox`, `lexicon`, ...) into `[filesDir]/content`
+     * when newer. Returns the JSON read by [AssetPacks]. Never throws for a bad pack.
+     * Problems are listed in the returned JSON.
      */
     fun resolvePacks(obbDir: String, filesDir: String, packageName: String): String {
         check(loaded)
@@ -48,7 +51,7 @@ object NativeCore {
     }
 
     @JvmStatic
-    private external fun nativeInit(contentDb: String, userDb: String, settingsJson: String): Long
+    private external fun nativeInit(contentDir: String, userDb: String, settingsJson: String): Long
 
     @JvmStatic
     private external fun nativeDispatch(handle: Long, actionJson: String)
