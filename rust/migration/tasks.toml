@@ -200,7 +200,8 @@ accept = "PRNG stream == golden"
 id = "W6.qa-adversarial"
 title = "mh qa: headed adversarial UI/UX runs + invariants + regression capture"
 wave = 6
-status = "todo"
+status = "active"
+owner = "mh qa adversarial harness"
 deps = ["W5.control-server", "W5.desktop-tabs"]
 crate = "metanoia-harness"
 accept = "mh qa --headed --minutes 5 produces report + regressions/"
@@ -209,8 +210,7 @@ accept = "mh qa --headed --minutes 5 produces report + regressions/"
 id = "W6.qwen-talker"
 title = "KV cache + talker forward + decode; teacher-forced parity (>=98% code agreement)"
 wave = 6
-status = "active"
-owner = "Qwen talker exactness bisect (sonnet)"
+status = "done"
 deps = ["W4.qwen-bpe", "W4.qwen-oracle"]
 crate = "metanoia-qwen"
 
