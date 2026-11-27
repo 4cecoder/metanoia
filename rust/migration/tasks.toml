@@ -616,14 +616,13 @@ status = "todo"
 id = "ANDROID.content-dir"
 title = "Kotlin bridge: NativeCore.nativeInit passes content dir (shards) instead of content.db; AssetPacks extracts layer packs (content-orthodox, lexicon) into files/content; update CoreState for witness ids/greek-bible"
 wave = 9
-status = "todo"
+status = "done"
 
 [[task]]
 id = "QWEN.encoder-stream"
 title = "Codec encoder (WAV -> RVQ codes, == ref-codes.bin) for ICL from fresh clips + stateful streaming decoder (no re-decode per flush); first audio <= 2 frames"
 wave = 9
-status = "blocked"
-note = "PARKED 2026-11-26 - resume per docs/HANDOFF-2026-11-26.md"
+status = "done"
 
 [[task]]
 id = "QWEN.speaker-exact"
@@ -635,6 +634,5 @@ status = "todo"
 id = "DESKTOP.voice-tab"
 title = "Desktop narration: Play/Pause/Stop via metanoia-tts worker process (split binary), cpal streaming playback, verse-follow highlighting, voice picker (narrator library + clones); AudioSink in runtime"
 wave = 9
-status = "blocked"
-note = "PARKED 2026-11-26 - resume per docs/HANDOFF-2026-11-26.md"
+status = "done"
 deps = ["W7.qwen-pipeline"]

@@ -16,26 +16,27 @@ id = "reader.chapter"
 title = "Read a chapter"
 zig = ["src/bible_db.zig", "src/ui/components/reader.zig", "src/main.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/bible/BibleDatabase.kt", "mobile/app/src/main/java/com/bytecats/metanoia/bible/dao/VerseDao.kt", "mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/BibleScreen.kt"]
-rust = ["data/metanoia-db"]
-tests = ["metanoia-db::content"]
+rust = ["data/metanoia-db", "apps/metanoia-desktop"]
+tests = ["metanoia-db::content", "metanoia-desktop::app_kittest", "metanoia-desktop::continuous_kittest"]
 scenarios = ["reader_navigate"]
-status = "ported"
+status = "verified"
 
 [[feature]]
 id = "reader.versions"
 title = "Switch Bible versions"
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/bible/BibleManager.kt"]
-rust = ["data/metanoia-db"]
-tests = ["metanoia-db::content"]
-status = "ported"
+rust = ["data/metanoia-db", "apps/metanoia-desktop"]
+tests = ["metanoia-db::content", "metanoia-desktop::app_kittest", "metanoia-desktop::continuous_kittest"]
+status = "verified"
 
 [[feature]]
 id = "search"
 title = "Search the Bible"
 zig = ["src/ui/components/search.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/bible/UniversalBibleSearch.kt", "mobile/app/src/main/java/com/bytecats/metanoia/ui/components/search/UniversalSearchComponents.kt", "mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/BibleScreen.kt"]
-rust = ["data/metanoia-db"]
+rust = ["data/metanoia-db", "apps/metanoia-desktop"]
 tests = ["metanoia-db::content"]
+scenarios = ["tab_search"]
 status = "ported"
 
 [[feature]]
@@ -84,9 +85,9 @@ id = "user.highlights"
 title = "Highlights"
 zig = ["src/ui/components/sidebar.zig", "src/main.zig", "src/kit/components/sidebar.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/bible/dao/HighlightsDao.kt", "mobile/app/src/main/java/com/bytecats/metanoia/ui/components/bible/StudySheet.kt", "mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/BibleScreen.kt"]
-rust = ["data/metanoia-db"]
-tests = ["metanoia-db::user"]
-status = "ported"
+rust = ["data/metanoia-db", "apps/metanoia-desktop"]
+tests = ["metanoia-db::user", "metanoia-desktop::app_kittest"]
+status = "verified"
 
 [[feature]]
 id = "user.bookmarks"
@@ -144,7 +145,7 @@ zig = ["src/native_scraper.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/bible/BibleHubTextScraper.kt", "mobile/app/src/main/java/com/bytecats/metanoia/bible/BibleScraper.kt"]
 rust = ["adapters/metanoia-scrape"]
 tests = ["metanoia-scrape::biblehub"]
-status = "todo"
+status = "ported"
 
 [[feature]]
 id = "scrape.gateway"
@@ -152,14 +153,16 @@ title = "Scrape BibleGateway text"
 zig = ["src/scraper_client.zig", "src/scraper_main.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/bible/BibleGatewayScraper.kt", "mobile/app/src/main/java/com/bytecats/metanoia/gateway/GatewayClient.kt"]
 rust = ["adapters/metanoia-scrape"]
-status = "todo"
+tests = ["metanoia-scrape::gateway", "metanoia-scrape::routing"]
+status = "ported"
 
 [[feature]]
 id = "scrape.wikisource"
 title = "Scrape Wikisource apocrypha"
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/bible/WikisourceApocryphaScraper.kt", "mobile/app/src/main/java/com/bytecats/metanoia/bible/WikisourceEnochScraper.kt"]
 rust = ["adapters/metanoia-scrape"]
-status = "todo"
+tests = ["metanoia-scrape::wikisource"]
+status = "ported"
 
 [[feature]]
 id = "tts.remote"
@@ -167,22 +170,25 @@ title = "Remote TTS voices"
 zig = ["src/tts_client.zig", "src/tts_worker_protocol.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/tts/RemoteVoice.kt", "mobile/app/src/main/java/com/bytecats/metanoia/tts/TTSManager.kt"]
 rust = ["engines/metanoia-tts"]
-status = "todo"
+tests = ["metanoia-tts::remote", "metanoia-tts::engine", "metanoia-tts::voice"]
+status = "ported"
 
 [[feature]]
 id = "tts.qwen_native"
 title = "Native on-device Qwen TTS"
 zig = ["src/qwen_models.zig", "src/qwen_models_main.zig", "aikit/src/models/qwen3_tts.zig", "aikit/src/capabilities/tts.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/tts/Qwen3TTSEngine.kt", "mobile/app/src/main/java/com/bytecats/metanoia/tts/GGUFReader.kt", "mobile/app/src/main/java/com/bytecats/metanoia/tts/BPETokenizer.kt"]
-rust = ["engines/metanoia-tts"]
-status = "todo"
+rust = ["engines/metanoia-qwen", "engines/metanoia-tts", "engines/metanoia-tts-worker"]
+tests = ["metanoia-qwen::sampling", "metanoia-qwen::codec_decode", "metanoia-qwen::codec_encode", "metanoia-tts::protocol"]
+status = "ported"
 
 [[feature]]
 id = "tts.voice_clone"
 title = "Voice cloning lab"
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/VoiceLabScreen.kt"]
-rust = ["engines/metanoia-tts"]
-status = "todo"
+rust = ["engines/metanoia-qwen", "engines/metanoia-tts", "apps/metanoia-desktop"]
+tests = ["metanoia-qwen::codec_encode", "metanoia-qwen::speaker_golden"]
+status = "ported"
 
 [[feature]]
 id = "stt"
@@ -203,223 +209,256 @@ id = "desktop.reader"
 title = "Desktop reader window"
 zig = ["src/ui/components/reader.zig", "src/ui/components/header.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/BibleScreen.kt"]
+rust = ["apps/metanoia-desktop"]
+tests = ["metanoia-desktop::app_kittest", "metanoia-desktop::continuous_kittest", "metanoia-desktop::navigation_kittest"]
 scenarios = ["reader_navigate"]
-status = "todo"
+status = "verified"
 
 [[feature]]
 id = "desktop.search"
 title = "Desktop search window"
 zig = ["src/kit/components/search_window.zig"]
-status = "todo"
+rust = ["apps/metanoia-desktop"]
+tests = ["metanoia-state::features"]
+scenarios = ["tab_search"]
+status = "ported"
 
 [[feature]]
 id = "desktop.notes"
 title = "Desktop notes"
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/CollectionScreen.kt"]
-status = "todo"
+rust = ["apps/metanoia-desktop"]
+tests = ["metanoia-state::features", "metanoia-runtime::user_data"]
+scenarios = ["tab_notes"]
+status = "ported"
 
 [[feature]]
 id = "desktop.interlinear"
 title = "Desktop interlinear view"
-status = "todo"
+rust = ["apps/metanoia-desktop"]
+tests = ["metanoia-desktop::app_kittest"]
+scenarios = ["tab_study"]
+status = "ported"
 
 [[feature]]
 id = "desktop.tts"
 title = "Desktop TTS playback"
 zig = ["src/services/tts_engine.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/tts/TTSAudioPlayer.kt"]
-status = "todo"
+rust = ["apps/metanoia-desktop", "engines/metanoia-tts-worker"]
+tests = ["metanoia-desktop::app_kittest"]
+scenarios = ["tab_voice"]
+status = "verified"
 
 [[feature]]
 id = "desktop.settings"
 title = "Desktop settings"
 zig = ["src/ui/settings_dialog.zig", "src/models/config.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/settings/SettingsManager.kt", "mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/settings/*.kt"]
-status = "todo"
+rust = ["apps/metanoia-desktop"]
+tests = ["metanoia-desktop::app_kittest"]
+scenarios = ["tab_settings"]
+status = "verified"
 
 [[feature]]
 id = "android.jni"
 title = "Android native (JNI) bridge"
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/tts/NativeTTSService.kt"]
-status = "todo"
+rust = ["apps/metanoia-jni"]
+tests = ["metanoia-jni::core_host"]
+status = "ported"
 
 [[feature]]
 id = "reader.next_chapter"
 title = "Next chapter"
 zig = ["src/main.zig", "src/ui/components/header.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/BibleScreen.kt"]
-rust = ["app/metanoia-state"]
-tests = ["metanoia-state::reducer"]
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-state::reducer", "metanoia-desktop::app_kittest", "metanoia-desktop::navigation_kittest"]
 scenarios = ["tab_reader", "reader_navigate"]
-status = "porting"
+status = "verified"
 
 [[feature]]
 id = "reader.prev_chapter"
 title = "Previous chapter"
 zig = ["src/main.zig", "src/ui/components/header.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/BibleScreen.kt"]
-rust = ["app/metanoia-state"]
-tests = ["metanoia-state::reducer"]
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-state::reducer", "metanoia-state::navigation"]
 scenarios = ["tab_reader", "reader_navigate"]
-status = "porting"
+status = "ported"
 
 [[feature]]
 id = "reader.navigate_passage"
 title = "Go to passage"
 zig = ["src/ui/navigation_dialog.zig", "src/main.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/BibleScreen.kt"]
-rust = ["app/metanoia-state"]
-tests = ["metanoia-state::reducer"]
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-state::reducer", "metanoia-desktop::navigation_kittest"]
 scenarios = ["tab_reader"]
-status = "porting"
+status = "verified"
 
 [[feature]]
 id = "reader.picker_book"
 title = "Pick book"
 zig = ["src/ui/navigation_dialog.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/components/bible/BookGrid.kt", "mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/BibleScreen.kt"]
-rust = ["foundation/metanoia-core"]
-tests = ["metanoia-core::canon"]
+rust = ["foundation/metanoia-core", "apps/metanoia-desktop"]
+tests = ["metanoia-core::canon", "metanoia-desktop::navigation_kittest"]
 scenarios = ["tab_reader"]
-status = "porting"
+status = "verified"
 
 [[feature]]
 id = "reader.picker_chapter"
 title = "Pick chapter"
 zig = ["src/ui/navigation_dialog.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/components/bible/ChapterGrid.kt", "mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/BibleScreen.kt"]
-rust = ["foundation/metanoia-core"]
-tests = ["metanoia-core::canon"]
+rust = ["foundation/metanoia-core", "apps/metanoia-desktop"]
+tests = ["metanoia-core::canon", "metanoia-desktop::navigation_kittest"]
 scenarios = ["tab_reader"]
-status = "porting"
+status = "verified"
 
 [[feature]]
 id = "reader.picker_verse"
 title = "Pick verse"
 zig = ["src/ui/navigation_dialog.zig", "src/kit/components/flow_picker.zig"]
-rust = ["foundation/metanoia-core"]
-tests = ["metanoia-core::reference"]
+rust = ["foundation/metanoia-core", "apps/metanoia-desktop"]
+tests = ["metanoia-core::reference", "metanoia-desktop::navigation_kittest"]
 scenarios = ["tab_reader"]
-status = "porting"
+status = "ported"
 
 [[feature]]
 id = "reader.picker_back"
 title = "Picker back"
 zig = ["src/ui/navigation_dialog.zig", "src/kit/components/flow_picker.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/BibleScreen.kt"]
+rust = ["apps/metanoia-desktop"]
+tests = ["metanoia-desktop::navigation_kittest"]
 scenarios = ["tab_reader"]
-status = "todo"
+status = "ported"
 
 [[feature]]
 id = "reader.verse_select"
 title = "Select verse"
 zig = ["src/ui/components/reader.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/components/bible/VerseItem.kt"]
-rust = ["app/metanoia-state"]
-tests = ["metanoia-state::reducer"]
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-state::reducer", "metanoia-desktop::navigation_kittest"]
 scenarios = ["tab_reader"]
-status = "porting"
+status = "verified"
 
 [[feature]]
 id = "reader.clear_selection"
 title = "Clear selection"
-rust = ["app/metanoia-state"]
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
 tests = ["metanoia-state::reducer"]
 scenarios = ["tab_reader"]
-status = "porting"
+status = "ported"
 
 [[feature]]
 id = "reader.verse_menu"
 title = "Verse actions menu"
 zig = ["src/ui/components/reader.zig", "src/main.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/components/bible/VerseItem.kt"]
+rust = ["apps/metanoia-desktop"]
+tests = ["metanoia-desktop::app_kittest"]
 scenarios = ["tab_reader"]
-status = "todo"
+status = "ported"
 
 [[feature]]
 id = "reader.verse_scroll_sync"
 title = "Active verse highlight and split-pane scroll"
 zig = ["src/main.zig", "src/ui/components/reader.zig"]
+rust = ["apps/metanoia-desktop"]
+tests = ["metanoia-desktop::continuous_kittest"]
 scenarios = ["tab_reader"]
-status = "todo"
+status = "verified"
 
 [[feature]]
 id = "reader.parallel_view"
 title = "Parallel interlinear pane"
 zig = ["src/ui/components/header.zig", "src/main.zig"]
-rust = ["app/metanoia-state"]
-tests = ["metanoia-state::reducer"]
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-state::reducer", "metanoia-desktop::app_kittest", "metanoia-desktop::continuous_kittest"]
 scenarios = ["tab_reader"]
-status = "porting"
+status = "verified"
 
 [[feature]]
 id = "reader.sidebar_toggle"
 title = "Sidebar toggle"
 zig = ["src/ui/components/header.zig", "src/main.zig"]
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-desktop::app_kittest", "metanoia-desktop::top_bar_kittest"]
 scenarios = ["tab_reader"]
-status = "todo"
+status = "verified"
 
 [[feature]]
 id = "reader.restore_last_passage"
 title = "Restore last passage"
 zig = ["src/main.zig"]
+rust = ["app/metanoia-state", "app/metanoia-runtime"]
+tests = ["metanoia-runtime::user_data", "metanoia-desktop::continuous_kittest"]
 scenarios = ["tab_reader"]
-status = "todo"
+status = "ported"
 
 [[feature]]
 id = "search.open"
 title = "Open search"
 zig = ["src/ui/components/search.zig", "src/main.zig", "src/ui/components/header.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/BibleScreen.kt"]
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-state::features", "metanoia-desktop::app_kittest"]
 scenarios = ["tab_search"]
-status = "todo"
+status = "ported"
 
 [[feature]]
 id = "search.query"
 title = "Type query"
 zig = ["src/ui/components/search.zig", "src/kit/components/search_window.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/BibleScreen.kt", "mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/CorpusExplorerScreen.kt"]
-rust = ["app/metanoia-state"]
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
 tests = ["metanoia-state::reducer"]
 scenarios = ["tab_search"]
-status = "porting"
+status = "ported"
 
 [[feature]]
 id = "search.submit"
 title = "Submit search"
 zig = ["src/ui/components/search.zig", "src/kit/components/search_window.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/BibleScreen.kt"]
-rust = ["app/metanoia-state"]
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
 tests = ["metanoia-state::reducer"]
 scenarios = ["tab_search"]
-status = "porting"
+status = "ported"
 
 [[feature]]
 id = "search.reference"
 title = "Go-to reference result"
 zig = ["src/ui/components/search.zig"]
-rust = ["foundation/metanoia-core"]
-tests = ["metanoia-core::reference"]
+rust = ["foundation/metanoia-core", "apps/metanoia-desktop"]
+tests = ["metanoia-core::reference", "metanoia-core::quick_jump", "metanoia-desktop::navigation_kittest"]
 scenarios = ["tab_search"]
-status = "porting"
+status = "verified"
 
 [[feature]]
 id = "search.open_result"
 title = "Open result"
 zig = ["src/ui/components/search.zig", "src/kit/components/search_window.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/BibleScreen.kt", "mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/CorpusExplorerScreen.kt"]
-rust = ["app/metanoia-state"]
-tests = ["metanoia-state::reducer"]
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-state::reducer", "metanoia-state::features"]
 scenarios = ["tab_search"]
-status = "porting"
+status = "ported"
 
 [[feature]]
 id = "search.close"
 title = "Close search"
 zig = ["src/ui/components/search.zig", "src/kit/components/search_window.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/BibleScreen.kt"]
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-state::features"]
 scenarios = ["tab_search"]
-status = "todo"
+status = "ported"
 
 [[feature]]
 id = "search.corpus_books"
@@ -433,10 +472,10 @@ id = "study.interlinear_word"
 title = "Interlinear word tap"
 zig = ["src/ui/components/reader.zig", "src/main.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/components/bible/VerseItem.kt", "mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/BibleScreen.kt"]
-rust = ["data/metanoia-db"]
-tests = ["metanoia-db::study"]
+rust = ["data/metanoia-db", "apps/metanoia-desktop"]
+tests = ["metanoia-db::study", "metanoia-desktop::app_kittest"]
 scenarios = ["tab_study"]
-status = "porting"
+status = "ported"
 
 [[feature]]
 id = "study.lexicon_favorite"
@@ -452,8 +491,10 @@ id = "study.verse_study_sheet"
 title = "Verse study sheet"
 zig = ["src/main.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/components/bible/StudySheet.kt", "mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/BibleScreen.kt"]
+rust = ["apps/metanoia-desktop"]
+tests = ["metanoia-desktop::app_kittest"]
 scenarios = ["tab_study"]
-status = "todo"
+status = "ported"
 
 [[feature]]
 id = "study.chapter_summary"
@@ -481,26 +522,28 @@ id = "notes.edit_note"
 title = "Edit verse note"
 zig = ["src/ui/components/sidebar.zig", "src/kit/components/sidebar.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/components/bible/StudySheet.kt"]
+rust = ["apps/metanoia-desktop", "app/metanoia-state", "app/metanoia-runtime"]
+tests = ["metanoia-state::features", "metanoia-runtime::user_data"]
 scenarios = ["tab_notes"]
-status = "todo"
+status = "ported"
 
 [[feature]]
 id = "notes.list_notes"
 title = "List notes"
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/CollectionScreen.kt", "mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/InsightsRepositoryScreen.kt"]
-rust = ["data/metanoia-db"]
-tests = ["metanoia-db::user"]
+rust = ["data/metanoia-db", "apps/metanoia-desktop"]
+tests = ["metanoia-db::user", "metanoia-runtime::user_data"]
 scenarios = ["tab_notes"]
-status = "porting"
+status = "ported"
 
 [[feature]]
 id = "notes.delete_note"
 title = "Delete note"
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/InsightsRepositoryScreen.kt"]
-rust = ["data/metanoia-db"]
-tests = ["metanoia-db::user"]
+rust = ["data/metanoia-db", "apps/metanoia-desktop"]
+tests = ["metanoia-db::user", "metanoia-runtime::user_data"]
 scenarios = ["tab_notes"]
-status = "porting"
+status = "ported"
 
 [[feature]]
 id = "notes.collection_treasure"
@@ -523,28 +566,28 @@ id = "voice.play_chapter"
 title = "Play chapter narration"
 zig = ["src/main.zig", "src/services/tts_engine.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/BibleScreen.kt", "mobile/app/src/main/java/com/bytecats/metanoia/viewmodel/MainViewModel.kt"]
-rust = ["app/metanoia-state"]
-tests = ["metanoia-state::reducer"]
+rust = ["app/metanoia-state", "apps/metanoia-desktop", "engines/metanoia-tts-worker"]
+tests = ["metanoia-state::reducer", "metanoia-desktop::app_kittest"]
 scenarios = ["tab_voice"]
-status = "porting"
+status = "verified"
 
 [[feature]]
 id = "voice.stop"
 title = "Stop narration"
 zig = ["src/main.zig", "src/services/tts_engine.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/BibleScreen.kt", "mobile/app/src/main/java/com/bytecats/metanoia/viewmodel/MainViewModel.kt"]
-rust = ["app/metanoia-state"]
-tests = ["metanoia-state::reducer"]
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-state::reducer", "metanoia-desktop::app_kittest"]
 scenarios = ["tab_voice"]
-status = "porting"
+status = "verified"
 
 [[feature]]
 id = "voice.pause_resume"
 title = "Pause and resume narration"
-rust = ["app/metanoia-state"]
-tests = ["metanoia-state::reducer"]
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-state::reducer", "metanoia-desktop::app_kittest"]
 scenarios = ["tab_voice"]
-status = "porting"
+status = "verified"
 
 [[feature]]
 id = "voice.play_from_verse"
@@ -572,18 +615,18 @@ id = "voice.select_voice"
 title = "Choose narrator voice"
 zig = ["src/main.zig", "src/ui/components/sidebar.zig", "src/kit/components/sidebar.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/VoiceLabScreen.kt"]
-rust = ["app/metanoia-state"]
-tests = ["metanoia-state::settings"]
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-state::settings", "metanoia-desktop::app_kittest"]
 scenarios = ["tab_voice"]
-status = "porting"
+status = "verified"
 
 [[feature]]
 id = "voice.speech_speed"
 title = "Speech speed"
-rust = ["app/metanoia-state"]
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
 tests = ["metanoia-state::settings"]
 scenarios = ["tab_voice"]
-status = "porting"
+status = "ported"
 
 [[feature]]
 id = "voice.speech_pitch"
@@ -616,10 +659,10 @@ status = "porting"
 id = "voice.status_highlight"
 title = "Narration status and verse highlight"
 zig = ["src/main.zig"]
-rust = ["app/metanoia-state"]
-tests = ["metanoia-state::reducer"]
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-state::reducer", "metanoia-desktop::app_kittest"]
 scenarios = ["tab_voice"]
-status = "porting"
+status = "verified"
 
 [[feature]]
 id = "voice.lab_synthesize"
@@ -632,8 +675,10 @@ status = "todo"
 id = "voice.lab_clone_profile"
 title = "Create cloned voice profile"
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/VoiceLabScreen.kt"]
+rust = ["apps/metanoia-desktop", "engines/metanoia-qwen", "engines/metanoia-tts-worker"]
+tests = ["metanoia-qwen::codec_encode"]
 scenarios = ["tab_voice"]
-status = "todo"
+status = "ported"
 
 [[feature]]
 id = "voice.model_download"
@@ -646,41 +691,45 @@ status = "todo"
 id = "voice.init_engine"
 title = "Initialize native TTS"
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/viewmodel/MainViewModel.kt"]
+rust = ["apps/metanoia-desktop", "engines/metanoia-tts-worker"]
+tests = ["metanoia-tts::protocol"]
 scenarios = ["tab_voice"]
-status = "todo"
+status = "ported"
 
 [[feature]]
 id = "voice.telemetry_log"
 title = "Voice and system logs"
 zig = ["src/ui/components/sidebar.zig", "src/main.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/VoiceLabScreen.kt"]
+rust = ["app/metanoia-telemetry"]
+tests = ["metanoia-telemetry::journal", "metanoia-telemetry::ring"]
 scenarios = ["tab_voice"]
-status = "todo"
+status = "porting"
 
 [[feature]]
 id = "stats.streaks"
 title = "Reading streaks"
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/ReadingAnalyticsScreen.kt"]
-rust = ["foundation/metanoia-core"]
-tests = ["metanoia-core::stats"]
+rust = ["foundation/metanoia-core", "app/metanoia-insights", "apps/metanoia-desktop"]
+tests = ["metanoia-core::stats", "metanoia-insights::streaks"]
 scenarios = ["tab_stats"]
-status = "porting"
+status = "ported"
 
 [[feature]]
 id = "stats.totals"
 title = "Reading totals"
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/ReadingAnalyticsScreen.kt"]
-rust = ["data/metanoia-db"]
-tests = ["metanoia-db::user"]
+rust = ["data/metanoia-db", "app/metanoia-insights", "apps/metanoia-desktop"]
+tests = ["metanoia-db::user", "metanoia-insights::summary"]
 scenarios = ["tab_stats"]
-status = "porting"
+status = "ported"
 
 [[feature]]
 id = "stats.daily_chart"
 title = "Last 7 days chart"
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/ReadingAnalyticsScreen.kt"]
-rust = ["data/metanoia-db"]
-tests = ["metanoia-db::user"]
+rust = ["data/metanoia-db", "app/metanoia-insights"]
+tests = ["metanoia-db::user", "metanoia-insights::activity"]
 scenarios = ["tab_stats"]
 status = "porting"
 
@@ -697,10 +746,10 @@ status = "porting"
 id = "stats.most_read_books"
 title = "Most-read books"
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/ReadingAnalyticsScreen.kt"]
-rust = ["data/metanoia-db"]
+rust = ["data/metanoia-db", "apps/metanoia-desktop"]
 tests = ["metanoia-db::user"]
 scenarios = ["tab_stats"]
-status = "porting"
+status = "ported"
 
 [[feature]]
 id = "stats.reset_history"
@@ -715,8 +764,8 @@ status = "porting"
 id = "stats.reading_habits"
 title = "Reading habits by weekday and time"
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/ReadingAnalyticsScreen.kt"]
-rust = ["foundation/metanoia-core"]
-tests = ["metanoia-core::stats"]
+rust = ["foundation/metanoia-core", "app/metanoia-insights"]
+tests = ["metanoia-core::stats", "metanoia-insights::time_and_days"]
 scenarios = ["tab_stats"]
 status = "porting"
 
@@ -739,10 +788,10 @@ status = "porting"
 id = "library.book_grid"
 title = "Book grid"
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/BibleScreen.kt", "mobile/app/src/main/java/com/bytecats/metanoia/ui/components/bible/BookGrid.kt"]
-rust = ["foundation/metanoia-core"]
-tests = ["metanoia-core::canon"]
+rust = ["foundation/metanoia-core", "apps/metanoia-desktop"]
+tests = ["metanoia-core::canon", "metanoia-desktop::navigation_kittest"]
 scenarios = ["tab_library"]
-status = "porting"
+status = "verified"
 
 [[feature]]
 id = "library.chapter_progress"
@@ -811,17 +860,19 @@ id = "settings.open"
 title = "Open settings"
 zig = ["src/main.zig", "src/ui/components/header.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/MainMenu.kt"]
+rust = ["apps/metanoia-desktop"]
+tests = ["metanoia-desktop::app_kittest"]
 scenarios = ["tab_settings"]
-status = "todo"
+status = "verified"
 
 [[feature]]
 id = "settings.save"
 title = "Save settings"
 zig = ["src/ui/settings_dialog.zig", "src/main.zig", "src/kit/components/settings_panel.zig"]
-rust = ["app/metanoia-state"]
-tests = ["metanoia-state::settings"]
+rust = ["app/metanoia-state", "app/metanoia-runtime", "apps/metanoia-desktop"]
+tests = ["metanoia-state::settings", "metanoia-desktop::app_kittest"]
 scenarios = ["tab_settings"]
-status = "porting"
+status = "verified"
 
 [[feature]]
 id = "settings.cancel"
@@ -842,32 +893,36 @@ status = "porting"
 [[feature]]
 id = "settings.theme_mode"
 title = "Theme mode"
-rust = ["app/metanoia-state"]
-tests = ["metanoia-state::settings"]
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-state::settings", "metanoia-desktop::continuous_kittest"]
 scenarios = ["tab_settings"]
-status = "porting"
+status = "verified"
 
 [[feature]]
 id = "settings.accent_color"
 title = "Accent color"
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-state::settings"]
 scenarios = ["tab_settings"]
-status = "todo"
+status = "ported"
 
 [[feature]]
 id = "settings.reader_font_size"
 title = "Reader font sizes"
 zig = ["src/main.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/settings/ReaderSettingsPage.kt"]
-rust = ["app/metanoia-state"]
-tests = ["metanoia-state::settings"]
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-state::settings", "metanoia-desktop::continuous_kittest"]
 scenarios = ["tab_settings"]
-status = "porting"
+status = "verified"
 
 [[feature]]
 id = "settings.reader_typography"
 title = "Reader typography"
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-state::settings"]
 scenarios = ["tab_settings"]
-status = "todo"
+status = "porting"
 
 [[feature]]
 id = "settings.canon_ethiopian"
@@ -978,13 +1033,17 @@ status = "todo"
 id = "global.tab_navigation"
 title = "Left rail tab navigation"
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/MainMenu.kt"]
-status = "todo"
+rust = ["apps/metanoia-desktop", "app/metanoia-state"]
+tests = ["metanoia-desktop::app_kittest"]
+status = "verified"
 
 [[feature]]
 id = "global.keyboard_search"
 title = "Keyboard search shortcut"
 zig = ["src/main.zig", "src/ui/components/search.zig", "src/kit/components/search_window.zig"]
-status = "todo"
+rust = ["apps/metanoia-desktop"]
+tests = ["metanoia-desktop::navigation_kittest"]
+status = "ported"
 
 [[feature]]
 id = "global.update_check"
