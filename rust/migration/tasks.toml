@@ -592,7 +592,7 @@ deps = ["W7.qwen-pipeline", "PERF1.engine", "W9.android"]
 id = "MEDIA.grab"
 title = "mediagrab: standalone library crate (no metanoia deps, own semver/README/LICENSE MIT-or-Apache, own CLI) - pure-Rust port of yt-dlp YouTube audio path (Unlicense source), boa JS for sig/n-param, stream selection, time-range download, direct media URLs; fixture tests + live smoke; thin adapters/metanoia-media wrapper (clip handoff, cache, JNI)"
 wave = 9
-status = "todo"
+status = "done"
 deps = ["W7.qwen-pipeline"]
 
 [[task]]

@@ -1,0 +1,10 @@
+{
+  "yt_dlp_version": "2025.03.21",
+  "generated_at": "2026-11-27",
+  "fixtures": {
+    "urls": "40+ YouTube and direct media URL forms matching YoutubeIE._match_id",
+    "player_responses": "3 sample Innertube player JSON payloads + error states",
+    "base_js": "3 player base.js variants with sig decipher and n-transform functions",
+    "audio_clip": "Synthetic 48kHz stereo / 44.1kHz mono WAV clips trimmed and resampled to 24kHz mono"
+  }
+}

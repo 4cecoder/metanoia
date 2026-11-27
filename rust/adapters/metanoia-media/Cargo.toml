@@ -1,0 +1,24 @@
+[package]
+name = "metanoia-media"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+net = ["mediagrab/net"]
+
+[dependencies]
+mediagrab = { workspace = true, default-features = false }
+serde = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+hound = "3"
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

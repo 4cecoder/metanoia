@@ -12,8 +12,9 @@ use serde::Deserialize;
 use crate::{HarnessError, Result};
 
 /// Tier directories in rule order (lower may not depend on higher).
-pub const TIERS: [(&str, u8); 7] = [
+pub const TIERS: [(&str, u8); 8] = [
     ("foundation", 0),
+    ("libs", 0),
     ("data", 1),
     ("app", 2),
     ("adapters", 3),

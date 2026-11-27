@@ -1,0 +1,48 @@
+[package]
+name = "mediagrab"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+description = "Standalone pure-Rust library and CLI for extracting short audio clips from YouTube and direct media URLs"
+readme = "README.md"
+keywords = ["audio", "youtube", "media", "clip", "wav"]
+categories = ["multimedia::audio", "command-line-utilities"]
+
+[features]
+default = ["net", "cli"]
+net = ["dep:reqwest"]
+cli = ["dep:clap"]
+
+[[bin]]
+name = "mediagrab"
+path = "src/main.rs"
+required-features = ["cli"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+regex = "1"
+url = "2"
+hound = "3"
+symphonia = { version = "0.5", default-features = false, features = ["mp3", "ogg", "vorbis"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "blocking", "json"], optional = true }
+clap = { version = "4", features = ["derive"], optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+unused_qualifications = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+dbg_macro = "warn"
+todo = "warn"
+print_stdout = "warn"
