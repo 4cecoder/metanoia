@@ -1,0 +1,1143 @@
+//! Desktop narration: resident `metanoia-tts` worker process, `cpal` streaming playback,
+//! and voice catalog (built-in narrators + user voice clones).
+
+use std::collections::{BTreeMap, VecDeque};
+use std::fmt;
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use base64::Engine as _;
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use metanoia_runtime::{AudioSink, Emitter};
+use metanoia_state::{Action, Verse};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+/// Built-in Qwen3-TTS narrator voices shipped without a reference clip.
+const BUILTIN_NARRATORS: &[(&str, &str)] = &[
+    ("default", "Default Narrator"),
+    ("ryan", "Ryan"),
+    ("aiden", "Aiden"),
+    ("vivian", "Vivian"),
+    ("serena", "Serena"),
+    ("dylan", "Dylan"),
+    ("eric", "Eric"),
+    ("sohee", "Sohee"),
+    ("ono_anna", "Ono Anna"),
+    ("uncle_fu", "Uncle Fu"),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VoiceKind {
+    Narrator,
+    Clone,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoiceEntry {
+    pub id: String,
+    pub label: String,
+    pub kind: VoiceKind,
+    pub reference_audio: Option<PathBuf>,
+    pub reference_text: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct RawVoiceEntry {
+    audio: Option<String>,
+    text: Option<String>,
+    mode: String,
+}
+
+/// Available voices for the Voice tab: built-in narrators plus reference-clip clones.
+#[derive(Debug, Clone)]
+pub struct VoiceCatalog {
+    entries: BTreeMap<String, VoiceEntry>,
+    user_voices_path: Option<PathBuf>,
+}
+
+impl Default for VoiceCatalog {
+    fn default() -> Self {
+        Self::with_builtins(None)
+    }
+}
+
+impl VoiceCatalog {
+    fn with_builtins(user_voices_path: Option<PathBuf>) -> Self {
+        let mut entries = BTreeMap::new();
+        for &(id, label) in BUILTIN_NARRATORS {
+            entries.insert(
+                id.to_string(),
+                VoiceEntry {
+                    id: id.to_string(),
+                    label: label.to_string(),
+                    kind: VoiceKind::Narrator,
+                    reference_audio: None,
+                    reference_text: None,
+                },
+            );
+        }
+        Self {
+            entries,
+            user_voices_path,
+        }
+    }
+
+    /// Loads voices from built-ins, an optional bundled `voices.json`, and the user's
+    /// `<data_dir>/voices.json` (where registered clones are saved).
+    pub fn load(
+        bundled_voices: Option<&Path>,
+        user_voices_path: PathBuf,
+        base_dir: &Path,
+    ) -> Self {
+        let mut cat = Self::with_builtins(Some(user_voices_path.clone()));
+        if let Some(path) = bundled_voices {
+            cat.merge_file(path, base_dir);
+        }
+        if user_voices_path.is_file() {
+            let user_base = user_voices_path.parent().unwrap_or(base_dir);
+            cat.merge_file(&user_voices_path, user_base);
+        }
+        cat
+    }
+
+    fn merge_file(&mut self, path: &Path, base_dir: &Path) {
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return;
+        };
+        let Ok(raw) = serde_json::from_str::<BTreeMap<String, RawVoiceEntry>>(&text) else {
+            return;
+        };
+        for (key, entry) in raw {
+            let id = key.trim().to_ascii_lowercase();
+            if id.is_empty() {
+                continue;
+            }
+            let reference_audio = entry.audio.map(|rel| {
+                let p = PathBuf::from(&rel);
+                if p.is_absolute() {
+                    p
+                } else {
+                    base_dir.join(p)
+                }
+            });
+            let kind = if reference_audio.is_some() {
+                VoiceKind::Clone
+            } else {
+                VoiceKind::Narrator
+            };
+            let label = self
+                .entries
+                .get(&id)
+                .map(|e| e.label.clone())
+                .unwrap_or_else(|| title_case_voice(&id));
+            self.entries.insert(
+                id.clone(),
+                VoiceEntry {
+                    id,
+                    label,
+                    kind,
+                    reference_audio,
+                    reference_text: entry.text,
+                },
+            );
+        }
+    }
+
+    pub fn narrators(&self) -> Vec<&VoiceEntry> {
+        self.entries
+            .values()
+            .filter(|v| v.kind == VoiceKind::Narrator)
+            .collect()
+    }
+
+    pub fn clones(&self) -> Vec<&VoiceEntry> {
+        self.entries
+            .values()
+            .filter(|v| v.kind == VoiceKind::Clone)
+            .collect()
+    }
+
+    pub fn find(&self, id: &str) -> Option<&VoiceEntry> {
+        self.entries.get(&id.to_ascii_lowercase())
+    }
+
+    pub fn label_for(&self, id: &str) -> String {
+        self.find(id)
+            .map(|e| e.label.clone())
+            .unwrap_or_else(|| title_case_voice(id))
+    }
+
+    /// Registers a new voice clone and persists it to `<data_dir>/voices.json` when configured.
+    pub fn register_clone(
+        &mut self,
+        name: &str,
+        audio: PathBuf,
+        text: Option<String>,
+    ) -> Result<VoiceEntry, String> {
+        let id = name.trim().to_ascii_lowercase();
+        if id.is_empty() {
+            return Err("Voice name cannot be empty.".into());
+        }
+        if !audio.is_file() {
+            return Err(format!("Reference audio not found: {}", audio.display()));
+        }
+        let cleaned_text = text.and_then(|t| {
+            let trimmed = t.trim().to_string();
+            (!trimmed.is_empty()).then_some(trimmed)
+        });
+        let entry = VoiceEntry {
+            id: id.clone(),
+            label: title_case_voice(&id),
+            kind: VoiceKind::Clone,
+            reference_audio: Some(audio.clone()),
+            reference_text: cleaned_text.clone(),
+        };
+        self.entries.insert(id.clone(), entry.clone());
+        if let Some(path) = &self.user_voices_path {
+            self.persist_user_clone(path, &id, &audio, cleaned_text.as_deref())?;
+        }
+        Ok(entry)
+    }
+
+    fn persist_user_clone(
+        &self,
+        path: &Path,
+        id: &str,
+        audio: &Path,
+        text: Option<&str>,
+    ) -> Result<(), String> {
+        let mut map: BTreeMap<String, RawVoiceEntry> = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        map.insert(
+            id.to_string(),
+            RawVoiceEntry {
+                audio: Some(audio.display().to_string()),
+                text: text.map(str::to_string),
+                mode: "speedy".to_string(),
+            },
+        );
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let bytes = serde_json::to_vec_pretty(&map).map_err(|e| e.to_string())?;
+        std::fs::write(path, bytes).map_err(|e| e.to_string())
+    }
+}
+
+fn title_case_voice(id: &str) -> String {
+    id.split(['_', '-'])
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let mut chars = part.chars();
+            match chars.next() {
+                Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Discovers `data/voices.json` walking upwards from `starts`, or via `METANOIA_VOICES_JSON`.
+pub fn find_voices_json(starts: &[&Path]) -> Option<(PathBuf, PathBuf)> {
+    if let Some(env) = std::env::var_os("METANOIA_VOICES_JSON") {
+        let path = PathBuf::from(env);
+        if path.is_file() {
+            let base = path
+                .parent()
+                .and_then(|p| p.parent())
+                .unwrap_or_else(|| Path::new("."))
+                .to_path_buf();
+            return Some((path, base));
+        }
+    }
+    starts.iter().find_map(|start| {
+        start.ancestors().find_map(|dir| {
+            let candidate = dir.join("data/voices.json");
+            candidate
+                .is_file()
+                .then(|| (candidate, dir.to_path_buf()))
+        })
+    })
+}
+
+/// Discovers the `metanoia-tts` worker binary (`METANOIA_TTS_BIN`, sibling of current exe, or `PATH`).
+pub fn find_worker_binary() -> Option<PathBuf> {
+    if let Some(env) = std::env::var_os("METANOIA_TTS_BIN") {
+        let p = PathBuf::from(env);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let name = if cfg!(windows) {
+                "metanoia-tts.exe"
+            } else {
+                "metanoia-tts"
+            };
+            let sibling = dir.join(name);
+            if sibling.is_file() {
+                return Some(sibling);
+            }
+        }
+    }
+    None
+}
+
+/// Decodes base64-encoded little-endian signed 16-bit mono PCM into normalized `f32` samples.
+pub fn pcm16_le_b64_to_f32(b64: &str) -> Result<Vec<f32>, String> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(b64.trim())
+        .map_err(|e| format!("bad pcm base64: {e}"))?;
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+    for &pair in bytes.as_chunks::<2>().0 {
+        let sample = i16::from_le_bytes(pair);
+        out.push(f32::from(sample) / 32768.0);
+    }
+    Ok(out)
+}
+
+/// Linearly resamples mono audio from `src_rate` to `dst_rate`.
+pub fn resample_linear(input: &[f32], src_rate: u32, dst_rate: u32) -> Vec<f32> {
+    if input.is_empty() || src_rate == 0 || dst_rate == 0 || src_rate == dst_rate {
+        return input.to_vec();
+    }
+    let ratio = f64::from(src_rate) / f64::from(dst_rate);
+    let out_len = ((input.len() as f64) / ratio).round().max(1.0) as usize;
+    let mut out = Vec::with_capacity(out_len);
+    for i in 0..out_len {
+        let pos = (i as f64) * ratio;
+        let idx = pos.floor() as usize;
+        let frac = (pos - (idx as f64)) as f32;
+        let a = input.get(idx).copied().unwrap_or(0.0);
+        let b = input.get(idx + 1).copied().unwrap_or(a);
+        out.push(a + (b - a) * frac);
+    }
+    out
+}
+
+/// Configuration for spawning the `metanoia-tts` worker process.
+#[derive(Debug, Clone)]
+pub struct WorkerConfig {
+    pub binary: Option<PathBuf>,
+    pub voices_json: Option<PathBuf>,
+    pub base_dir: Option<PathBuf>,
+    pub model_dir: Option<PathBuf>,
+    pub use_metal: bool,
+    /// Skip opening a real `cpal` audio device (for headless tests).
+    pub headless_audio: bool,
+}
+
+impl Default for WorkerConfig {
+    fn default() -> Self {
+        Self {
+            binary: find_worker_binary(),
+            voices_json: None,
+            base_dir: None,
+            model_dir: std::env::var_os("METANOIA_MODEL_DIR").map(PathBuf::from),
+            use_metal: cfg!(target_os = "macos"),
+            headless_audio: false,
+        }
+    }
+}
+
+struct WorkerProcess {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+}
+
+impl Drop for WorkerProcess {
+    fn drop(&mut self) {
+        let _ = writeln!(self.stdin, r#"{{"op":"shutdown"}}"#);
+        let _ = self.stdin.flush();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+struct AudioOutput {
+    /// Keeping the sender alive keeps the dedicated audio thread (and its `!Send` `cpal::Stream`)
+    /// alive; dropping it stops the stream cleanly.
+    _shutdown: Option<std::sync::mpsc::Sender<()>>,
+    sample_rate: u32,
+    buffer: Arc<Mutex<VecDeque<f32>>>,
+}
+
+impl AudioOutput {
+    fn open(headless: bool, paused: Arc<AtomicBool>) -> Self {
+        let buffer = Arc::new(Mutex::new(VecDeque::<f32>::new()));
+        if headless {
+            return Self {
+                _shutdown: None,
+                sample_rate: 24_000,
+                buffer,
+            };
+        }
+        let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<Option<u32>>(1);
+        let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
+        let buf = buffer.clone();
+        let spawned = std::thread::Builder::new()
+            .name("metanoia-audio-out".into())
+            .spawn(move || {
+                let opened = Self::try_open_cpal(buf, paused);
+                match opened {
+                    Some((stream, rate)) => {
+                        let _ = ready_tx.send(Some(rate));
+                        let _ = stop_rx.recv();
+                        drop(stream);
+                    }
+                    None => {
+                        let _ = ready_tx.send(None);
+                    }
+                }
+            });
+        if spawned.is_ok() {
+            if let Ok(Some(sample_rate)) = ready_rx.recv() {
+                return Self {
+                    _shutdown: Some(stop_tx),
+                    sample_rate,
+                    buffer,
+                };
+            }
+        }
+        Self {
+            _shutdown: None,
+            sample_rate: 24_000,
+            buffer,
+        }
+    }
+
+    fn try_open_cpal(
+        buffer: Arc<Mutex<VecDeque<f32>>>,
+        paused: Arc<AtomicBool>,
+    ) -> Option<(cpal::Stream, u32)> {
+        let host = cpal::default_host();
+        let device = host.default_output_device()?;
+        let config = device.default_output_config().ok()?;
+        let channels = usize::from(config.channels()).max(1);
+        let sample_rate = config.sample_rate().0;
+        let stream_config: cpal::StreamConfig = config.clone().into();
+        let err_fn = |_err: cpal::StreamError| {};
+        let stream = match config.sample_format() {
+            cpal::SampleFormat::F32 => {
+                let buf = buffer.clone();
+                let p = paused.clone();
+                device
+                    .build_output_stream(
+                        &stream_config,
+                        move |data: &mut [f32], _| {
+                            fill_samples(&buf, &p, channels, data, |s| s);
+                        },
+                        err_fn,
+                        None,
+                    )
+                    .ok()?
+            }
+            cpal::SampleFormat::I16 => {
+                let buf = buffer.clone();
+                let p = paused.clone();
+                device
+                    .build_output_stream(
+                        &stream_config,
+                        move |data: &mut [i16], _| {
+                            fill_samples(&buf, &p, channels, data, |s| {
+                                (s.clamp(-1.0, 1.0) * 32767.0).round() as i16
+                            });
+                        },
+                        err_fn,
+                        None,
+                    )
+                    .ok()?
+            }
+            cpal::SampleFormat::U16 => {
+                let buf = buffer.clone();
+                let p = paused.clone();
+                device
+                    .build_output_stream(
+                        &stream_config,
+                        move |data: &mut [u16], _| {
+                            fill_samples(&buf, &p, channels, data, |s| {
+                                ((s.clamp(-1.0, 1.0) * 0.5 + 0.5) * 65535.0).round() as u16
+                            });
+                        },
+                        err_fn,
+                        None,
+                    )
+                    .ok()?
+            }
+            _ => return None,
+        };
+        stream.play().ok()?;
+        Some((stream, sample_rate))
+    }
+
+    fn push(&self, samples: &[f32], src_rate: u32) {
+        if self._shutdown.is_none() {
+            // Headless mode: no device is draining the buffer, so discard after decoding.
+            return;
+        }
+        let converted = resample_linear(samples, src_rate, self.sample_rate);
+        if let Ok(mut buf) = self.buffer.lock() {
+            buf.extend(converted);
+        }
+    }
+
+    fn clear(&self) {
+        if let Ok(mut buf) = self.buffer.lock() {
+            buf.clear();
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        if self._shutdown.is_none() {
+            return true;
+        }
+        self.buffer.lock().map(|b| b.is_empty()).unwrap_or(true)
+    }
+}
+
+fn fill_samples<T: Copy>(
+    buffer: &Mutex<VecDeque<f32>>,
+    paused: &AtomicBool,
+    channels: usize,
+    out: &mut [T],
+    convert: impl Fn(f32) -> T,
+) {
+    let silence = convert(0.0);
+    if paused.load(Ordering::Relaxed) {
+        out.fill(silence);
+        return;
+    }
+    let mut guard = match buffer.lock() {
+        Ok(g) => g,
+        Err(_) => {
+            out.fill(silence);
+            return;
+        }
+    };
+    for frame in out.chunks_mut(channels) {
+        let sample = guard.pop_front().map(&convert).unwrap_or(silence);
+        frame.fill(sample);
+    }
+}
+
+/// Desktop `AudioSink` backed by the resident `metanoia-tts` worker binary and `cpal`.
+pub struct DesktopAudioSink {
+    config: WorkerConfig,
+    worker: Mutex<Option<WorkerProcess>>,
+    audio: Mutex<Option<AudioOutput>>,
+    clones: Mutex<BTreeMap<String, (PathBuf, Option<String>)>>,
+    generation: AtomicU64,
+    paused: Arc<AtomicBool>,
+    active_request: Mutex<Option<String>>,
+    last_error: Mutex<Option<String>>,
+}
+
+impl fmt::Debug for DesktopAudioSink {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DesktopAudioSink")
+            .field("config", &self.config)
+            .field("generation", &self.generation.load(Ordering::Relaxed))
+            .field("paused", &self.paused.load(Ordering::Relaxed))
+            .finish_non_exhaustive()
+    }
+}
+
+impl DesktopAudioSink {
+    pub fn new(config: WorkerConfig) -> Self {
+        Self {
+            config,
+            worker: Mutex::new(None),
+            audio: Mutex::new(None),
+            clones: Mutex::new(BTreeMap::new()),
+            generation: AtomicU64::new(0),
+            paused: Arc::new(AtomicBool::new(false)),
+            active_request: Mutex::new(None),
+            last_error: Mutex::new(None),
+        }
+    }
+
+    /// Seeds known voice clones from `catalog` so they are replayed to the worker
+    /// right after its `hello` handshake when it lazily spawns (or restarts).
+    pub fn seed_clones(&self, catalog: &VoiceCatalog) {
+        if let Ok(mut map) = self.clones.lock() {
+            for entry in catalog.clones() {
+                if let Some(audio) = &entry.reference_audio {
+                    map.insert(
+                        entry.id.clone(),
+                        (audio.clone(), entry.reference_text.clone()),
+                    );
+                }
+            }
+        }
+    }
+
+    pub fn last_error(&self) -> Option<String> {
+        self.last_error.lock().ok().and_then(|e| e.clone())
+    }
+
+    pub fn clear_error(&self) {
+        if let Ok(mut e) = self.last_error.lock() {
+            *e = None;
+        }
+    }
+
+    fn set_error(&self, msg: String) {
+        if let Ok(mut e) = self.last_error.lock() {
+            *e = Some(msg);
+        }
+    }
+
+    /// Records a voice clone for lazy replay on worker spawn, and registers it
+    /// immediately if the resident worker is already running.
+    pub fn register_voice(
+        &self,
+        name: &str,
+        audio: &Path,
+        text: Option<&str>,
+    ) -> Result<(), String> {
+        let key = name.trim().to_ascii_lowercase();
+        if let Ok(mut map) = self.clones.lock() {
+            map.insert(key.clone(), (audio.to_path_buf(), text.map(str::to_string)));
+        }
+        let mut guard = self.worker.lock().map_err(|_| "worker lock poisoned")?;
+        let Some(proc) = guard.as_mut() else {
+            return Ok(());
+        };
+        send_register_voice(proc, &key, audio, text)
+    }
+
+    fn ensure_worker<'a>(
+        &self,
+        slot: &'a mut Option<WorkerProcess>,
+    ) -> Result<&'a mut WorkerProcess, String> {
+        let alive = slot
+            .as_mut()
+            .is_some_and(|p| p.child.try_wait().ok().flatten().is_none());
+        if !alive {
+            *slot = None;
+        }
+        if slot.is_some() {
+            return slot
+                .as_mut()
+                .ok_or_else(|| "worker slot empty".to_string());
+        }
+        let bin = self.config.binary.clone().ok_or_else(|| {
+            "TTS worker 'metanoia-tts' not found. Build it with `cargo build -p metanoia-tts-worker` or set METANOIA_TTS_BIN.".to_string()
+        })?;
+        let mut cmd = Command::new(&bin);
+        if let Some(dir) = &self.config.model_dir {
+            cmd.arg("--model-dir").arg(dir);
+        }
+        if let Some(voices) = &self.config.voices_json {
+            cmd.arg("--voices").arg(voices);
+        }
+        if let Some(base) = &self.config.base_dir {
+            cmd.arg("--base-dir").arg(base);
+        }
+        if self.config.use_metal {
+            cmd.arg("--metal");
+        }
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit());
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("failed to launch {}: {e}", bin.display()))?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| "worker stdin unavailable".to_string())?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "worker stdout unavailable".to_string())?;
+        let mut proc = WorkerProcess {
+            child,
+            stdin,
+            stdout: BufReader::new(stdout),
+        };
+        // Worker sends an initial `hello` event once loaded.
+        let hello = read_json_line(&mut proc.stdout)?;
+        if hello["event"] != "hello" {
+            return Err(format!("unexpected worker hello: {hello}"));
+        }
+        // Replay any known/pending voice clones so they are available before synthesis.
+        let pending_clones: Vec<(String, PathBuf, Option<String>)> = self
+            .clones
+            .lock()
+            .map(|m| {
+                m.iter()
+                    .map(|(k, (p, t))| (k.clone(), p.clone(), t.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for (name, audio, text) in &pending_clones {
+            if let Err(err) = send_register_voice(&mut proc, name, audio, text.as_deref()) {
+                self.set_error(format!("voice '{name}': {err}"));
+            }
+        }
+        *slot = Some(proc);
+        slot.as_mut()
+            .ok_or_else(|| "worker slot empty".to_string())
+    }
+
+    fn ensure_audio(&self) {
+        if let Ok(mut guard) = self.audio.lock() {
+            if guard.is_none() {
+                *guard = Some(AudioOutput::open(
+                    self.config.headless_audio,
+                    self.paused.clone(),
+                ));
+            }
+        }
+    }
+
+    fn push_audio(&self, samples: &[f32], sample_rate: u32) {
+        if let Ok(guard) = self.audio.lock() {
+            if let Some(audio) = guard.as_ref() {
+                audio.push(samples, sample_rate);
+            }
+        }
+    }
+
+    fn clear_audio(&self) {
+        if let Ok(guard) = self.audio.lock() {
+            if let Some(audio) = guard.as_ref() {
+                audio.clear();
+            }
+        }
+    }
+
+    fn wait_audio_drain(&self, gen: u64) {
+        loop {
+            if self.generation.load(Ordering::SeqCst) != gen {
+                self.clear_audio();
+                return;
+            }
+            let empty = self
+                .audio
+                .lock()
+                .ok()
+                .and_then(|g| g.as_ref().map(AudioOutput::is_empty))
+                .unwrap_or(true);
+            if empty {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+    }
+
+    fn wait_while_paused(&self, gen: u64) -> bool {
+        while self.paused.load(Ordering::Relaxed) {
+            if self.generation.load(Ordering::SeqCst) != gen {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        self.generation.load(Ordering::SeqCst) == gen
+    }
+}
+
+impl AudioSink for DesktopAudioSink {
+    fn synthesize(&self, verses: Vec<Verse>, voice: String, emit: Emitter) {
+        self.clear_error();
+        let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        self.paused.store(false, Ordering::SeqCst);
+        self.ensure_audio();
+        self.clear_audio();
+
+        let mut worker_guard = match self.worker.lock() {
+            Ok(g) => g,
+            Err(_) => {
+                self.set_error("TTS worker lock poisoned".into());
+                emit(Action::TtsFinished);
+                return;
+            }
+        };
+        let proc = match self.ensure_worker(&mut worker_guard) {
+            Ok(p) => p,
+            Err(err) => {
+                self.set_error(err);
+                emit(Action::TtsFinished);
+                return;
+            }
+        };
+
+        for verse in &verses {
+            if !self.wait_while_paused(gen) {
+                return;
+            }
+            emit(Action::TtsVerseStarted {
+                number: verse.number,
+            });
+            let req_id = format!("g{gen}-v{}", verse.number);
+            if let Ok(mut active) = self.active_request.lock() {
+                *active = Some(req_id.clone());
+            }
+            let req = json!({
+                "op": "synthesize",
+                "id": req_id,
+                "text": verse.text,
+                "voice": voice,
+                "stream": true,
+            });
+            if let Err(err) = write_json_line(&mut proc.stdin, &req) {
+                self.set_error(err);
+                *worker_guard = None;
+                emit(Action::TtsFinished);
+                return;
+            }
+
+            let mut cancel_sent = false;
+            loop {
+                if !cancel_sent && self.generation.load(Ordering::SeqCst) != gen {
+                    let _ = write_json_line(
+                        &mut proc.stdin,
+                        &json!({"op": "cancel", "id": req_id}),
+                    );
+                    cancel_sent = true;
+                }
+                let ev = match read_json_line(&mut proc.stdout) {
+                    Ok(v) => v,
+                    Err(err) => {
+                        self.set_error(err);
+                        *worker_guard = None;
+                        emit(Action::TtsFinished);
+                        return;
+                    }
+                };
+                match ev["event"].as_str().unwrap_or_default() {
+                    "chunk" => {
+                        if self.generation.load(Ordering::SeqCst) != gen {
+                            continue;
+                        }
+                        let rate = ev["sample_rate"].as_u64().unwrap_or(24_000) as u32;
+                        if let Some(b64) = ev["pcm_b64"].as_str() {
+                            match pcm16_le_b64_to_f32(b64) {
+                                Ok(samples) => self.push_audio(&samples, rate),
+                                Err(err) => self.set_error(err),
+                            }
+                        }
+                    }
+                    "done" => break,
+                    "error" => {
+                        let msg = ev["message"]
+                            .as_str()
+                            .unwrap_or("synthesis error")
+                            .to_string();
+                        self.set_error(msg);
+                        emit(Action::TtsFinished);
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+
+            if let Ok(mut active) = self.active_request.lock() {
+                *active = None;
+            }
+            if self.generation.load(Ordering::SeqCst) != gen {
+                return;
+            }
+            self.wait_audio_drain(gen);
+        }
+
+        if self.generation.load(Ordering::SeqCst) == gen {
+            emit(Action::TtsFinished);
+        }
+    }
+
+    fn stop(&self) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        self.paused.store(false, Ordering::SeqCst);
+        self.clear_audio();
+    }
+
+    fn pause(&self) {
+        self.paused.store(true, Ordering::SeqCst);
+    }
+
+    fn resume(&self) {
+        self.paused.store(false, Ordering::SeqCst);
+    }
+}
+
+fn send_register_voice(
+    proc: &mut WorkerProcess,
+    name: &str,
+    audio: &Path,
+    text: Option<&str>,
+) -> Result<(), String> {
+    let req = json!({
+        "op": "register_voice",
+        "name": name,
+        "audio": audio.display().to_string(),
+        "text": text,
+    });
+    write_json_line(&mut proc.stdin, &req)?;
+    let line = read_json_line(&mut proc.stdout)?;
+    if line["event"] == "error" {
+        let msg = line["message"]
+            .as_str()
+            .unwrap_or("voice registration failed");
+        return Err(msg.to_string());
+    }
+    Ok(())
+}
+
+fn write_json_line(w: &mut impl Write, v: &Value) -> Result<(), String> {
+    serde_json::to_writer(&mut *w, v).map_err(|e| format!("worker write: {e}"))?;
+    w.write_all(b"\n")
+        .and_then(|()| w.flush())
+        .map_err(|e| format!("worker flush: {e}"))
+}
+
+fn read_json_line(r: &mut impl BufRead) -> Result<Value, String> {
+    let mut line = String::new();
+    let n = r
+        .read_line(&mut line)
+        .map_err(|e| format!("worker read: {e}"))?;
+    if n == 0 {
+        return Err("TTS worker closed stdout unexpectedly".into());
+    }
+    serde_json::from_str(&line).map_err(|e| format!("worker json: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+
+    #[test]
+    fn pcm16_b64_decodes_to_normalized_f32() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&0i16.to_le_bytes());
+        bytes.extend_from_slice(&16384i16.to_le_bytes());
+        bytes.extend_from_slice(&(-32768i16).to_le_bytes());
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        let samples = pcm16_le_b64_to_f32(&b64).unwrap();
+        assert_eq!(samples.len(), 3);
+        assert!((samples[0] - 0.0).abs() < 1e-5);
+        assert!((samples[1] - 0.5).abs() < 1e-4);
+        assert!((samples[2] - (-1.0)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn resample_linear_scales_sample_count() {
+        let input: Vec<f32> = (0..240).map(|i| i as f32 / 240.0).collect();
+        let out = resample_linear(&input, 24_000, 48_000);
+        assert_eq!(out.len(), 480);
+        assert!((out[0] - 0.0).abs() < 1e-5);
+        assert!((out[240] - 0.5).abs() < 1e-2);
+    }
+
+    #[test]
+    fn voice_catalog_separates_narrators_and_clones_and_persists() {
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("sample.wav");
+        std::fs::write(&wav, b"RIFF").unwrap();
+        let user_json = dir.path().join("voices.json");
+
+        let mut cat = VoiceCatalog::load(None, user_json.clone(), dir.path());
+        assert!(cat.narrators().iter().any(|v| v.id == "ryan"));
+        assert!(cat.clones().is_empty());
+
+        let added = cat
+            .register_clone("FrJohn", wav.clone(), Some("In the beginning".into()))
+            .unwrap();
+        assert_eq!(added.id, "frjohn");
+        assert_eq!(added.kind, VoiceKind::Clone);
+        assert_eq!(cat.clones().len(), 1);
+
+        // Reloads from user voices.json.
+        let reloaded = VoiceCatalog::load(None, user_json, dir.path());
+        let found = reloaded.find("frjohn").expect("persisted clone");
+        assert_eq!(found.kind, VoiceKind::Clone);
+        assert_eq!(found.reference_audio.as_deref(), Some(wav.as_path()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn desktop_audio_sink_streams_from_mock_worker_and_emits_events() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("mock-tts.sh");
+        std::fs::write(
+            &script,
+            r#"#!/bin/sh
+echo '{"event":"hello","name":"mock","version":"0.1","protocol":1,"sample_rate":24000}'
+while IFS= read -r line; do
+  case "$line" in
+    *'"op":"shutdown"'*)
+      echo '{"event":"bye"}'
+      exit 0
+      ;;
+    *'"op":"synthesize"'*)
+      id=$(printf '%s' "$line" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+      echo "{\"event\":\"chunk\",\"id\":\"$id\",\"seq\":0,\"sample_rate\":24000,\"pcm_b64\":\"AAAAAA==\"}"
+      echo "{\"event\":\"done\",\"id\":\"$id\",\"ok\":true,\"sample_rate\":24000,\"samples\":2,\"chunks\":1,\"cancelled\":false}"
+      ;;
+  esac
+done
+"#,
+        )
+        .unwrap();
+        let mut perms = std::fs::metadata(&script).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&script, perms).unwrap();
+
+        let sink = DesktopAudioSink::new(WorkerConfig {
+            binary: Some(script),
+            voices_json: None,
+            base_dir: None,
+            model_dir: None,
+            use_metal: false,
+            headless_audio: true,
+        });
+        let events: Arc<Mutex<Vec<Action>>> = Arc::new(Mutex::new(Vec::new()));
+        let ev_clone = events.clone();
+        let emit: Emitter = Arc::new(move |a| {
+            ev_clone.lock().unwrap().push(a);
+        });
+        let verses = vec![
+            Verse {
+                number: 1,
+                text: "In the beginning".into(),
+            },
+            Verse {
+                number: 2,
+                text: "And the Word was with God".into(),
+            },
+        ];
+        sink.synthesize(verses, "ryan".into(), emit);
+        assert_eq!(sink.last_error(), None);
+        let got = events.lock().unwrap().clone();
+        assert_eq!(
+            got,
+            vec![
+                Action::TtsVerseStarted { number: 1 },
+                Action::TtsVerseStarted { number: 2 },
+                Action::TtsFinished,
+            ]
+        );
+    }
+
+    #[test]
+    fn missing_worker_binary_sets_error_and_finishes_cleanly() {
+        let sink = DesktopAudioSink::new(WorkerConfig {
+            binary: None,
+            voices_json: None,
+            base_dir: None,
+            model_dir: None,
+            use_metal: false,
+            headless_audio: true,
+        });
+        let events: Arc<Mutex<Vec<Action>>> = Arc::new(Mutex::new(Vec::new()));
+        let ev_clone = events.clone();
+        let emit: Emitter = Arc::new(move |a| {
+            ev_clone.lock().unwrap().push(a);
+        });
+        sink.synthesize(
+            vec![Verse {
+                number: 1,
+                text: "Test".into(),
+            }],
+            "ryan".into(),
+            emit,
+        );
+        assert!(sink.last_error().is_some());
+        assert_eq!(*events.lock().unwrap(), vec![Action::TtsFinished]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn clone_registered_before_synthesize_is_replayed_to_worker() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("frjohn.wav");
+        std::fs::write(&wav, b"RIFF").unwrap();
+        let script = dir.path().join("mock-clone-tts.sh");
+        // Only succeeds if `register_voice` for "frjohn" arrives before `synthesize`.
+        std::fs::write(
+            &script,
+            r#"#!/bin/sh
+registered=""
+echo '{"event":"hello","name":"mock","version":"0.1","protocol":1,"sample_rate":24000}'
+while IFS= read -r line; do
+  case "$line" in
+    *'"op":"shutdown"'*)
+      echo '{"event":"bye"}'
+      exit 0
+      ;;
+    *'"op":"register_voice"'*)
+      name=$(printf '%s' "$line" | sed -n 's/.*"name":"\([^"]*\)".*/\1/p')
+      registered="$registered $name "
+      echo "{\"event\":\"voice_registered\",\"name\":\"$name\"}"
+      ;;
+    *'"op":"synthesize"'*)
+      id=$(printf '%s' "$line" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+      voice=$(printf '%s' "$line" | sed -n 's/.*"voice":"\([^"]*\)".*/\1/p')
+      case "$registered" in
+        *" $voice "*)
+          echo "{\"event\":\"chunk\",\"id\":\"$id\",\"seq\":0,\"sample_rate\":24000,\"pcm_b64\":\"AAAAAA==\"}"
+          echo "{\"event\":\"done\",\"id\":\"$id\",\"ok\":true,\"sample_rate\":24000,\"samples\":2,\"chunks\":1,\"cancelled\":false}"
+          ;;
+        *)
+          echo "{\"event\":\"error\",\"id\":\"$id\",\"message\":\"unknown voice $voice\"}"
+          ;;
+      esac
+      ;;
+  esac
+done
+"#,
+        )
+        .unwrap();
+        let mut perms = std::fs::metadata(&script).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&script, perms).unwrap();
+
+        let sink = DesktopAudioSink::new(WorkerConfig {
+            binary: Some(script),
+            voices_json: None,
+            base_dir: None,
+            model_dir: None,
+            use_metal: false,
+            headless_audio: true,
+        });
+        // Register before worker has spawned.
+        sink.register_voice("frjohn", &wav, Some("In the beginning"))
+            .unwrap();
+
+        let events: Arc<Mutex<Vec<Action>>> = Arc::new(Mutex::new(Vec::new()));
+        let ev_clone = events.clone();
+        let emit: Emitter = Arc::new(move |a| {
+            ev_clone.lock().unwrap().push(a);
+        });
+        sink.synthesize(
+            vec![Verse {
+                number: 1,
+                text: "In the beginning".into(),
+            }],
+            "frjohn".into(),
+            emit,
+        );
+        assert_eq!(sink.last_error(), None);
+        assert_eq!(
+            *events.lock().unwrap(),
+            vec![Action::TtsVerseStarted { number: 1 }, Action::TtsFinished]
+        );
+    }
+}

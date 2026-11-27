@@ -84,6 +84,7 @@ fn navigate(harness: &mut Harness<'_, DesktopApp>, book: &str, chapter: u16) {
 fn dispatch_navigate_moves_the_passage_in_state() {
     let data_dir = tempfile::tempdir().unwrap();
     let mut harness = harness_for(data_dir.path());
+    harness.state_mut().wait_idle(Duration::from_secs(5));
     harness.run();
     navigate(&mut harness, "John", 3);
     settle(&mut harness, "John", 3);
@@ -98,6 +99,7 @@ fn dispatch_navigate_moves_the_passage_in_state() {
 fn dispatch_rejects_malformed_actions() {
     let data_dir = tempfile::tempdir().unwrap();
     let mut harness = harness_for(data_dir.path());
+    harness.state_mut().wait_idle(Duration::from_secs(5));
     harness.run();
     let ctx = egui::Context::default();
     let result = DesktopControl::new(harness.state_mut(), &ctx).dispatch_json(json!({"Nope": 1}));

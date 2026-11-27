@@ -281,3 +281,143 @@ fn inspector_says_greek_ot_is_coming_for_ot_books() {
     harness.run();
     harness.get_by_label_contains("Greek OT coming (Swete)");
 }
+
+#[test]
+fn compact_480x320_keeps_rail_tabs_and_top_controls_in_bounds() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let mut harness = harness_sized(data_dir.path(), egui::vec2(480.0, 320.0));
+    for _ in 0..6 {
+        harness.state_mut().wait_idle(Duration::from_millis(50));
+        harness.run_steps(1);
+    }
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(480.0, 320.0));
+    let expected = [
+        "Reader",
+        "Search",
+        "Study",
+        "Notes",
+        "Library",
+        "Voice",
+        "Stats",
+        "Settings",
+        "Previous chapter",
+        "Next chapter",
+        "Toggle inspector",
+    ];
+    let nodes = harness.state().ui_nodes();
+    let mut primary = Vec::new();
+    for label in expected {
+        let node = nodes
+            .iter()
+            .find(|n| n.label == label)
+            .unwrap_or_else(|| panic!("missing `{label}` at 480x320"));
+        assert!(
+            window.expand(1.0).contains_rect(node.rect),
+            "`{label}` {:?} is outside 480x320",
+            node.rect
+        );
+        primary.push((label, node.rect));
+    }
+    for (i, (la, a)) in primary.iter().enumerate() {
+        for (lb, b) in &primary[i + 1..] {
+            let inter = a.intersect(*b);
+            assert!(
+                inter.width() <= 1.0 || inter.height() <= 1.0,
+                "`{la}` {a:?} overlaps `{lb}` {b:?} at 480x320"
+            );
+        }
+    }
+}
+
+#[test]
+fn primary_witness_lacking_book_shows_not_in_witness_empty_state() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let mut harness = harness_for(data_dir.path());
+    // grc-rp2018 is NT-only and lacks Genesis.
+    harness.state_mut().dispatch(Action::Navigate {
+        passage: Passage::new("grc-rp2018", "Genesis", 1, None),
+    });
+    settle(&mut harness, "Genesis", 1);
+    match &harness.state().state().chapter {
+        Job::Ready(verses) => assert!(verses.is_empty()),
+        other => panic!("expected empty Ready, got {other:?}"),
+    }
+    harness.get_by_label("Not in grc-rp2018");
+}
+
+#[test]
+fn voice_tab_picks_narrator_and_controls_play_pause_stop() {
+    use std::sync::Arc;
+    use metanoia_runtime::{AudioSink, Emitter};
+    use metanoia_state::{TtsStatus, Verse};
+
+    /// Test sink that enters Playing on verse 1 and stays there until stopped.
+    struct HoldSink;
+    impl AudioSink for HoldSink {
+        fn synthesize(&self, verses: Vec<Verse>, _voice: String, emit: Emitter) {
+            if let Some(first) = verses.first() {
+                emit(Action::TtsVerseStarted {
+                    number: first.number,
+                });
+            }
+        }
+    }
+
+    let data_dir = tempfile::tempdir().unwrap();
+    let content = content_dir(data_dir.path());
+    let paths = Paths {
+        content_dir: content.clone(),
+        content_db: None,
+        user_db: data_dir.path().join("user.db"),
+        settings_json: data_dir.path().join("settings.json"),
+    };
+    let runtime = Runtime::with_audio(paths, Arc::new(HoldSink)).unwrap();
+    let catalog = Catalog::load(&content, "orthodox").unwrap();
+    let app = DesktopApp::new(runtime, catalog, &egui::Context::default());
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1440.0, 900.0))
+        .build_ui_state(
+            |ui, app: &mut DesktopApp| {
+                app.logic();
+                app.show(ui);
+            },
+            app,
+        );
+    harness.state_mut().dispatch(Action::Navigate {
+        passage: Passage::new("eng-web", "John", 3, None),
+    });
+    settle(&mut harness, "John", 3);
+
+    // Switch to Voice tab and pick "Ryan" from the Narrator Library.
+    harness.get_by_role_and_label(Role::Tab, "Voice").click();
+    harness.run();
+    harness.get_by_label("Ryan").click();
+    harness.run();
+    assert_eq!(harness.state().state().settings.selected_voice, "ryan");
+    assert_eq!(harness.state().state().tts.voice, "ryan");
+
+    // Play -> enters Playing on verse 1, then Pause -> Paused, then Stop -> Idle.
+    harness.state_mut().dispatch(Action::TtsPlay);
+    harness.state_mut().wait_idle(Duration::from_secs(5));
+    harness.run_steps(2);
+    assert_eq!(harness.state().state().tts.status, TtsStatus::Playing);
+    assert_eq!(harness.state().state().tts.current_verse, Some(1));
+
+    harness.state_mut().dispatch(Action::TtsPause);
+    harness.run_steps(1);
+    assert_eq!(harness.state().state().tts.status, TtsStatus::Paused);
+
+    harness.state_mut().dispatch(Action::TtsPlay);
+    harness.run_steps(1);
+    assert_eq!(harness.state().state().tts.status, TtsStatus::Playing);
+
+    // Switch back to Reader while verse 1 is speaking to verify verse-follow rendering.
+    harness.get_by_role_and_label(Role::Tab, "Reader").click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().state().tts.current_verse, Some(1));
+
+    harness.state_mut().dispatch(Action::TtsStop);
+    harness.run_steps(1);
+    assert_eq!(harness.state().state().tts.status, TtsStatus::Idle);
+    assert_eq!(harness.state().state().tts.current_verse, None);
+}

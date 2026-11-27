@@ -3,7 +3,7 @@
 use egui::{ComboBox, DragValue, Frame, Key, Panel, RichText, Role, TextEdit, Ui};
 use metanoia_core::reference::suggest_books;
 use metanoia_db::corpus::{ENGLISH_BIBLE, GREEK_BIBLE};
-use metanoia_state::{Action, Passage, SettingsPatch, State, Tab};
+use metanoia_state::{Action, Passage, SettingsPatch, State, Tab, TtsStatus};
 use metanoia_ui::tokens::{radius, space};
 use metanoia_ui::{glass_button, glass_panel_at, icon_button, icon_toggle, Depth, Icon};
 
@@ -61,6 +61,8 @@ pub enum Density {
     Compact,
     /// As compact, with the search box collapsed to an icon and the smallest fields.
     Tight,
+    /// Very narrow windows (down to 480 px): keep core navigation + inspector in bounds.
+    Micro,
 }
 
 impl Density {
@@ -68,14 +70,18 @@ impl Density {
     pub const FULL_FROM: f32 = 1700.0;
     /// Bar width (px) from which the search box stays inline.
     pub const COMPACT_FROM: f32 = 1180.0;
+    /// Bar width (px) below which secondary controls hide to avoid overflow at 480 px.
+    pub const TIGHT_FROM: f32 = 700.0;
 
     pub fn for_width(width: f32) -> Self {
         if width >= Self::FULL_FROM {
             Self::Full
         } else if width >= Self::COMPACT_FROM {
             Self::Compact
-        } else {
+        } else if width >= Self::TIGHT_FROM {
             Self::Tight
+        } else {
+            Self::Micro
         }
     }
 
@@ -89,6 +95,7 @@ impl Density {
             Self::Full => (170.0, 190.0, 150.0, 124.0),
             Self::Compact => (130.0, 130.0, 110.0, 110.0),
             Self::Tight => (100.0, 100.0, 90.0, 80.0),
+            Self::Micro => (76.0, 76.0, 64.0, 60.0),
         }
     }
 }
@@ -139,8 +146,10 @@ pub fn show(
                 let density = Density::for_width(rect.width());
                 ui.horizontal_centered(|ui| {
                     passage_picker(ui, density, state, catalog, actions);
-                    quick_jump(ui, density, state, actions);
-                    books_button(ui, density);
+                    if density != Density::Micro {
+                        quick_jump(ui, density, state, actions);
+                        books_button(ui, density);
+                    }
                     search_field(ui, density, state, actions);
                     narration(ui, density, state, actions);
                 });
@@ -200,7 +209,7 @@ fn passage_picker(
             ),
         });
     }
-    if density != Density::Tight {
+    if !matches!(density, Density::Tight | Density::Micro) {
         ui.label(chapter_of_label(count));
     }
 
@@ -211,7 +220,9 @@ fn passage_picker(
     }
 
     witness_picker(ui, density, state, catalog, actions);
-    parallel_controls(ui, density, state, catalog, actions);
+    if density != Density::Micro {
+        parallel_controls(ui, density, state, catalog, actions);
+    }
 }
 
 /// Witness picker: the two continuous Bibles first, then every shipping witness grouped
@@ -533,7 +544,7 @@ pub fn open_search(ctx: &egui::Context) {
 /// The search box inline, or (when the bar is too narrow) an icon that opens it in a small
 /// popup under the button. The popup closes on Enter or Escape.
 fn search_field(ui: &mut Ui, density: Density, state: &State, actions: &mut Vec<Action>) {
-    if density != Density::Tight {
+    if !matches!(density, Density::Tight | Density::Micro) {
         let width = if density.labels() { 160.0 } else { 130.0 };
         search_box(ui, state, actions, width);
         return;
@@ -590,13 +601,23 @@ fn search_box(ui: &mut Ui, state: &State, actions: &mut Vec<Action>, width: f32)
 }
 
 fn narration(ui: &mut Ui, density: Density, state: &State, actions: &mut Vec<Action>) {
-    let play = bar_button(ui, density, Icon::Play, "Play", "Play narration", false);
-    if play.clicked() {
-        actions.push(Action::TtsPlay);
+    if state.tts.status == TtsStatus::Playing {
+        let pause = bar_button(ui, density, Icon::Pause, "Pause", "Pause narration", true);
+        if pause.clicked() {
+            actions.push(Action::TtsPause);
+        }
+    } else {
+        let active = state.tts.status == TtsStatus::Synthesizing;
+        let play = bar_button(ui, density, Icon::Play, "Play", "Play narration", active);
+        if play.clicked() {
+            actions.push(Action::TtsPlay);
+        }
     }
-    let stop = bar_button(ui, density, Icon::Square, "Stop", "Stop narration", false);
-    if stop.clicked() {
-        actions.push(Action::TtsStop);
+    if density != Density::Micro {
+        let stop = bar_button(ui, density, Icon::Square, "Stop", "Stop narration", false);
+        if stop.clicked() {
+            actions.push(Action::TtsStop);
+        }
     }
     let inspector = bar_button(
         ui,

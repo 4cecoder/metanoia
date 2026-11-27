@@ -1,5 +1,6 @@
 //! `DesktopApp`: owns the runtime and renders `State`. Every interaction is an `Action`.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use egui::{CentralPanel, Context, Frame, Key, LayerId, Modifiers, Rect, Ui};
@@ -14,6 +15,7 @@ use crate::catalog::Catalog;
 use crate::control::ControlState;
 use crate::glass::GlassPanels;
 use crate::theme;
+use crate::tts::{DesktopAudioSink, VoiceCatalog};
 use crate::ui_registry::{self, UiNode};
 use crate::views::{self, TABS};
 
@@ -23,6 +25,8 @@ const TICK: Duration = Duration::from_secs(1);
 pub struct DesktopApp {
     runtime: Runtime,
     catalog: Catalog,
+    voices: VoiceCatalog,
+    audio_sink: Option<Arc<DesktopAudioSink>>,
     /// wgpu state from eframe. `None` when the renderer is not wgpu; the UI then paints frosted fallbacks.
     render_state: Option<eframe::egui_wgpu::RenderState>,
     glass: Option<Glass>,
@@ -68,6 +72,8 @@ impl DesktopApp {
         Self {
             runtime,
             catalog,
+            voices: VoiceCatalog::default(),
+            audio_sink: None,
             render_state: None,
             glass: None,
             glass_key: None,
@@ -94,6 +100,12 @@ impl DesktopApp {
     pub fn attach_render_state(&mut self, render_state: Option<eframe::egui_wgpu::RenderState>) {
         self.render_state = render_state;
         self.glass_key = None;
+    }
+
+    /// Attaches the voice catalog and desktop TTS worker sink for the Voice tab.
+    pub fn attach_voice(&mut self, voices: VoiceCatalog, sink: Arc<DesktopAudioSink>) {
+        self.voices = voices;
+        self.audio_sink = Some(sink);
     }
 
     /// Applies completed background results and sends the clock tick. Runs once per frame before `show`.
@@ -231,6 +243,8 @@ impl DesktopApp {
                 ui,
                 state,
                 &self.catalog,
+                &mut self.voices,
+                self.audio_sink.as_deref(),
                 self.runtime.last_error(),
                 &mut sink,
                 &mut actions,
@@ -352,10 +366,13 @@ fn push_neighbour_book(state: &State, catalog: &Catalog, delta: i32, actions: &m
 }
 
 /// The central glass card: the reading column on the Reader tab, the other tabs' content otherwise.
+#[allow(clippy::too_many_arguments)]
 fn central(
     ui: &mut Ui,
     state: &State,
     catalog: &Catalog,
+    voices: &mut VoiceCatalog,
+    audio_sink: Option<&DesktopAudioSink>,
     last_error: Option<&str>,
     sink: &mut GlassPanels<'_>,
     actions: &mut Vec<Action>,
@@ -378,7 +395,7 @@ fn central(
                 Tab::Study => views::study::content(ui, state, actions),
                 Tab::Notes => views::notes::content(ui, state, actions),
                 Tab::Library => views::library::content(ui, state, actions),
-                Tab::Voice => views::voice::content(ui, state, actions),
+                Tab::Voice => views::voice::content(ui, state, voices, audio_sink, actions),
                 Tab::Stats => views::stats::content(ui, state, actions),
                 Tab::Settings => {
                     views::settings::content(ui, state, catalog, actions);

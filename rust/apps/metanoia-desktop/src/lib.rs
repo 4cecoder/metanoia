@@ -9,6 +9,7 @@ pub mod glass;
 pub mod navigation;
 pub mod paths;
 pub mod theme;
+pub mod tts;
 pub mod ui_registry;
 pub mod views;
 

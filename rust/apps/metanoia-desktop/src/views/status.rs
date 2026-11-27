@@ -25,6 +25,11 @@ pub fn show(
             let text = match &state.chapter {
                 Job::Loading => format!("Loading {}", passage_title(&state.passage)),
                 Job::Failed(err) => format!("Could not load chapter: {err}"),
+                Job::Ready(verses) if verses.is_empty() => format!(
+                    "{} \u{00b7} Not in {}",
+                    passage_title(&state.passage),
+                    crate::format::witness_short(&state.passage.version)
+                ),
                 Job::Ready(verses) => format!(
                     "{} \u{00b7} {} verses",
                     passage_title(&state.passage),

@@ -298,3 +298,16 @@ fn parallel_witness_lacking_the_book_is_empty_not_failed() {
         other => panic!("parallel should be an empty Ready, got {other:?}"),
     }
 }
+
+#[test]
+fn primary_witness_lacking_the_book_is_empty_not_failed() {
+    let fx = fixture();
+    let mut rt = Runtime::new(fx.paths.clone()).unwrap();
+    // The Robinson-Pierpont fixture has NT only (no Genesis).
+    rt.dispatch(navigate("grc-rp2018", "Genesis", 1));
+    assert!(rt.run_until_idle(IDLE));
+    match &rt.state().chapter {
+        Job::Ready(verses) => assert!(verses.is_empty(), "{verses:?}"),
+        other => panic!("chapter should be an empty Ready, got {other:?}"),
+    }
+}

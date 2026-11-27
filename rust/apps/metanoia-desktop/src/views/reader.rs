@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use egui::style::ScrollAnimation;
 use egui::{Align, Id, Layout, Rect, Response, RichText, Role, ScrollArea, Sense, Ui, UiBuilder};
-use metanoia_state::{Action, Job, Passage, ScrollAnchor, State, Verse};
+use metanoia_state::{Action, Job, Passage, ScrollAnchor, State, TtsStatus, Verse};
 use metanoia_ui::components::scripture_measure;
 use metanoia_ui::tokens::{highlight_color, size, space};
 use metanoia_ui::{current_palette, fonts, verse_column_width, verse_row_styled, VerseStyle};
@@ -608,6 +608,9 @@ fn draw_block(ui: &mut Ui, pass: &mut Pass<'_>, block: &BlockView<'_>) -> Rect {
 fn block_body(ui: &mut Ui, pass: &mut Pass<'_>, block: &BlockView<'_>) {
     block_heading(ui, pass, block);
     match block.verses {
+        Job::Ready(verses) if verses.is_empty() => {
+            empty_witness_notice(ui, pass, block);
+        }
         Job::Ready(verses) => {
             let right: std::collections::BTreeMap<u16, &str> = match block.parallel {
                 Job::Ready(v) if pass.state.settings.parallel => {
@@ -652,6 +655,49 @@ fn block_body(ui: &mut Ui, pass: &mut Pass<'_>, block: &BlockView<'_>) {
             pass.pending = None;
             pass.applied = true;
         }
+    }
+}
+
+/// Empty state shown when the primary witness lacks the current book/chapter.
+fn empty_witness_notice(ui: &mut Ui, pass: &Pass<'_>, block: &BlockView<'_>) {
+    let p = current_palette(ui.ctx());
+    let name = crate::format::witness_short(&block.passage.version);
+    let msg = format!("Not in {name}");
+    let show_notice = |ui: &mut Ui| {
+        ui.add_space(space::MD);
+        let label = ui.label(
+            RichText::new(&msg)
+                .size(pass.style.font_size)
+                .color(p.fg_muted),
+        );
+        if !pass.dry {
+            super::set_label(&label, Role::Label, &msg);
+            record(&label, Role::Label, &msg, None);
+        }
+        ui.add_space(space::XS);
+        ui.label(
+            RichText::new("Switch witnesses in the top bar to read this book.")
+                .size(size::SM)
+                .color(p.fg_muted),
+        );
+        ui.add_space(space::MD);
+    };
+    if pass.state.settings.parallel {
+        ui.columns(2, |cols| {
+            show_notice(&mut cols[0]);
+            if let Job::Ready(right_verses) = block.parallel {
+                for v in right_verses {
+                    cols[1].label(
+                        RichText::new(&v.text)
+                            .size(pass.style.font_size)
+                            .color(p.fg_primary),
+                    );
+                    cols[1].add_space(space::XS);
+                }
+            }
+        });
+    } else {
+        show_notice(ui);
     }
 }
 
@@ -879,16 +925,35 @@ fn plain_row(ui: &mut Ui, pass: &mut Pass<'_>, block: &BlockView<'_>, verse: &Ve
     row.rect
 }
 
+/// Scrolls the reader to the verse currently being spoken so narration stays in view.
+fn follow_narration(ui: &Ui, row: &Response, number: u16, speaking: bool) {
+    let id = Id::unique("metanoia.reader.followed_tts_verse");
+    let followed: Option<u16> = ui.data(|d| d.get_temp(id));
+    if speaking && followed != Some(number) {
+        row.scroll_to_me(Some(Align::Center));
+        ui.data_mut(|d| d.insert_temp(id, number));
+    } else if !speaking && followed == Some(number) {
+        ui.data_mut(|d| d.remove::<u16>(id));
+    }
+}
+
 /// A verse row of the focused chapter, with its hover actions. Returns the row's rectangle.
 fn focused_row(ui: &mut Ui, pass: &mut Pass<'_>, verse: &Verse) -> Rect {
     let state = pass.state;
     let n = verse.number;
     let selected = state.selection.contains(&n);
-    let highlight = state
+    let speaking = state.tts.status != TtsStatus::Idle && state.tts.current_verse == Some(n);
+    let p = current_palette(ui.ctx());
+    let user_highlight = state
         .annotations
         .highlights
         .get(&n)
         .and_then(|c| highlight_color(c));
+    let highlight = if speaking {
+        user_highlight.or(Some(p.selection))
+    } else {
+        user_highlight
+    };
     let has_note = state
         .annotations
         .notes
@@ -900,23 +965,31 @@ fn focused_row(ui: &mut Ui, pass: &mut Pass<'_>, verse: &Verse) -> Rect {
         &pass.style,
         n,
         &verse.text,
-        selected,
+        selected || speaking,
         highlight,
         has_note,
         bookmarked,
     );
+    if speaking && !pass.dry {
+        let bar = Rect::from_min_size(
+            r.row.rect.left_top() + egui::vec2(0.0, 2.0),
+            egui::vec2(3.0, (r.row.rect.height() - 4.0).max(4.0)),
+        );
+        ui.painter().rect_filled(bar, 1.5, p.accent);
+    }
     if pass.dry {
         return r.row.rect;
     }
     record_verse(&r, n, &verse.text);
     follow_selection(ui, &r.row, n, selected);
+    follow_narration(ui, &r.row, n, speaking);
     let actions = &mut *pass.actions;
     if r.row.clicked() {
         actions.push(Action::SelectVerse { number: n });
     }
     if r.highlight.clicked() {
         select_only(state, n, actions);
-        let color = if highlight.is_some() {
+        let color = if user_highlight.is_some() {
             None
         } else {
             Some("gold".to_string())

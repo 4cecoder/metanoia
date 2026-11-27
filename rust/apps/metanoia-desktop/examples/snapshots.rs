@@ -60,6 +60,26 @@ fn main() -> ExitCode {
         let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         println!("{} ({bytes} bytes)", path.display());
     }
+    let compact_path = out.join("compact-480x320.png");
+    if let Err(err) = snapshot_compact(&content, data_dir.path(), &compact_path) {
+        eprintln!("snapshots: compact-480x320: {err}");
+        return ExitCode::FAILURE;
+    }
+    println!(
+        "{} ({} bytes)",
+        compact_path.display(),
+        std::fs::metadata(&compact_path).map(|m| m.len()).unwrap_or(0)
+    );
+    let missing_path = out.join("not-in-witness.png");
+    if let Err(err) = snapshot_not_in_witness(&content, data_dir.path(), &missing_path) {
+        eprintln!("snapshots: not-in-witness: {err}");
+        return ExitCode::FAILURE;
+    }
+    println!(
+        "{} ({} bytes)",
+        missing_path.display(),
+        std::fs::metadata(&missing_path).map(|m| m.len()).unwrap_or(0)
+    );
     ExitCode::SUCCESS
 }
 
@@ -136,4 +156,102 @@ fn settle(harness: &mut Harness<'_, DesktopApp>) -> Result<(), String> {
         }
     }
     Err("John 3 did not load".into())
+}
+
+fn snapshot_compact(content: &Path, data_dir: &Path, path: &Path) -> Result<(), String> {
+    let paths = Paths {
+        content_dir: content.to_path_buf(),
+        content_db: None,
+        user_db: data_dir.join("user.db"),
+        settings_json: data_dir.join("settings.json"),
+    };
+    let runtime = Runtime::new(paths).map_err(|e| e.to_string())?;
+    let catalog = Catalog::load(content, "orthodox").map_err(|e| e.to_string())?;
+    let app = DesktopApp::new(runtime, catalog, &egui::Context::default());
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(480.0, 320.0))
+        .wgpu()
+        .build_ui_state(
+            |ui, app: &mut DesktopApp| {
+                app.logic();
+                app.show(ui);
+            },
+            app,
+        );
+    harness.state_mut().dispatch(Action::SwitchTab {
+        tab: Tab::Reader,
+    });
+    harness.state_mut().dispatch(Action::UpdateSettings {
+        patch: SettingsPatch {
+            theme_mode: Some("night".to_string()),
+            parallel: Some(false),
+            ..SettingsPatch::default()
+        },
+    });
+    harness.state_mut().dispatch(Action::Navigate {
+        passage: Passage::new("greek-bible", "John", 3, None),
+    });
+    settle(&mut harness)?;
+    for _ in 0..3 {
+        harness.state_mut().wait_idle(Duration::from_millis(50));
+        harness.run();
+    }
+    let image = harness.render()?;
+    image
+        .save(path)
+        .map_err(|e| format!("write {}: {e}", path.display()))
+}
+
+fn snapshot_not_in_witness(content: &Path, data_dir: &Path, path: &Path) -> Result<(), String> {
+    let paths = Paths {
+        content_dir: content.to_path_buf(),
+        content_db: None,
+        user_db: data_dir.join("user.db"),
+        settings_json: data_dir.join("settings.json"),
+    };
+    let runtime = Runtime::new(paths).map_err(|e| e.to_string())?;
+    let catalog = Catalog::load(content, "orthodox").map_err(|e| e.to_string())?;
+    let app = DesktopApp::new(runtime, catalog, &egui::Context::default());
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1440.0, 900.0))
+        .wgpu()
+        .build_ui_state(
+            |ui, app: &mut DesktopApp| {
+                app.logic();
+                app.show(ui);
+            },
+            app,
+        );
+    harness.state_mut().dispatch(Action::SwitchTab {
+        tab: Tab::Reader,
+    });
+    harness.state_mut().dispatch(Action::UpdateSettings {
+        patch: SettingsPatch {
+            theme_mode: Some("night".to_string()),
+            parallel: Some(false),
+            ..SettingsPatch::default()
+        },
+    });
+    harness.state_mut().dispatch(Action::Navigate {
+        passage: Passage::new("eng-lxxe", "Matthew", 1, None),
+    });
+    for _ in 0..300 {
+        harness.state_mut().wait_idle(Duration::from_millis(50));
+        harness.run_steps(1);
+        let state = harness.state().state();
+        if state.passage.book == "Matthew"
+            && state.passage.chapter == 1
+            && matches!(state.chapter, Job::Ready(_))
+        {
+            break;
+        }
+    }
+    for _ in 0..3 {
+        harness.state_mut().wait_idle(Duration::from_millis(50));
+        harness.run();
+    }
+    let image = harness.render()?;
+    image
+        .save(path)
+        .map_err(|e| format!("write {}: {e}", path.display()))
 }

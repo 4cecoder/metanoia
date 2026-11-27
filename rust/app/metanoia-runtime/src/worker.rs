@@ -260,12 +260,21 @@ fn worker_loop(
 }
 
 /// The verses of `passage` in its witness (composites resolve per book).
+/// A known book that this witness lacks is not an error: it settles as empty
+/// so the reader can show a calm "Not in <witness>" state.
 fn load_verses(db: &Corpus, passage: &Passage) -> Result<Vec<Verse>, String> {
     let witness = db.resolve_witness(&passage.version, &passage.book);
     let rows = db
         .chapter(&witness, &passage.book, u32::from(passage.chapter))
         .map_err(|e| e.to_string())?;
     if rows.is_empty() {
+        if db
+            .resolve_work(&passage.book)
+            .map_err(|e| e.to_string())?
+            .is_some()
+        {
+            return Ok(Vec::new());
+        }
         return Err(format!(
             "no verses for {} {} in {}",
             passage.book, passage.chapter, witness

@@ -2,9 +2,11 @@
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use metanoia_desktop::catalog::Catalog;
 use metanoia_desktop::paths::{default_data_dir, find_content_dir, parse_args, Cli};
+use metanoia_desktop::tts::{find_voices_json, DesktopAudioSink, VoiceCatalog, WorkerConfig};
 use metanoia_desktop::DesktopApp;
 use metanoia_runtime::{Paths, Runtime};
 
@@ -54,7 +56,24 @@ fn main() -> ExitCode {
         user_db: data_dir.join("user.db"),
         settings_json: data_dir.join("settings.json"),
     };
-    let runtime = match Runtime::new(paths) {
+    let found_voices = find_voices_json(&starts);
+    let user_voices = data_dir.join("voices.json");
+    let voice_base = found_voices
+        .as_ref()
+        .map(|(_, base)| base.clone())
+        .unwrap_or_else(|| data_dir.clone());
+    let voices = VoiceCatalog::load(
+        found_voices.as_ref().map(|(p, _)| p.as_path()),
+        user_voices,
+        &voice_base,
+    );
+    let audio_sink = Arc::new(DesktopAudioSink::new(WorkerConfig {
+        voices_json: found_voices.as_ref().map(|(p, _)| p.clone()),
+        base_dir: Some(voice_base),
+        ..WorkerConfig::default()
+    }));
+    audio_sink.seed_clones(&voices);
+    let runtime = match Runtime::with_audio(paths, audio_sink.clone()) {
         Ok(runtime) => runtime,
         Err(err) => {
             eprintln!("metanoia: {err}");
@@ -91,6 +110,7 @@ fn main() -> ExitCode {
         options,
         Box::new(move |cc| {
             let mut app = DesktopApp::new(runtime, catalog, &cc.egui_ctx);
+            app.attach_voice(voices, audio_sink);
             app.attach_render_state(cc.wgpu_render_state.clone());
             #[cfg(unix)]
             if let Some(server) = control_server {
