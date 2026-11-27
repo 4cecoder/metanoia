@@ -52,6 +52,21 @@ pub struct SynthStats {
 /// Audio is streamed chunk by chunk into `sink`. Returning `false` from the
 /// sink cancels the remaining work and yields `cancelled: true` in the stats.
 pub trait Engine {
+    /// Names of the voices this engine can speak with.
+    fn voice_names(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Registers (or replaces) a clone voice from a reference WAV and its transcript.
+    fn register_voice(
+        &mut self,
+        _name: &str,
+        _reference_audio: &std::path::Path,
+        _reference_text: Option<&str>,
+    ) -> Result<()> {
+        Err(crate::Error::Engine("register_voice unsupported".into()))
+    }
+
     fn synthesize(
         &mut self,
         req: &SynthRequest,

@@ -1,0 +1,178 @@
+//! `metanoia_tts::Engine` backed by the pure-Rust Qwen3-TTS pipeline, plus the voice
+//! registry glue the `metanoia-tts` worker binary uses.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use metanoia_qwen::pipeline::{
+    read_ref_codes_bin, AudioChunk as QChunk, QwenTts, Stop, SynthParams, Voice as QVoice,
+};
+use metanoia_tts::chunk::{split_units, DEFAULT_MAX_CHARS};
+use metanoia_tts::voice::VoiceRegistry;
+use metanoia_tts::{AudioChunk, Engine, Error, Result, SynthRequest, SynthStats};
+
+fn eng(e: impl std::fmt::Display) -> Error {
+    Error::Engine(e.to_string())
+}
+
+/// Maps an ISO-ish tag to the model's language name; unknown tags pass through.
+pub fn language_name(tag: &str) -> String {
+    match tag.to_ascii_lowercase().as_str() {
+        "en" => "English",
+        "zh" => "Chinese",
+        "ja" => "Japanese",
+        "ko" => "Korean",
+        "de" => "German",
+        "fr" => "French",
+        "ru" => "Russian",
+        "pt" => "Portuguese",
+        "es" => "Spanish",
+        "it" => "Italian",
+        _ => return tag.to_owned(),
+    }
+    .to_owned()
+}
+
+#[derive(Debug, Clone)]
+struct CloneSpec {
+    wav: PathBuf,
+    text: Option<String>,
+}
+
+/// Qwen3-TTS engine with named voices.
+#[derive(Debug)]
+pub struct QwenEngine {
+    tts: QwenTts,
+    voices: BTreeMap<String, Option<CloneSpec>>,
+    /// Sampling defaults; the request seed and language override.
+    pub params: SynthParams,
+}
+
+impl QwenEngine {
+    /// `registry` voices with a reference clip become clone voices, the rest plain.
+    pub fn new(tts: QwenTts, registry: Option<&VoiceRegistry>) -> Self {
+        let mut voices = BTreeMap::new();
+        voices.insert("default".to_owned(), None);
+        if let Some(reg) = registry {
+            for name in reg.names() {
+                if let Some(v) = reg.get(name) {
+                    let spec = v.reference_audio.clone().map(|wav| CloneSpec {
+                        wav,
+                        text: v.reference_text.clone(),
+                    });
+                    voices.insert(v.name.clone(), spec);
+                }
+            }
+        }
+        Self {
+            tts,
+            voices,
+            params: SynthParams::default(),
+        }
+    }
+
+    /// The underlying pipeline.
+    pub fn pipeline(&mut self) -> &mut QwenTts {
+        &mut self.tts
+    }
+
+    fn resolve(&self, name: &str) -> Result<QVoice> {
+        let key = if name.is_empty() {
+            "default".to_owned()
+        } else {
+            name.to_ascii_lowercase()
+        };
+        match self.voices.get(&key) {
+            None => Err(Error::Voice {
+                voice: name.to_owned(),
+                reason: "unknown voice".into(),
+            }),
+            Some(None) => Ok(QVoice::Default),
+            Some(Some(spec)) => {
+                // Optional sidecar `<clip>.codes.bin` carries precomputed ICL reference codes.
+                let mut side = spec.wav.clone().into_os_string();
+                side.push(".codes.bin");
+                let ref_codes = read_ref_codes_bin(Path::new(&side)).ok();
+                Ok(QVoice::Clone {
+                    ref_wav: spec.wav.clone(),
+                    ref_text: spec.text.clone(),
+                    ref_codes,
+                    ref_speaker: None,
+                })
+            }
+        }
+    }
+}
+
+impl Engine for QwenEngine {
+    fn voice_names(&self) -> Vec<String> {
+        self.voices.keys().cloned().collect()
+    }
+
+    fn register_voice(
+        &mut self,
+        name: &str,
+        reference_audio: &Path,
+        reference_text: Option<&str>,
+    ) -> Result<()> {
+        let key = name.trim().to_ascii_lowercase();
+        if key.is_empty() {
+            return Err(eng("empty voice name"));
+        }
+        let spec = CloneSpec {
+            wav: reference_audio.to_path_buf(),
+            text: reference_text.map(str::to_owned),
+        };
+        self.voices.insert(key.clone(), Some(spec));
+        // Compute the x-vector now so a bad clip fails at registration and the first
+        // synthesis hits the cache.
+        let voice = self.resolve(&key)?;
+        if let Err(e) = self.tts.prepare_voice(&voice) {
+            self.voices.remove(&key);
+            return Err(eng(e));
+        }
+        Ok(())
+    }
+
+    fn synthesize(
+        &mut self,
+        req: &SynthRequest,
+        sink: &mut dyn FnMut(AudioChunk) -> bool,
+    ) -> Result<SynthStats> {
+        let voice = self.resolve(&req.voice.name)?;
+        let mut params = self.params.clone();
+        params.seed = match req.seed {
+            Some(s) => s as i64,
+            None => SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(42, |d| (d.as_nanos() & 0x7fff_ffff) as i64),
+        };
+        params.language = language_name(&req.language);
+        let mut stats = SynthStats::default();
+        for unit in split_units(&req.text, DEFAULT_MAX_CHARS) {
+            let mut stopped = false;
+            let s = self
+                .tts
+                .synthesize(&unit, &voice, &params, |c: QChunk| {
+                    let n = c.samples.len();
+                    let ok = sink(AudioChunk {
+                        samples: c.samples,
+                        sample_rate: c.sample_rate,
+                    });
+                    stats.chunks += 1;
+                    stats.samples += n;
+                    if !ok {
+                        stopped = true;
+                    }
+                    ok
+                })
+                .map_err(eng)?;
+            if stopped || s.stop == Stop::Cancelled {
+                stats.cancelled = true;
+                break;
+            }
+        }
+        Ok(stats)
+    }
+}

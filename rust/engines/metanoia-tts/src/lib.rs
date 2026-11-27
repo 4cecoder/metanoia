@@ -13,6 +13,7 @@ pub mod protocol;
 pub mod remote;
 pub mod voice;
 pub mod wav;
+pub mod worker;
 
 pub use engine::{AudioChunk, Engine, SynthRequest, SynthStats, VoiceRef};
 pub use null::NullEngine;
@@ -36,6 +37,9 @@ pub enum Error {
     /// A worker protocol line was not a valid request.
     #[error("invalid worker request")]
     InvalidRequest,
+    /// The engine failed to load or synthesize.
+    #[error("engine: {0}")]
+    Engine(String),
     /// The remote backend could not be reached or returned an HTTP error.
     #[error("transport: {0}")]
     Transport(String),

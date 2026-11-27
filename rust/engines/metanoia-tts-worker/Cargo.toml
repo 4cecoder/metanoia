@@ -1,0 +1,25 @@
+[package]
+name = "metanoia-tts-worker"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+metal = ["metanoia-qwen/metal"]
+
+[[bin]]
+name = "metanoia-tts"
+path = "src/main.rs"
+
+[dependencies]
+metanoia-qwen = { workspace = true }
+metanoia-tts = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true
