@@ -248,6 +248,45 @@ fn predictor_tf(
     }
 }
 
+/// Talker hidden vs the oracle dump (`QWEN_CP_DUMP_PLAIN` / `QWEN_CP_DUMP_CLONE`, when set):
+/// reports the bit-exact step count and the worst relative L2 error, and asserts < 1e-5.
+fn talker_hidden_gate(case: &str, steps: &[StepRecord]) {
+    let env = if case == "plain" {
+        "QWEN_CP_DUMP_PLAIN"
+    } else {
+        "QWEN_CP_DUMP_CLONE"
+    };
+    let Ok(dir) = std::env::var(env) else {
+        eprintln!("[{case}] {env} not set; talker hidden gate skipped");
+        return;
+    };
+    let dir = PathBuf::from(dir);
+    let pre = read_bin_at(&dir.join("talker-hidden-prefill-final.bin"));
+    let (mut exact, mut worst) = (0usize, 0f64);
+    for rec in steps {
+        let want = if rec.step == 0 {
+            pre[pre.len() - rec.hidden.len()..].to_vec()
+        } else {
+            read_bin_at(&dir.join(format!("talker-hidden-step{}.bin", rec.step)))
+        };
+        let (mut num, mut den) = (0f64, 0f64);
+        for (a, b) in rec.hidden.iter().zip(&want) {
+            num += f64::from(a - b).powi(2);
+            den += f64::from(*b).powi(2);
+        }
+        let rel = (num / den).sqrt();
+        if rel == 0.0 {
+            exact += 1;
+        }
+        worst = worst.max(rel);
+    }
+    eprintln!(
+        "[{case}] talker hidden vs oracle: {exact}/{} steps bit-exact, worst rel L2 {worst:.3e}",
+        steps.len()
+    );
+    assert!(worst < 1e-5, "{case}: talker hidden rel L2 {worst:.3e}");
+}
+
 fn run_case(case: &str, l: &mut Loaded, prefill: PrefillEmbeds, golden: &[[u32; FRAME_CODES]]) {
     let cfg = RunConfig {
         seed: SEED,
@@ -264,6 +303,8 @@ fn run_case(case: &str, l: &mut Loaded, prefill: PrefillEmbeds, golden: &[[u32; 
         t0.elapsed().as_secs_f64()
     );
     assert_eq!(out.steps.len(), golden.len(), "{case}: step count");
+
+    talker_hidden_gate(case, &out.steps);
 
     let rep = predictor_tf(&mut l.cp, &out.steps, golden);
     let frames = golden.len();
@@ -772,4 +813,186 @@ fn clone_jordan_cp_oracle_hidden() {
 fn clone_jordan_cp_stage_bisect() {
     let mut l = load();
     stage_bisect("clone_jordan", "QWEN_CP_DUMP_CLONE", &mut l, 8);
+}
+
+// ---- Talker intra-layer stage bisect (`QWEN_TK_DUMP_DIR` taps, see qwen-oracle README) ----
+
+const TK_STAGE_NAMES: [&str; 19] = [
+    "attn_norm",
+    "q_proj",
+    "k_proj",
+    "v_proj",
+    "q_norm",
+    "k_norm",
+    "q_rope",
+    "k_rope",
+    "scores",
+    "probs",
+    "attn",
+    "o_proj",
+    "x_attn",
+    "ffn_norm",
+    "gate",
+    "up",
+    "silu_up",
+    "down",
+    "x_out",
+];
+
+/// Reads an oracle stage file: repeated `[ne0, ne1, ne2, ne3: i32][f32 data]` records.
+fn read_tk_stages(path: &std::path::Path) -> Vec<([usize; 4], Vec<f32>)> {
+    let bytes = std::fs::read(path).expect("talker stage dump");
+    let mut off = 0;
+    let mut out = Vec::new();
+    while off < bytes.len() {
+        let mut ne = [0usize; 4];
+        for (i, n) in ne.iter_mut().enumerate() {
+            *n = i32::from_le_bytes(bytes[off + 4 * i..off + 4 * i + 4].try_into().unwrap())
+                as usize;
+        }
+        off += 16;
+        let n: usize = ne.iter().product();
+        let data: Vec<f32> = bytes[off..off + 4 * n]
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        off += 4 * n;
+        out.push((ne, data));
+    }
+    out
+}
+
+/// Compares Rust stage taps against the oracle's. Scores/probs are compared on the causal
+/// window only (oracle layout `[n_pad, T, nq]`, Rust `[nq, T, S]`). Returns the first
+/// differing `(layer, stage)` in tap order and prints a per-stage summary of the first layers.
+fn compare_stages(
+    label: &str,
+    rust: &[Vec<f32>],
+    cpp: &[([usize; 4], Vec<f32>)],
+    start: usize,
+) -> Option<(usize, usize)> {
+    assert_eq!(rust.len(), cpp.len(), "{label}: stage count");
+    let mut first = None;
+    let mut shown = 0;
+    for (idx, (r, (ne, c))) in rust.iter().zip(cpp).enumerate() {
+        let (layer, stage) = (idx / 19, idx % 19);
+        let (mut diffs, mut maxe, mut total) = (0usize, 0f32, 0usize);
+        if stage == 8 || stage == 9 {
+            let (n_pad, tt, nq) = (ne[0], ne[1], ne[2]);
+            let s = r.len() / (nq * tt);
+            for h in 0..nq {
+                for i in 0..tt {
+                    for key in 0..=(start + i) {
+                        let a = r[(h * tt + i) * s + key];
+                        let b = c[(h * tt + i) * n_pad + key];
+                        total += 1;
+                        if a.to_bits() != b.to_bits() {
+                            diffs += 1;
+                            maxe = maxe.max((a - b).abs());
+                        }
+                    }
+                }
+            }
+        } else {
+            assert_eq!(
+                r.len(),
+                c.len(),
+                "{label}: layer {layer} {}",
+                TK_STAGE_NAMES[stage]
+            );
+            total = r.len();
+            for (a, b) in r.iter().zip(c) {
+                if a.to_bits() != b.to_bits() {
+                    diffs += 1;
+                    maxe = maxe.max((a - b).abs());
+                }
+            }
+        }
+        if diffs > 0 {
+            if first.is_none() {
+                first = Some((layer, stage));
+            }
+            if shown < 6 {
+                shown += 1;
+                eprintln!(
+                    "[{label}] layer {layer:2} {:9}: {diffs}/{total} differ, max_abs {maxe:.3e}",
+                    TK_STAGE_NAMES[stage]
+                );
+            }
+        }
+    }
+    eprintln!("[{label}] first differing (layer, stage) = {first:?}");
+    first
+}
+
+fn talker_stage_bisect(case: &str, dump_env: &str, l: &mut Loaded, prefill: PrefillEmbeds) {
+    use metanoia_qwen::generate::{next_input_embedding, OverlayCtx};
+    use metanoia_qwen::kv_cache::KvCache;
+    let Ok(dir) = std::env::var(dump_env) else {
+        eprintln!("[{case}] {dump_env} not set; skipping talker stage bisect");
+        return;
+    };
+    let dir = PathBuf::from(dir);
+    let golden = golden_frames(case);
+    let cfg = l.talker.config().clone();
+    let t_ctx = prefill.input_embed.dim(0).unwrap();
+    let steps: usize = std::env::var("QWEN_TK_STEPS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(6);
+    let mut cache = KvCache::new(
+        cfg.num_hidden_layers as usize,
+        cfg.num_key_value_heads as usize,
+        cfg.head_dim as usize,
+        t_ctx + steps + 2,
+        &Device::Cpu,
+    )
+    .unwrap();
+    let positions: Vec<[u32; 3]> = (0..t_ctx as u32).map(|p| [p, p, p]).collect();
+    let t0 = Instant::now();
+    let (_, st) = l
+        .talker
+        .forward_staged(&prefill.input_embed, &positions, &mut cache)
+        .unwrap();
+    eprintln!(
+        "[{case}] prefill staged: {:.0} ms",
+        t0.elapsed().as_secs_f64() * 1e3
+    );
+    let cpp = read_tk_stages(&dir.join("tk-stages-prefill.bin"));
+    let first = compare_stages(&format!("{case} prefill"), &st, &cpp, 0);
+    assert_eq!(first, None, "{case}: prefill stages must be bit-exact");
+    for step in 1..=steps {
+        let ctx = OverlayCtx::from_prefill(&l.talker, &prefill);
+        let embed = next_input_embedding(&golden[step - 1], step - 1, &ctx).unwrap();
+        let p = cache.len() as u32;
+        let t0 = Instant::now();
+        let (_, st) = l
+            .talker
+            .forward_staged(&embed, &[[p, p, p]], &mut cache)
+            .unwrap();
+        let ms = t0.elapsed().as_secs_f64() * 1e3;
+        let cpp = read_tk_stages(&dir.join(format!("tk-stages-step{step}.bin")));
+        eprintln!("[{case}] decode {step}: {ms:.0} ms");
+        let first = compare_stages(&format!("{case} step {step}"), &st, &cpp, p as usize);
+        assert_eq!(
+            first, None,
+            "{case}: decode step {step} stages must be bit-exact"
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs the talker GGUF and a QWEN_TK_DUMP dir"]
+fn plain_talker_stage_bisect() {
+    let mut l = load();
+    let prefill = plain_prefill(&l);
+    talker_stage_bisect("plain", "QWEN_TK_DUMP_PLAIN", &mut l, prefill);
+}
+
+#[test]
+#[ignore = "needs the talker GGUF and a QWEN_TK_DUMP dir"]
+fn clone_jordan_talker_stage_bisect() {
+    let mut l = load();
+    let prefill = clone_prefill(&l);
+    talker_stage_bisect("clone_jordan", "QWEN_TK_DUMP_CLONE", &mut l, prefill);
 }

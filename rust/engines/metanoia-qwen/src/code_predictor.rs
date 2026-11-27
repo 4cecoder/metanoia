@@ -17,9 +17,10 @@
 //! The RoPE is plain 1D NEOX (half-split) at `code_pred.rope.freq_base`. It is implemented
 //! here ([`PredictorRope`]) rather than with [`crate::rope::MRope`] because the oracle's
 //! plain-rope kernel is compiled with FP contraction: each rotated element is
-//! `fma(x0, cos, -(x1 * sin))` / `fma(x0, sin, x1 * cos)`, which differs by an ulp from the
-//! unfused form that the talker's M-RoPE path matches. One ulp is enough to flip a Q8_0
-//! activation rounding and move the logits by 0.3.
+//! `fma(x0, cos, -(x1 * sin))` / `fma(x0, sin, x1 * cos)`. The talker's `MRope` uses the same
+//! contraction (the oracle's talker graph calls the same `ggml_rope_ext` NEOX op); the two
+//! only differ in the angle-axis bookkeeping. One ulp is enough to flip a Q8_0 activation
+//! rounding and move the logits by 0.3.
 
 use candle_core::{Device, Tensor};
 
@@ -27,7 +28,8 @@ use crate::config::{CodePredictorConfig, TalkerConfig};
 use crate::gguf::GgufFile;
 use crate::kv_cache::KvCache;
 use crate::nn::{
-    dot_f32_ggml, ggml_expf, host_f32, load_dense, load_linear, rms_norm, swiglu, Linear,
+    dot_f32_ggml, ggml_expf, host_f32, load_dense, load_linear, rms_norm, swiglu, value_sum_ggml,
+    Linear,
 };
 use crate::rope::Position;
 use crate::sampling::{sample_sub, SubParams};
@@ -502,31 +504,6 @@ impl PredictorRope {
         }
         Ok(Tensor::from_vec(v, (t, heads, d), x.device())?)
     }
-}
-
-/// `ggml_vec_dot_f32` over the cache window padded to `n_pad` keys (the oracle multiplies the
-/// transposed V by the scores with `ne0 = n_kv_pad = 16`, masked keys carry probability 0).
-/// NEON layout: four 4-lane accumulators, `fma` per 16-key block, then `x0 += x2`, `x1 += x3`,
-/// `x0 += x1` and the pairwise horizontal add `(l0 + l1) + (l2 + l3)`.
-fn value_sum_ggml(p: &[f32], value: impl Fn(usize) -> f32, n_pad: usize) -> f32 {
-    let mut sum = [[0f32; 4]; 4];
-    for base in (0..n_pad.next_multiple_of(16)).step_by(16) {
-        for (j, acc) in sum.iter_mut().enumerate() {
-            for (lane, a) in acc.iter_mut().enumerate() {
-                let key = base + 4 * j + lane;
-                if let Some(&w) = p.get(key) {
-                    *a = w.mul_add(value(key), *a);
-                }
-            }
-        }
-    }
-    let mut x = [[0f32; 4]; 2];
-    for lane in 0..4 {
-        x[0][lane] = sum[0][lane] + sum[2][lane];
-        x[1][lane] = sum[1][lane] + sum[3][lane];
-    }
-    let v: Vec<f32> = (0..4).map(|l| x[0][l] + x[1][l]).collect();
-    (v[0] + v[1]) + (v[2] + v[3])
 }
 
 #[cfg(test)]

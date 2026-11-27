@@ -134,5 +134,41 @@ logits error and whether the Rust sampler reproduces the golden code from the C+
   `x0*cos - x1*sin` is `fma(x0, cos, -(x1*sin))` and `x0*sin + x1*cos` is `fma(x0, sin, x1*cos)`;
   (2) softmax*V in the predictor is `ggml_vec_dot_f32` over the 16-key padded window (four 4-lane
   accumulators, then `x0+=x2`, `x1+=x3`, `x0+=x1`, pairwise horizontal add), not a `key % 4` fma chain.
-- Remaining gap to 98% with the Rust talker hidden: the talker hidden state is not bit-exact
-  (mean relative L2 error about 2.5% over steps), which the sampling of acoustic codes amplifies.
+- The remaining gap with the Rust talker hidden was the talker itself, fixed in the talker bisect below.
+
+## Talker dumps (parity debugging)
+
+With `QWEN_TK_DUMP_DIR=<dir>` set, the patched `talker-forward.h` writes, for the prefill
+(`tk-stages-prefill.bin`) and the first 8 decode steps (`tk-stages-step{1..8}.bin`, step `n`
+produces `talker-hidden-step{n}`), every intra-layer tensor of every layer as records of
+`[ne0, ne1, ne2, ne3: i32][f32 data]`. 19 per layer: attn_norm, q_proj, k_proj, v_proj, q_norm,
+k_norm, q_rope, k_rope, scores (raw `K^T Q`, `[n_pad, T, nq]`), probs (after `soft_max_ext`), attn
+(before o_proj), o_proj, x_attn, ffn_norm, gate, up, silu*up, down, x_out. Scratch-only (about 80 MB
+for a plain prefill). Together with `QWEN_DUMP_DIR` (`talker-hidden-step{t}.bin`, per-layer prefill
+outputs) one `--max-new 9` run is enough:
+
+```sh
+QWEN_TK_DUMP_DIR=$D/plain QWEN_DUMP_DIR=$D/plain qwen-tts ... --max-new 9 < text.txt   # same args as gen_goldens.sh
+QWEN_TK_DUMP_PLAIN=$D/plain QWEN_TK_DUMP_CLONE=$D/clone \
+  cargo test --release -p metanoia-qwen --test code_predictor_tf -- --ignored --nocapture talker_stage_bisect
+```
+
+`*_talker_stage_bisect` asserts every stage of every layer is bit-identical (prefill and decode
+steps 1..6, `QWEN_TK_STEPS` to change) and names the first differing (layer, stage) otherwise.
+`*_code_predictor_tf` also compares the talker hidden of every step against the oracle dumps
+(`QWEN_CP_DUMP_PLAIN` / `QWEN_CP_DUMP_CLONE`) and asserts relative L2 < 1e-5.
+
+### Findings (talker, 2026-11-26)
+
+Everything up to the QK-norm output was already bit-exact; two causes, both numeric:
+
+1. `MRope` was unfused. The oracle's `ggml_rope_ext` NEOX is FMA-contracted exactly as in the
+   predictor (`fma(x0, cos, -(x1*sin))`, `fma(x0, sin, x1*cos)`). The earlier "fusing drops
+   agreement to 97%" result came from the attention error below masking the rope fix, not from a
+   different kernel: with the fused rope, scores and softmax probabilities are bit-exact.
+2. softmax*V was modelled as a tinyBLAS `key % 4` chain. The talker's `mul_mat(vt, probs)` is
+   `ggml_vec_dot_f32` over the padded window, the same 4x4-accumulator reduction as the predictor
+   (`nn::value_sum_ggml`, now shared). Zero-probability padding does not change the result, so the
+   pad length (256) is irrelevant.
+
+Result: prefill (28 layers) and decode hidden bit-identical, 34/34 (plain) and 32/32 (clone) steps.

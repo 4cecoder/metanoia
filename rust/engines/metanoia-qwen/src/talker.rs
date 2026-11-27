@@ -12,7 +12,8 @@ use crate::config::TalkerConfig;
 use crate::gguf::GgufFile;
 use crate::kv_cache::KvCache;
 use crate::nn::{
-    dot_f32_ggml, ggml_expf, host_f32, load_dense, load_linear, rms_norm, swiglu, Linear,
+    dot_f32_ggml, ggml_expf, host_f32, load_dense, load_linear, rms_norm, swiglu, value_sum_ggml,
+    Linear,
 };
 use crate::prompt::{codec_left, codec_prefill, inner_text_ids, CodecSlot, CodecSpecials};
 use crate::rope::{MRope, Position};
@@ -448,6 +449,30 @@ impl Talker {
         cache: &mut KvCache,
         taps: &[usize],
     ) -> Result<(ForwardOutput, Vec<Tensor>)> {
+        self.forward_inner(input, positions, cache, taps, None)
+    }
+
+    /// Like [`Talker::forward`], also returning every intra-layer stage tensor in the
+    /// oracle's tap order ([`STAGES_PER_LAYER`] per layer; see `layer_forward`). Debug only.
+    pub fn forward_staged(
+        &mut self,
+        input: &Tensor,
+        positions: &[Position],
+        cache: &mut KvCache,
+    ) -> Result<(ForwardOutput, Vec<Vec<f32>>)> {
+        let mut stages = Vec::new();
+        let (out, _) = self.forward_inner(input, positions, cache, &[], Some(&mut stages))?;
+        Ok((out, stages))
+    }
+
+    fn forward_inner(
+        &mut self,
+        input: &Tensor,
+        positions: &[Position],
+        cache: &mut KvCache,
+        taps: &[usize],
+        mut stages: Option<&mut Vec<Vec<f32>>>,
+    ) -> Result<(ForwardOutput, Vec<Tensor>)> {
         let cfg = &self.weights.cfg;
         let t = input.dim(0)?;
         if t != positions.len() || t == 0 {
@@ -463,7 +488,17 @@ impl Talker {
         let mut x = input.clone();
         let mut tapped = Vec::with_capacity(taps.len());
         for (l, layer) in self.weights.layers.iter().enumerate() {
-            x = layer_forward(layer, &x, positions, &self.rope, cfg, cache, l, start)?;
+            x = layer_forward(
+                layer,
+                &x,
+                positions,
+                &self.rope,
+                cfg,
+                cache,
+                l,
+                start,
+                stages.as_deref_mut(),
+            )?;
             if taps.contains(&l) {
                 tapped.push(x.clone());
             }
@@ -474,6 +509,18 @@ impl Talker {
         let logits = self.weights.codec_head.forward(&last)?.squeeze(0)?;
         Ok(((h, logits), tapped))
     }
+}
+
+/// Intra-layer stage taps per layer, in the oracle's order (`talker-forward.h` `TK_TAP`):
+/// attn_norm, q_proj, k_proj, v_proj, q_norm, k_norm, q_rope, k_rope, scores, probs, attn
+/// (before o_proj), o_proj, x_attn, ffn_norm, gate, up, silu*up, down, x_out.
+pub const STAGES_PER_LAYER: usize = 19;
+
+fn push_stage(stages: &mut Option<&mut Vec<Vec<f32>>>, t: &Tensor) -> Result<()> {
+    if let Some(s) = stages.as_deref_mut() {
+        s.push(host_f32(t)?);
+    }
+    Ok(())
 }
 
 /// One decoder layer. `start` is the cache length before this forward.
@@ -487,6 +534,7 @@ fn layer_forward(
     cache: &KvCache,
     l: usize,
     start: usize,
+    mut stages: Option<&mut Vec<Vec<f32>>>,
 ) -> Result<Tensor> {
     let t = x.dim(0)?;
     let (nq, nkv, hd) = (
@@ -497,13 +545,24 @@ fn layer_forward(
     let eps = cfg.rms_norm_eps;
 
     let h = rms_norm(x, &layer.input_norm, eps)?;
-    let q = layer.q.forward(&h)?.reshape((t, nq, hd))?;
-    let k = layer.k.forward(&h)?.reshape((t, nkv, hd))?;
-    let v = layer.v.forward(&h)?.reshape((t, nkv, hd))?;
+    push_stage(&mut stages, &h)?;
+    let q = layer.q.forward(&h)?;
+    let k = layer.k.forward(&h)?;
+    let v = layer.v.forward(&h)?;
+    push_stage(&mut stages, &q)?;
+    push_stage(&mut stages, &k)?;
+    push_stage(&mut stages, &v)?;
+    let q = q.reshape((t, nq, hd))?;
+    let k = k.reshape((t, nkv, hd))?;
+    let v = v.reshape((t, nkv, hd))?;
     let q = rms_norm(&q, &layer.q_norm, eps)?;
     let k = rms_norm(&k, &layer.k_norm, eps)?;
+    push_stage(&mut stages, &q)?;
+    push_stage(&mut stages, &k)?;
     let q = rope.apply(&q, positions)?;
     let k = rope.apply(&k, positions)?;
+    push_stage(&mut stages, &q)?;
+    push_stage(&mut stages, &k)?;
 
     // Cache layout is [heads, T, hd].
     let k_c = k.transpose(0, 1)?.contiguous()?;
@@ -518,13 +577,28 @@ fn layer_forward(
         &v_all,
         nq / nkv,
         start,
+        stages.as_deref_mut(),
     )?;
     let attn = attn.transpose(0, 1)?.contiguous()?.reshape((t, nq * hd))?;
-    let x = (x + layer.o.forward(&attn)?)?;
+    push_stage(&mut stages, &attn)?;
+    let o = layer.o.forward(&attn)?;
+    push_stage(&mut stages, &o)?;
+    let x = (x + o)?;
+    push_stage(&mut stages, &x)?;
 
     let h2 = rms_norm(&x, &layer.post_attn_norm, eps)?;
-    let mlp = swiglu(&layer.gate.forward(&h2)?, &layer.up.forward(&h2)?)?;
-    Ok((x + layer.down.forward(&mlp)?)?)
+    push_stage(&mut stages, &h2)?;
+    let gate = layer.gate.forward(&h2)?;
+    let up = layer.up.forward(&h2)?;
+    push_stage(&mut stages, &gate)?;
+    push_stage(&mut stages, &up)?;
+    let mlp = swiglu(&gate, &up)?;
+    push_stage(&mut stages, &mlp)?;
+    let down = layer.down.forward(&mlp)?;
+    push_stage(&mut stages, &down)?;
+    let out = (x + down)?;
+    push_stage(&mut stages, &out)?;
+    Ok(out)
 }
 
 /// Causal GQA attention in the arithmetic order of the oracle's F32 chain
@@ -534,12 +608,20 @@ fn layer_forward(
 ///   of `s - max`, sums of exp in chunks of four (`vaddvq`) accumulated in f64, then
 ///   every probability times `(f32)(1/sum)`. Keys past the causal limit are `-inf`
 ///   (exp 0), so the padded window adds nothing and only the chunk grid matters.
-/// - softmax * V: llamafile tinyBLAS, four lanes fed by keys `k % 4`, fused
-///   multiply-add in key order, reduced as `(l0 + l1) + (l2 + l3)`.
+/// - softmax * V: `mul_mat(vt, probs)` over the padded window is `ggml_vec_dot_f32` (four
+///   4-lane accumulators per 16 keys, `x0+=x2; x1+=x3; x0+=x1`, pairwise horizontal add), see
+///   [`value_sum_ggml`]. Masked keys have probability 0, so the pad length does not matter.
 ///
 /// `q` is `[nq, T, hd]`, `k`/`v` are `[nkv, S, hd]` with `S = start + T`. Query row
 /// `i` may see keys `0..=start+i`. Query head `h` reads kv head `h / group`.
-fn attention(q: &Tensor, k: &Tensor, v: &Tensor, group: usize, start: usize) -> Result<Tensor> {
+fn attention(
+    q: &Tensor,
+    k: &Tensor,
+    v: &Tensor,
+    group: usize,
+    start: usize,
+    stages: Option<&mut Vec<Vec<f32>>>,
+) -> Result<Tensor> {
     let (nq, t, hd) = q.dims3()?;
     let (_nkv, s, _) = k.dims3()?;
     let qv = host_f32(q)?;
@@ -547,17 +629,25 @@ fn attention(q: &Tensor, k: &Tensor, v: &Tensor, group: usize, start: usize) -> 
     let vv = host_f32(v)?;
     let scale = 1.0f32 / (hd as f32).sqrt();
     let mut out = vec![0f32; nq * t * hd];
+    let tap = stages.is_some();
+    let mut raw_scores = vec![0f32; if tap { nq * t * s } else { 0 }];
+    let mut probs = vec![0f32; if tap { nq * t * s } else { 0 }];
     for h in 0..nq {
         let kvh = h / group;
         for i in 0..t {
             let allowed = start + i + 1;
             let qrow = &qv[(h * t + i) * hd..(h * t + i + 1) * hd];
-            let mut p: Vec<f32> = (0..allowed)
+            let dots: Vec<f32> = (0..allowed)
                 .map(|key| {
                     let krow = &kv[(kvh * s + key) * hd..(kvh * s + key + 1) * hd];
-                    dot_f32_ggml(qrow, krow) * scale
+                    dot_f32_ggml(qrow, krow)
                 })
                 .collect();
+            if tap {
+                let o = (h * t + i) * s;
+                raw_scores[o..o + allowed].copy_from_slice(&dots);
+            }
+            let mut p: Vec<f32> = dots.iter().map(|d| d * scale).collect();
             let max = p.iter().fold(f32::NEG_INFINITY, |m, &x| m.max(x));
             for x in p.iter_mut() {
                 *x = ggml_expf(*x - max);
@@ -572,16 +662,19 @@ fn attention(q: &Tensor, k: &Tensor, v: &Tensor, group: usize, start: usize) -> 
             for x in p.iter_mut() {
                 *x *= inv;
             }
+            if tap {
+                let o = (h * t + i) * s;
+                probs[o..o + allowed].copy_from_slice(&p);
+            }
             let dst = &mut out[(h * t + i) * hd..(h * t + i + 1) * hd];
             for (d, o) in dst.iter_mut().enumerate() {
-                let mut acc = [0f32; 4];
-                for (key, &w) in p.iter().enumerate() {
-                    let val = vv[(kvh * s + key) * hd + d];
-                    acc[key % 4] = w.mul_add(val, acc[key % 4]);
-                }
-                *o = (acc[0] + acc[1]) + (acc[2] + acc[3]);
+                *o = value_sum_ggml(&p, |key| vv[(kvh * s + key) * hd + d], s);
             }
         }
+    }
+    if let Some(st) = stages {
+        st.push(raw_scores);
+        st.push(probs);
     }
     Ok(Tensor::from_vec(out, (nq, t, hd), q.device())?)
 }

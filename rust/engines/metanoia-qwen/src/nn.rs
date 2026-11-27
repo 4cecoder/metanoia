@@ -444,6 +444,31 @@ pub fn dot_f32_ggml(x: &[f32], y: &[f32]) -> f32 {
     sumf
 }
 
+/// `ggml_vec_dot_f32` over the cache window padded to `n_pad` keys (the oracle multiplies the
+/// transposed V by the scores with `ne0 = n_kv_pad = 16`, masked keys carry probability 0).
+/// NEON layout: four 4-lane accumulators, `fma` per 16-key block, then `x0 += x2`, `x1 += x3`,
+/// `x0 += x1` and the pairwise horizontal add `(l0 + l1) + (l2 + l3)`.
+pub fn value_sum_ggml(p: &[f32], value: impl Fn(usize) -> f32, n_pad: usize) -> f32 {
+    let mut sum = [[0f32; 4]; 4];
+    for base in (0..n_pad.next_multiple_of(16)).step_by(16) {
+        for (j, acc) in sum.iter_mut().enumerate() {
+            for (lane, a) in acc.iter_mut().enumerate() {
+                let key = base + 4 * j + lane;
+                if let Some(&w) = p.get(key) {
+                    *a = w.mul_add(value(key), *a);
+                }
+            }
+        }
+    }
+    let mut x = [[0f32; 4]; 2];
+    for lane in 0..4 {
+        x[0][lane] = sum[0][lane] + sum[2][lane];
+        x[1][lane] = sum[1][lane] + sum[3][lane];
+    }
+    let v: Vec<f32> = (0..4).map(|l| x[0][l] + x[1][l]).collect();
+    (v[0] + v[1]) + (v[2] + v[3])
+}
+
 /// Softmax over the last axis (max-subtracted for stability).
 pub fn softmax_last(x: &Tensor) -> Result<Tensor> {
     let last = x.rank() - 1;

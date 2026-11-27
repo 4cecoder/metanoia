@@ -14,7 +14,9 @@
 //! `theta_scale = powf(freq_base, -2/n_dims)`, the angle of pair `j` is the
 //! running product `theta_0 = pos`, `theta_{j+1} = theta_j * theta_scale`, and
 //! `cos`/`sin` are the libm `cosf`/`sinf` of that angle. The TTS talker feeds the
-//! same index on all three axes, so the result is plain 1D NEOX RoPE.
+//! same index on all three axes, so the result is plain 1D NEOX RoPE. The rotation is
+//! contracted exactly as clang compiled the oracle (`fma(x0, cos, -(x1 * sin))`,
+//! `fma(x0, sin, x1 * cos)`); the unfused form is 1 ulp off and breaks bit-exact parity.
 
 use candle_core::{Device, Tensor};
 
@@ -126,8 +128,10 @@ impl MRope {
                 for j in 0..half {
                     let x0 = v[base + j];
                     let x1 = v[base + half + j];
-                    v[base + j] = x0 * cos[j] - x1 * sin[j];
-                    v[base + half + j] = x0 * sin[j] + x1 * cos[j];
+                    // The oracle build contracts these like clang (`-ffp-contract=on`):
+                    // the first product is fused, the second is rounded on its own.
+                    v[base + j] = x0.mul_add(cos[j], -(x1 * sin[j]));
+                    v[base + half + j] = x0.mul_add(sin[j], x1 * cos[j]);
                 }
             }
         }
