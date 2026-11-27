@@ -3054,6 +3054,7 @@ dependencies = [
  "clap",
  "glob",
  "metanoia-content",
+ "metanoia-db",
  "metanoia-protocol",
  "metanoia-state",
  "owo-colors",

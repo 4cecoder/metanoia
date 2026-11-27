@@ -33,3 +33,51 @@ fn invalid_file_maps_to_harness_scenario_error() {
         "{err:?}"
     );
 }
+
+#[test]
+fn all_bundled_scenarios_and_usecases_parse_with_valid_actions() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios");
+    let mut stems = Vec::new();
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let stem = path.file_stem().unwrap().to_str().unwrap().to_string();
+        let sc = scenario::load(&path)
+            .unwrap_or_else(|e| panic!("failed to parse {}: {e}", path.display()));
+        assert_eq!(sc.name, stem, "scenario name mismatch in {}", path.display());
+        for step in &sc.steps {
+            if let StepKind::Dispatch(val) = &step.kind {
+                let parsed: Result<metanoia_state::Action, _> =
+                    serde_json::from_value(val.clone());
+                assert!(
+                    parsed.is_ok(),
+                    "{} step {} has invalid Action JSON {val}: {:?}",
+                    path.display(),
+                    step.index,
+                    parsed.err()
+                );
+            }
+        }
+        stems.push(stem);
+    }
+    for required in [
+        "usecase_u1",
+        "usecase_u2",
+        "usecase_u3",
+        "usecase_u4",
+        "usecase_u5",
+        "usecase_u6",
+        "usecase_u7",
+        "usecase_u8",
+        "usecase_u9",
+        "usecase_u11",
+    ] {
+        assert!(
+            stems.iter().any(|s| s == required),
+            "missing required scenario {required}.json in {}",
+            dir.display()
+        );
+    }
+}

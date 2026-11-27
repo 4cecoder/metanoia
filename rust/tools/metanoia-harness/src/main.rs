@@ -17,7 +17,7 @@ use metanoia_harness::scenario::{self, Scenario};
 use metanoia_harness::status::{self, Outcome, StatusReport, ZigGroup};
 use metanoia_harness::testrun::{self, CrateRun, LastRun};
 use metanoia_harness::ui::{self, Event, RunSummary, DEFAULT_APP};
-use metanoia_harness::{agents, deps, doctor, tasks};
+use metanoia_harness::{agents, bench, deps, doctor, tasks};
 use metanoia_harness::{find_rust_root, repo_root_of, HarnessError, Result};
 use metanoia_protocol::control::{Client, Response, TreeNode};
 use owo_colors::OwoColorize;
@@ -100,6 +100,18 @@ enum Command {
     },
     /// Toolchain, Android, model, data and disk checks, with fix hints.
     Doctor,
+    /// Measure PERF2.app timing budgets (cold shard open, chapter switch, FTS search).
+    Bench {
+        /// Shard directory with core.db and witness-*.db (default: $METANOIA_CONTENT_DIR).
+        #[arg(long, value_name = "DIR")]
+        content_dir: Option<PathBuf>,
+        /// Iterations per operation (default: 20).
+        #[arg(long, default_value_t = bench::DEFAULT_ITERS)]
+        iters: usize,
+        /// Print JSON report instead of the table.
+        #[arg(long)]
+        json: bool,
+    },
     /// Active ledger tasks with owners, plus running cargo, rustc and metanoia processes.
     Agents,
     /// Adversarial headed QA: seeded sequences, invariant checks, shrunk regressions.
@@ -271,6 +283,11 @@ fn run() -> Result<bool> {
         } => cmd_tasks(&rust_root, wave, status.as_deref(), json, check),
         Command::Deps { check } => cmd_deps(&rust_root, check),
         Command::Doctor => cmd_doctor(&rust_root),
+        Command::Bench {
+            content_dir,
+            iters,
+            json,
+        } => cmd_bench(content_dir, iters, json),
         Command::Agents => {
             cmd_agents()?;
             Ok(true)
@@ -338,6 +355,19 @@ fn cmd_doctor(rust_root: &Path) -> Result<bool> {
     let (text, all_ok) = doctor::render_checks(&checks);
     print!("{text}");
     Ok(all_ok)
+}
+
+fn cmd_bench(content_dir: Option<PathBuf>, iters: usize, json: bool) -> Result<bool> {
+    let dir = bench::resolve_content_dir(content_dir)?;
+    let mut cfg = bench::BenchConfig::new(dir);
+    cfg.iters = iters.max(1);
+    let report = bench::run_bench(&cfg)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        print!("{}", bench::render_report(&report));
+    }
+    Ok(report.all_passed)
 }
 
 fn cmd_agents() -> Result<()> {

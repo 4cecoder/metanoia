@@ -1071,4 +1071,93 @@ zig = ["src/kit/components/dialog.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/components/SharedComponents.kt"]
 status = "todo"
 
+# ---- real-world use cases (docs/USE_CASES.md) ----
+
+[[feature]]
+id = "usecase.U1"
+title = "Use case U1: Morning reading"
+rust = ["apps/metanoia-desktop", "tools/metanoia-harness"]
+tests = ["metanoia-desktop::usecases_kittest", "metanoia-harness::scenario"]
+scenarios = ["usecase_u1"]
+status = "verified"
+
+[[feature]]
+id = "usecase.U2"
+title = "Use case U2: Find a verse I half-remember"
+rust = ["apps/metanoia-desktop", "data/metanoia-db"]
+tests = ["metanoia-desktop::usecases_kittest", "metanoia-harness::scenario"]
+scenarios = ["usecase_u2"]
+status = "verified"
+
+[[feature]]
+id = "usecase.U3"
+title = "Use case U3: Mark it up"
+rust = ["apps/metanoia-desktop", "data/metanoia-db"]
+tests = ["metanoia-desktop::usecases_kittest", "metanoia-harness::scenario"]
+scenarios = ["usecase_u3"]
+status = "verified"
+
+[[feature]]
+id = "usecase.U4"
+title = "Use case U4: Word study"
+rust = ["apps/metanoia-desktop", "data/metanoia-db"]
+tests = ["metanoia-desktop::usecases_kittest", "metanoia-harness::scenario"]
+scenarios = ["usecase_u4"]
+status = "verified"
+
+[[feature]]
+id = "usecase.U5"
+title = "Use case U5: Listen to a chapter"
+rust = ["apps/metanoia-desktop", "engines/metanoia-tts-worker"]
+tests = ["metanoia-harness::scenario"]
+scenarios = ["usecase_u5"]
+status = "ported"
+
+[[feature]]
+id = "usecase.U6"
+title = "Use case U6: Narrate in a cloned voice"
+rust = ["apps/metanoia-desktop", "engines/metanoia-qwen"]
+tests = ["metanoia-harness::scenario"]
+scenarios = ["usecase_u6"]
+status = "ported"
+
+[[feature]]
+id = "usecase.U7"
+title = "Use case U7: Septuagint comparison"
+rust = ["apps/metanoia-desktop", "data/metanoia-db"]
+tests = ["metanoia-desktop::usecases_kittest", "metanoia-harness::scenario"]
+scenarios = ["usecase_u7"]
+status = "verified"
+
+[[feature]]
+id = "usecase.U8"
+title = "Use case U8: Track my reading"
+rust = ["apps/metanoia-desktop", "app/metanoia-insights"]
+tests = ["metanoia-desktop::usecases_kittest", "metanoia-harness::scenario"]
+scenarios = ["usecase_u8"]
+status = "verified"
+
+[[feature]]
+id = "usecase.U9"
+title = "Use case U9: Make it mine"
+rust = ["apps/metanoia-desktop", "app/metanoia-state"]
+tests = ["metanoia-desktop::usecases_kittest", "metanoia-harness::scenario"]
+scenarios = ["usecase_u9"]
+status = "verified"
+
+[[feature]]
+id = "usecase.U10"
+title = "Use case U10: Phone continuity (Android)"
+rust = ["apps/metanoia-jni"]
+tests = ["metanoia-jni::core_host"]
+status = "porting"
+
+[[feature]]
+id = "usecase.U11"
+title = "Use case U11: Survive abuse"
+rust = ["apps/metanoia-desktop", "tools/metanoia-harness"]
+tests = ["metanoia-desktop::usecases_kittest", "metanoia-harness::scenario"]
+scenarios = ["usecase_u11"]
+status = "verified"
+
 # dropped from desktop (gateway-only per docs/legacy/zig-gtk/GATEWAY_DEPRECATION_REPORT.md, or Python/STT scope removed): settings.tts_server_url, settings.gateway_connection, settings.bible_gateway_version, voice.lab_upload_sample, voice.lab_delete_voice, voice.lab_remote_discovery, global.network_discovery, library.biblegateway_scrape

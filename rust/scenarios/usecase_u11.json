@@ -1,0 +1,18 @@
+{ "name": "usecase_u11", "window": [1280, 800], "step_delay_ms": 200,
+  "steps": [
+    { "dispatch": { "type": "navigate", "passage": { "version": "greek-bible", "book": "John", "chapter": 3, "verse": null } } },
+    { "dispatch": { "type": "navigate", "passage": { "version": "eng-lxxe", "book": "Genesis", "chapter": 1, "verse": null } } },
+    { "dispatch": { "type": "navigate", "passage": { "version": "eng-web", "book": "Psalms", "chapter": 22, "verse": null } } },
+    { "wait_for": { "path": "chapter", "variant": "ready" }, "timeout_ms": 3000 },
+    { "click": { "label": "Search" } },
+    { "dispatch": { "type": "set_search_query", "query": "" } },
+    { "dispatch": { "type": "submit_search" } },
+    { "dispatch": { "type": "set_search_query", "query": "λόγος θεοῦ" } },
+    { "dispatch": { "type": "submit_search" } },
+    { "wait_for": { "path": "search", "variant": "ready" }, "timeout_ms": 5000 },
+    { "resize": { "w": 480, "h": 320 } },
+    { "resize": { "w": 1280, "h": 800 } },
+    { "click": { "label": "Reader" } },
+    { "assert": { "path": "active_tab", "equals": "reader" } },
+    { "screenshot": "usecase_u11_abuse" }
+  ] }

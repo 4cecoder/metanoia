@@ -425,8 +425,9 @@ deps = ["W7.qwen-pipeline"]
 id = "PERF2.app"
 title = "App speed: cold start < 300 ms, chapter switch < 16 ms, search < 50 ms (FTS), idle 0% CPU (no repaint loop), release profile LTO/PGO; mh bench"
 wave = 8
-status = "todo"
+status = "done"
 deps = ["W6.control-wiring"]
+accept = "cargo mh bench; cargo test -p metanoia-harness -p metanoia-desktop"
 
 [[task]]
 id = "QA1.gap-hunt-loop"
@@ -450,7 +451,8 @@ accept = "offscreen snapshots of 8 tabs + checklist review; kittest snapshot bas
 id = "UC.usecases"
 title = "Real-world use cases U1-U11 (docs/USE_CASES.md) as headed scenarios usecase_*.json + parity rows; all green = finished"
 wave = 8
-status = "todo"
+status = "review"
+note = "usecase_u1..u9 + u11 scenarios and desktop kittest (U1-U4, U7-U9, U11) pass; headed mh ui + U5/U6 audio + U10 Android remain"
 deps = ["W6.control-wiring", "W7.qwen-pipeline"]
 accept = "cargo mh ui usecase_* all pass headed; timing budgets met"
 

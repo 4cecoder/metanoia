@@ -1,0 +1,17 @@
+{ "name": "usecase_u7", "window": [1280, 800], "step_delay_ms": 300,
+  "steps": [
+    { "dispatch": { "type": "navigate", "passage": { "version": "eng-lxxe", "book": "Genesis", "chapter": 1, "verse": null } } },
+    { "wait_for": { "path": "chapter", "variant": "ready" }, "timeout_ms": 3000 },
+    { "assert": { "path": "passage.version", "equals": "eng-lxxe" } },
+    { "assert": { "path": "chapter.ready.0.text", "contains": "beginning" } },
+    { "dispatch": { "type": "navigate", "passage": { "version": "eng-web", "book": "Genesis", "chapter": 1, "verse": null } } },
+    { "wait_for": { "path": "chapter", "variant": "ready" }, "timeout_ms": 3000 },
+    { "assert": { "path": "passage.version", "equals": "eng-web" } },
+    { "dispatch": { "type": "navigate", "passage": { "version": "eng-lxxe", "book": "Psalms", "chapter": 22, "verse": null } } },
+    { "wait_for": { "path": "chapter", "variant": "ready" }, "timeout_ms": 3000 },
+    { "dispatch": { "type": "update_settings", "patch": { "parallel": true, "parallel_witness": "eng-web" } } },
+    { "wait_for": { "path": "parallel", "variant": "ready" }, "timeout_ms": 3000 },
+    { "assert": { "path": "settings.parallel", "equals": true } },
+    { "screenshot": "usecase_u7_lxx_comparison" },
+    { "dispatch": { "type": "update_settings", "patch": { "parallel": false } } }
+  ] }

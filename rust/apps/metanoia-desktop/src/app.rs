@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use egui::{CentralPanel, Context, Frame, Key, LayerId, Modifiers, Rect, Ui};
 use metanoia_glass::{Glass, GlassConfig, Quality};
 use metanoia_runtime::Runtime;
-use metanoia_state::{Action, GlassQuality, Job, Passage, State, Tab};
+use metanoia_state::{Action, GlassQuality, Job, Passage, State, Tab, CHAPTER_READ_AFTER_MS};
 use metanoia_ui::tokens::{radius, space};
 use metanoia_ui::{glass_panel_at, Depth};
 
@@ -112,12 +112,20 @@ impl DesktopApp {
     pub fn logic(&mut self) {
         self.runtime.poll();
         self.prefetch_when_idle();
-        let due = self.last_tick.is_none_or(|t| t.elapsed() >= TICK);
-        if due {
-            self.last_tick = Some(Instant::now());
-            self.dispatch(Action::Tick {
-                now_ms: now_millis(),
-            });
+        let state = self.runtime.state();
+        if !state.reading.recorded && matches!(state.chapter, Job::Ready(_)) {
+            let now_ms = now_millis();
+            let ready_to_record = state
+                .reading
+                .started_ms
+                .is_some_and(|start| now_ms.saturating_sub(start) >= CHAPTER_READ_AFTER_MS);
+            let due = state.reading.started_ms.is_none()
+                || ready_to_record
+                || self.last_tick.is_none_or(|t| t.elapsed() >= TICK);
+            if due {
+                self.last_tick = Some(Instant::now());
+                self.dispatch(Action::Tick { now_ms });
+            }
         }
     }
 
@@ -216,7 +224,9 @@ impl DesktopApp {
         self.sync_glass();
         let settings = self.runtime.state().settings.clone();
         theme::apply(&ctx, &settings);
-        ctx.request_repaint_after(TICK);
+        if let Some(delay) = next_tick_delay(self.runtime.state(), now_millis()) {
+            ctx.request_repaint_after(delay);
+        }
         if let Some(glass) = self.glass.as_mut() {
             glass.begin_frame(&ctx);
         } else {
@@ -403,6 +413,23 @@ fn central(
             }
         });
     });
+}
+
+/// Delay until the next reading-timer repaint, or `None` when idle (so the app uses 0% CPU).
+pub fn next_tick_delay(state: &State, now_ms: i64) -> Option<Duration> {
+    if state.reading.recorded || !matches!(state.chapter, Job::Ready(_)) {
+        return None;
+    }
+    match state.reading.started_ms {
+        None => Some(TICK),
+        Some(start) => {
+            let elapsed = now_ms.saturating_sub(start).max(0);
+            let remaining = CHAPTER_READ_AFTER_MS.saturating_sub(elapsed).max(10);
+            Some(Duration::from_millis(
+                u64::try_from(remaining).unwrap_or(10),
+            ))
+        }
+    }
 }
 
 fn now_millis() -> i64 {
