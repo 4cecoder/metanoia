@@ -53,6 +53,19 @@ pub struct OcrPage {
     pub width: i32,
     pub height: i32,
     pub words: Vec<OcrWord>,
+    /// Margin-strip re-OCR readings (digit-focused second pass, `swete_margin`); empty when not run.
+    pub margin: Vec<MarginReading>,
+}
+
+/// One margin-strip reading: a short text read from a crop beside one text line.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MarginReading {
+    /// True for the right margin strip, false for the left.
+    pub right_side: bool,
+    /// Vertical centre of the text line the strip was cut for (page pixels).
+    pub cy: i32,
+    pub text: String,
+    pub conf: f32,
 }
 
 fn bad(msg: impl Into<String>) -> ContentError {
@@ -108,6 +121,7 @@ pub fn parse_tsv(label: &str, input: &str) -> Result<OcrPage> {
         width,
         height,
         words,
+        margin: Vec::new(),
     })
 }
 
@@ -160,6 +174,7 @@ pub fn parse_hocr(label: &str, input: &str) -> Result<OcrPage> {
         width,
         height,
         words,
+        margin: Vec::new(),
     })
 }
 
@@ -184,7 +199,7 @@ fn nfc(s: &str) -> String {
 }
 
 /// NFD (decompose) used by validation and folding.
-fn nfd(s: &str) -> String {
+pub(crate) fn nfd(s: &str) -> String {
     use unicode_normalization_alignments::UnicodeNormalization;
     s.nfd().map(|(c, _)| c).collect()
 }
@@ -535,8 +550,14 @@ fn is_wordy(g: &Group) -> bool {
 #[derive(Debug, Clone, Default)]
 struct Margins {
     verse_numbers: Vec<u32>,
+    /// Numerals read with low confidence by the main pass (dropped when the strip re-OCR read the line).
+    weak: Vec<u32>,
     chapter_roman: Option<u32>,
+    /// The roman token read as digits (`II` as 11): the verse reading when it is not the next chapter.
+    roman_alt: Option<u32>,
     sigla: Vec<String>,
+    /// A strip re-OCR reading (or its absence) was merged for this line.
+    reocr: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -595,10 +616,84 @@ fn parse_running_head(g: &Group, page_w: i32) -> Option<RunningHead> {
     })
 }
 
+/// Text-column geometry of one page, measured from word boxes: the margin columns are whatever lies
+/// outside the text column (numerals and sigla left, sigla right, numerals right on verso pages).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PageGeometry {
+    pub text_left: i32,
+    pub text_right: i32,
+    /// Words whose right edge is at or left of this x are in the left margin column.
+    pub left_zone_right: i32,
+    /// Words whose left edge is at or right of this x are in the right margin column.
+    pub right_zone_left: i32,
+    /// False when too few text lines were found and the fixed fractions of the page width were used.
+    pub detected: bool,
+    /// Median pitch between text lines (px).
+    pub pitch: i32,
+}
+
+/// Detect the text column and margin columns of a page from its word boxes.
+pub fn page_geometry(page: &OcrPage) -> PageGeometry {
+    let groups = group_lines(page);
+    let (mut lefts, mut rights, mut cys) = (Vec::new(), Vec::new(), Vec::new());
+    // Only the upper part of the page: the apparatus below runs the full width and would skew the edges.
+    let (y0, y1) = (page.height / 10, page.height * 62 / 100);
+    for g in groups
+        .iter()
+        .filter(|g| is_wordy(g) && g.words.len() >= 4 && g.cy() > y0 && g.cy() < y1)
+    {
+        let real: Vec<&OcrWord> = g
+            .words
+            .iter()
+            .filter(|w| w.text.chars().filter(|c| is_greek_letter(*c)).count() >= 3)
+            .collect();
+        if let (Some(f), Some(l)) = (real.first(), real.last()) {
+            lefts.push(f.left);
+            rights.push(l.right());
+            cys.push(g.cy());
+        }
+    }
+    cys.sort_unstable();
+    let mut gaps: Vec<i32> = cys
+        .windows(2)
+        .map(|p| p[1] - p[0])
+        .filter(|d| *d > 15)
+        .collect();
+    gaps.sort_unstable();
+    let pitch = gaps.get(gaps.len() / 2).copied().unwrap_or(60);
+    let w = page.width;
+    let wf = w as f32;
+    // Verse pages are ragged: take the outer edges (10th and 90th percentile) rather than a mode.
+    let pct = |v: &[i32], q: usize| {
+        let mut v = v.to_vec();
+        v.sort_unstable();
+        v.get((v.len().saturating_sub(1)) * q / 100).copied()
+    };
+    match (pct(&lefts, 10), pct(&rights, 90)) {
+        (Some(l), Some(r)) if lefts.len() >= 6 && r > l + w / 3 => PageGeometry {
+            text_left: l,
+            text_right: r,
+            left_zone_right: l - (wf * 0.002) as i32,
+            right_zone_left: r + (wf * 0.003) as i32,
+            detected: true,
+            pitch,
+        },
+        _ => PageGeometry {
+            text_left: (wf * 0.13) as i32,
+            text_right: (wf * 0.90) as i32,
+            left_zone_right: (wf * 0.13) as i32,
+            right_zone_left: (wf * 0.90) as i32,
+            detected: false,
+            pitch,
+        },
+    }
+}
+
 /// Split one page into running head, body (with margin material), apparatus and footer.
 fn layout_page(page: &OcrPage, opts: &LayoutOptions) -> PageLayout {
     let h = page.height as f32;
     let w = page.width;
+    let geom = page_geometry(page);
     let mut groups = group_lines(page);
     let mut head = None;
     let mut heading_lines = Vec::new();
@@ -661,7 +756,7 @@ fn layout_page(page: &OcrPage, opts: &LayoutOptions) -> PageLayout {
                         .count()
                 };
                 let small = prev.words.len().min(g.words.len()).max(1);
-                if overlapping(prev, &g) * 2 > small {
+                if small >= 3 && overlapping(prev, &g) * 2 > small {
                     if g.mean_conf() > prev.mean_conf() {
                         *prev = g;
                     }
@@ -708,7 +803,7 @@ fn layout_page(page: &OcrPage, opts: &LayoutOptions) -> PageLayout {
                 .iter()
                 .filter(|g| {
                     g.words.last().is_some_and(|l| {
-                        (l.left as f32) > w as f32 * 0.9 && l.text.chars().count() <= 3
+                        l.left >= geom.right_zone_left && l.text.chars().count() <= 3
                     })
                 })
                 .count();
@@ -717,7 +812,7 @@ fn layout_page(page: &OcrPage, opts: &LayoutOptions) -> PageLayout {
                 .filter(|g| {
                     g.words
                         .first()
-                        .is_some_and(|f| (f.right() as f32) < w as f32 * 0.13)
+                        .is_some_and(|f| f.right() <= geom.left_zone_right)
                 })
                 .count();
             right > left
@@ -725,16 +820,15 @@ fn layout_page(page: &OcrPage, opts: &LayoutOptions) -> PageLayout {
     };
     let mut body: Vec<BodyLine> = merged[..split_at]
         .iter()
-        .map(|g| extract_margins(g, w, numerals_right))
+        .map(|g| extract_margins(g, &geom, numerals_right))
         .collect();
     // Margin numerals are small and tesseract often reports them as their own "line", which the noise
     // filter drops. Salvage numerals, roman chapter numerals and sigla from those groups and attach
     // them to the nearest body line.
-    let wf = w as f32;
     for g in &leftovers {
         for word in &g.words {
-            let in_left = (word.right() as f32) <= wf * 0.13;
-            let in_right = numerals_right && (word.left as f32) >= wf * 0.90;
+            let in_left = word.right() <= geom.left_zone_right;
+            let in_right = numerals_right && word.left >= geom.right_zone_left;
             if !in_left && !in_right {
                 continue;
             }
@@ -755,13 +849,46 @@ fn layout_page(page: &OcrPage, opts: &LayoutOptions) -> PageLayout {
             };
             match m {
                 MarginTok::Verse(n) => target.margins.verse_numbers.push(n),
-                MarginTok::Chapter(c) => target.margins.chapter_roman = Some(c),
+                MarginTok::Chapter(c, alt) => {
+                    target.margins.chapter_roman = Some(c);
+                    target.margins.roman_alt = alt;
+                }
                 MarginTok::Siglum => target.margins.sigla.push(word.text.clone()),
                 MarginTok::UnknownVerse => {}
             }
         }
     }
+    // Merge the margin-strip re-OCR readings (one strip per text line and side).
+    for r in &page.margin {
+        let Some(target) = body
+            .iter_mut()
+            .min_by_key(|b| (b.cy - r.cy).abs())
+            .filter(|b| (b.cy - r.cy).abs() * 2 < pitch)
+        else {
+            continue;
+        };
+        for text in r.text.split_whitespace() {
+            match classify_margin(text, !r.right_side) {
+                Some(MarginTok::Verse(n)) if r.conf >= 50.0 || n > 9 => {
+                    target.margins.verse_numbers.push(n);
+                    // Only a confident strip reading overrides the weak numerals of the main pass.
+                    target.margins.reocr |= r.conf >= 60.0;
+                    target.margins.weak.retain(|w| *w != n);
+                }
+                Some(MarginTok::Chapter(c, alt)) => {
+                    target.margins.chapter_roman = Some(c);
+                    target.margins.roman_alt = alt;
+                }
+                _ => {}
+            }
+        }
+    }
     for b in &mut body {
+        if b.margins.reocr {
+            // The strip reading is authoritative; keep main-pass numerals only when they were confident.
+            let weak = b.margins.weak.clone();
+            b.margins.verse_numbers.retain(|n| !weak.contains(n));
+        }
         b.margins.verse_numbers.sort_unstable();
         b.margins.verse_numbers.dedup();
     }
@@ -789,8 +916,29 @@ enum MarginTok {
     Verse(u32),
     /// A verse number the OCR could not read (garbled digits); the verse is inferred from the sequence.
     UnknownVerse,
-    Chapter(u32),
+    Chapter(u32, Option<u32>),
     Siglum,
+}
+
+/// Swete prints margin numerals with old-style forms: a small `ι`/capital `I` for 1 and an `o` for 0
+/// (`ιο` = 10, `ιι` = 11). OCR also reads them as `τ`, `l`, `|`. Maps such a token to its digits.
+fn oldstyle_value(t: &str) -> Option<u32> {
+    let mut digits = String::new();
+    for c in nfd(t).chars().filter(|c| !is_combining(*c)) {
+        digits.push(match c {
+            '0'..='9' => c,
+            'ι' | 'Ι' | 'I' | 'l' | '|' | 'i' | 'τ' | '!' => '1',
+            'o' | 'O' | 'ο' | 'Ο' => '0',
+            _ => return None,
+        });
+    }
+    if digits.is_empty() || digits.len() > 3 {
+        return None;
+    }
+    if digits.starts_with('0') && digits.len() > 1 {
+        return None;
+    }
+    digits.parse().ok()
 }
 
 fn classify_margin(t: &str, left_side: bool) -> Option<MarginTok> {
@@ -802,7 +950,25 @@ fn classify_margin(t: &str, left_side: bool) -> Option<MarginTok> {
         return trimmed.parse().ok().map(MarginTok::Verse);
     }
     if is_romanish(trimmed) && !trimmed.is_empty() {
-        return roman_value(trimmed).map(MarginTok::Chapter);
+        let alt = oldstyle_value(trimmed).filter(|_| {
+            nfd(trimmed)
+                .chars()
+                .filter(|c| !is_combining(*c))
+                .all(|c| matches!(c, 'I' | 'Ι'))
+        });
+        return roman_value(trimmed).map(|r| MarginTok::Chapter(r, alt));
+    }
+    if let Some(v) = oldstyle_value(trimmed) {
+        if trimmed.chars().count() >= 2 || trimmed.chars().any(|c| "ιlτ|i".contains(c)) {
+            return Some(if v == 0 {
+                MarginTok::UnknownVerse
+            } else {
+                MarginTok::Verse(v)
+            });
+        }
+        if v == 0 {
+            return Some(MarginTok::UnknownVerse);
+        }
     }
     if is_siglum(trimmed) || trimmed.starts_with('§') || trimmed.starts_with('¶') {
         return Some(MarginTok::Siglum);
@@ -828,33 +994,40 @@ fn classify_margin(t: &str, left_side: bool) -> Option<MarginTok> {
 /// Peel verse numerals, chapter numerals and manuscript sigla off the margin columns of a line.
 /// Swete prints the text column between roughly 0.13 and 0.90 of the page width; numerals and
 /// sigla sit outside it (left on recto pages, right on verso pages, sigla on either side).
-fn extract_margins(g: &Group, page_w: i32, numerals_right: bool) -> BodyLine {
+fn extract_margins(g: &Group, geom: &PageGeometry, numerals_right: bool) -> BodyLine {
     let mut words = g.words.clone();
     let mut margins = Margins::default();
-    let wf = page_w as f32;
-    let put = |m: MarginTok, text: &str, margins: &mut Margins| match m {
-        MarginTok::Verse(n) => margins.verse_numbers.push(n),
+    let put = |m: MarginTok, text: &str, conf: f32, margins: &mut Margins| match m {
+        MarginTok::Verse(n) => {
+            margins.verse_numbers.push(n);
+            if conf < 85.0 {
+                margins.weak.push(n);
+            }
+        }
         MarginTok::UnknownVerse => margins.verse_numbers.push(0),
-        MarginTok::Chapter(c) => margins.chapter_roman = Some(c),
+        MarginTok::Chapter(c, alt) => {
+            margins.chapter_roman = Some(c);
+            margins.roman_alt = alt;
+        }
         MarginTok::Siglum => margins.sigla.push(text.to_string()),
     };
     // Left margin column.
     while words.len() >= 2 {
         let first = &words[0];
         let gap = words[1].left - first.right();
-        if (first.right() as f32) > wf * 0.13 || gap < first.height / 2 {
+        if first.right() > geom.left_zone_right || gap < first.height / 2 {
             break;
         }
         let Some(m) = classify_margin(&first.text, true) else {
             break;
         };
-        put(m, &first.text.clone(), &mut margins);
+        put(m, &first.text.clone(), first.conf, &mut margins);
         words.remove(0);
     }
     // Right margin column (verso pages only carry numerals there; on recto pages only sigla).
     while words.len() >= 2 {
         let last = &words[words.len() - 1];
-        if (last.left as f32) < if numerals_right { wf * 0.90 } else { wf * 0.95 } {
+        if last.left < geom.right_zone_left {
             break;
         }
         let Some(m) = classify_margin(&last.text, !numerals_right) else {
@@ -863,7 +1036,7 @@ fn extract_margins(g: &Group, page_w: i32, numerals_right: bool) -> BodyLine {
         if !numerals_right && m != MarginTok::Siglum {
             break;
         }
-        put(m, &last.text.clone(), &mut margins);
+        put(m, &last.text.clone(), last.conf, &mut margins);
         words.pop();
     }
     margins.verse_numbers.sort_unstable();
@@ -889,6 +1062,7 @@ struct Tok {
     text: String,
     conf: f32,
     page: usize,
+    bbox: [i32; 4],
     digit_prefix: Option<u32>,
     junk_prefix: bool,
     /// A superscript verse number read as a letter fused to the front of the word ("ὁκαὶ").
@@ -963,6 +1137,7 @@ fn tokenize_line(page: usize, bl: &BodyLine) -> Vec<Tok> {
             text: body,
             conf: w.conf,
             page,
+            bbox: [w.left, w.top, w.width, w.height],
             digit_prefix: lead_digit_val,
             junk_prefix,
             fused,
@@ -986,6 +1161,18 @@ pub struct VerseRow {
     pub flags: Vec<String>,
     /// True when the verse runs off the processed pages (first or last verse of the run).
     pub partial: bool,
+    /// Editorial marks on single words: bracketed lacunae and editorial signs (see [`TokenFlag`]).
+    #[serde(default)]
+    pub token_flags: Vec<TokenFlag>,
+}
+
+/// An editorial mark on one word of a verse.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenFlag {
+    /// Index in the verse text split on single spaces.
+    pub word_index: usize,
+    /// `lacuna-open` / `lacuna-close` / `lacuna-inside` for bracketed text, `editorial` for `§ † ¶ ⟦⟧`.
+    pub kind: String,
 }
 
 /// A word the proofreader must look at first.
@@ -997,6 +1184,12 @@ pub struct LowConfWord {
     pub text: String,
     pub conf: f32,
     pub reasons: Vec<String>,
+    /// Index of the word in the verse text split on single spaces.
+    #[serde(default)]
+    pub word_index: usize,
+    /// Word box `[left, top, width, height]` on the page image (pixels).
+    #[serde(default)]
+    pub bbox: [i32; 4],
 }
 
 /// Run options.
@@ -1008,6 +1201,22 @@ pub struct PostOptions {
     pub start: Option<(u32, u32)>,
     pub low_conf: f32,
     pub layout: LayoutOptions,
+    /// Soft structural prior: verse count per chapter (from a verse-structure reference; counts only, never
+    /// text). Used to place chapter boundaries and reject implausible numerals. Empty = no prior.
+    pub verse_counts: BTreeMap<u32, u32>,
+}
+
+impl Default for PostOptions {
+    fn default() -> Self {
+        Self {
+            work: String::new(),
+            scan_id: String::new(),
+            start: None,
+            low_conf: 85.0,
+            layout: LayoutOptions::default(),
+            verse_counts: BTreeMap::new(),
+        }
+    }
 }
 
 /// Everything [`post_process`] produces.
@@ -1047,6 +1256,7 @@ impl Builder<'_> {
             pages: Vec::new(),
             flags: flag.map(str::to_string).into_iter().collect(),
             partial: false,
+            token_flags: Vec::new(),
         });
         self.cur = Some(self.verses.len() - 1);
         self.words.clear();
@@ -1087,12 +1297,47 @@ impl Builder<'_> {
         let mut conf_sum = 0.0;
         let mut pages: BTreeSet<usize> = BTreeSet::new();
         let mut flags: BTreeSet<String> = self.verses[i].flags.iter().cloned().collect();
+        let mut token_flags: Vec<TokenFlag> = Vec::new();
+        let mut bracket_depth = 0i32;
+        let mut n_words = 0usize;
         for (tok, cw) in &self.words {
             let punct_only = cw.text.chars().all(|c| !c.is_alphanumeric());
             if !text.is_empty() && !punct_only {
                 text.push(' ');
             }
+            if text.is_empty() || !punct_only {
+                n_words += 1;
+            }
+            let word_index = n_words.saturating_sub(1);
             text.push_str(&cw.text);
+            // Bracketed lacunae (`[τοῖ]ς`) and editorial signs become token flags.
+            let opens = cw.text.matches(['[', '⟦']).count() as i32;
+            let closes = cw.text.matches([']', '⟧']).count() as i32;
+            if opens > 0 {
+                token_flags.push(TokenFlag {
+                    word_index,
+                    kind: "lacuna-open".into(),
+                });
+            }
+            if closes > 0 {
+                token_flags.push(TokenFlag {
+                    word_index,
+                    kind: "lacuna-close".into(),
+                });
+            }
+            if opens == 0 && closes == 0 && bracket_depth > 0 {
+                token_flags.push(TokenFlag {
+                    word_index,
+                    kind: "lacuna-inside".into(),
+                });
+            }
+            bracket_depth = (bracket_depth + opens - closes).max(0);
+            if cw.text.contains(['§', '†', '¶']) {
+                token_flags.push(TokenFlag {
+                    word_index,
+                    kind: "editorial".into(),
+                });
+            }
             conf_sum += tok.conf;
             pages.insert(tok.page);
             let mut reasons: Vec<String> = cw.issues.iter().map(|i| format!("{i:?}")).collect();
@@ -1116,13 +1361,22 @@ impl Builder<'_> {
                     text: cw.text.clone(),
                     conf: tok.conf,
                     reasons,
+                    word_index,
+                    bbox: tok.bbox,
                 });
             }
+        }
+        if token_flags.iter().any(|t| t.kind.starts_with("lacuna")) {
+            flags.insert("lacuna".into());
+        }
+        if token_flags.iter().any(|t| t.kind == "editorial") {
+            flags.insert("editorial-mark".into());
         }
         let n = self.words.len().max(1) as f32;
         let v = &mut self.verses[i];
         v.text = text;
         v.mean_conf = conf_sum / n;
+        v.token_flags = token_flags;
         v.pages = pages.into_iter().map(|p| self.labels[p].clone()).collect();
         v.flags = flags.into_iter().collect();
         v.status = if v.flags.is_empty() && !v.text.is_empty() {
@@ -1246,8 +1500,44 @@ pub fn post_process(pages: &[OcrPage], opts: &PostOptions) -> PostOutput {
     let mut first_open = true;
     let mut chapter_without_roman = false;
     let mut seen_per_page: BTreeMap<usize, Vec<(u32, u32)>> = BTreeMap::new();
+    let mut anchored_page: Option<usize> = None;
+    let mut anchors: Vec<String> = Vec::new();
 
     for line in &lines {
+        // Running-head anchor: a verso head names the first verse that starts on the page. When our count lags
+        // behind it (numerals lost on the previous page), jump forward so the numerals here are accepted.
+        if anchored_page != Some(line.page) {
+            anchored_page = Some(line.page);
+            if let Some(h) = layouts[line.page]
+                .head
+                .as_ref()
+                .filter(|h| h.left && h.verse >= 1)
+            {
+                let len = opts.verse_counts.get(&chapter).copied().unwrap_or(u32::MAX);
+                let same_chapter = h.chapter.is_none_or(|c| c == chapter);
+                if same_chapter && h.verse > verse + 1 && h.verse <= verse + 8 && h.verse <= len {
+                    verse = h.verse - 1;
+                    anchors.push(format!(
+                        "{}: anchored to head {chapter}:{}",
+                        layouts[line.page].label, h.verse
+                    ));
+                } else if h.chapter == Some(chapter + 1)
+                    && h.verse <= 3
+                    && opts
+                        .verse_counts
+                        .get(&chapter)
+                        .is_some_and(|n| verse + 2 >= *n)
+                {
+                    chapter += 1;
+                    verse = h.verse - 1;
+                    b.close();
+                    anchors.push(format!(
+                        "{}: anchored to head {chapter}:{}",
+                        layouts[line.page].label, h.verse
+                    ));
+                }
+            }
+        }
         // Chapter changes.
         let mut forced_start_at_line = None;
         if line.heading_before {
@@ -1260,7 +1550,13 @@ pub fn post_process(pages: &[OcrPage], opts: &PostOptions) -> PostOutput {
                 .or_default()
                 .push((chapter, 0));
         } else if let Some(r) = line.margins.chapter_roman {
-            if r == chapter + 1 {
+            // With a structural prior a roman numeral only opens a chapter near the end of the current one;
+            // earlier it is a verse numeral printed in capitals (`II` = 11).
+            let plausible = opts
+                .verse_counts
+                .get(&chapter)
+                .is_none_or(|n| verse + 2 >= *n);
+            if r == chapter + 1 && plausible {
                 chapter = r;
                 verse = 1;
                 b.open(chapter, 1, None);
@@ -1273,10 +1569,28 @@ pub fn post_process(pages: &[OcrPage], opts: &PostOptions) -> PostOutput {
             }
         }
         // A margin numeral 1 deep inside a chapter can only be a chapter start whose roman numeral the
-        // OCR missed.
-        if forced_start_at_line.is_none() && verse >= 3 && line.margins.verse_numbers.contains(&1) {
+        // OCR missed. With a structural prior the chapter must also have reached its expected length
+        // (spurious `1` readings from strips are common); without one, any numeral 1 after verse 3 counts.
+        let chapter_len = opts.verse_counts.get(&chapter).copied();
+        let at_chapter_end = chapter_len.is_some_and(|n| verse + 1 >= n);
+        let one_means_chapter = match chapter_len {
+            Some(_) => at_chapter_end,
+            None => verse >= 3,
+        };
+        let numeral_one = line.margins.verse_numbers.contains(&1)
+            || (chapter_len.is_some() && line.margins.roman_alt == Some(1));
+        // Verse 1 of the next chapter lost: the next numerals are 2 or 3 right after the chapter end.
+        let lost_one = at_chapter_end
+            && verse >= chapter_len.unwrap_or(u32::MAX)
+            && line
+                .margins
+                .verse_numbers
+                .iter()
+                .any(|n| (2..=3).contains(n))
+            && !line.margins.verse_numbers.iter().any(|n| *n > verse);
+        if forced_start_at_line.is_none() && one_means_chapter && (numeral_one || lost_one) {
             chapter += 1;
-            verse = 0;
+            verse = if lost_one && !numeral_one { 1 } else { 0 };
             b.close();
             chapter_without_roman = true;
         }
@@ -1298,14 +1612,44 @@ pub fn post_process(pages: &[OcrPage], opts: &PostOptions) -> PostOutput {
             .copied()
             .filter(|n| *n > 0 && forced_start_at_line != Some(*n))
             .collect();
-        numerals.extend(line.margins.verse_numbers.iter().filter(|n| **n == 0));
-        // Numerals the sequence can accept (forward, small step).
+        if numerals.is_empty() {
+            // Unreadable numerals only count when the line has no readable one.
+            numerals.extend(
+                line.margins
+                    .verse_numbers
+                    .iter()
+                    .filter(|n| **n == 0)
+                    .take(1),
+            );
+        }
+        // A roman token that is not the next chapter is a verse numeral printed in capitals (II = 11).
+        if let (Some(_), Some(alt)) = (line.margins.chapter_roman, line.margins.roman_alt) {
+            if forced_start_at_line.is_none() || alt != 1 {
+                numerals.push(alt);
+                numerals.sort_unstable();
+            }
+        }
+        let cap = opts.verse_counts.get(&chapter).copied().unwrap_or(u32::MAX);
+        // Numerals the sequence can accept (forward, small step, within the chapter's expected length).
         let mut accepted: Vec<u32> = Vec::new();
-        for n in numerals {
+        let try_accept = |n: u32, tmp: u32| n > tmp && n <= tmp + 3 && n <= cap.max(tmp + 1);
+        for &n in &numerals {
             let n = if n == 0 { tmp_verse + 1 } else { n };
-            if n > tmp_verse && n <= tmp_verse + 3 {
+            if try_accept(n, tmp_verse) {
                 accepted.push(n);
                 tmp_verse = n;
+            }
+        }
+        if accepted.is_empty() {
+            // A leading digit lost to a bracket or a speck (15 read as 5): repair against the sequence.
+            for &n in numerals.iter().filter(|n| **n > 0) {
+                let suffix = n.to_string();
+                if let Some(m) = (tmp_verse + 1..=tmp_verse + 3)
+                    .find(|m| m.to_string().ends_with(&suffix) && try_accept(*m, tmp_verse))
+                {
+                    accepted.push(m);
+                    break;
+                }
             }
         }
         tmp_verse = verse;
@@ -1436,6 +1780,7 @@ pub fn post_process(pages: &[OcrPage], opts: &PostOptions) -> PostOutput {
             ));
         }
     }
+    head_mismatches.extend(anchors);
     PostOutput {
         verses,
         apparatus,
@@ -1484,7 +1829,13 @@ pub fn write_outputs(out: &PostOutput, dir: &Path) -> Result<()> {
             l.reasons.join(",")
         );
     }
-    w("lowconf.tsv", low)
+    w("lowconf.tsv", low)?;
+    let mut low_json = String::new();
+    for l in &out.lowconf {
+        low_json.push_str(&serde_json::to_string(l)?);
+        low_json.push('\n');
+    }
+    w("lowconf.jsonl", low_json)
 }
 
 /// Write a corpus-v2-shaped SQLite file: witness `grc-swete` with `ships = 0` plus a `swete_proof`
@@ -1492,7 +1843,52 @@ pub fn write_outputs(out: &PostOutput, dir: &Path) -> Result<()> {
 /// (see `corpus::DDL_V2`); this module does not depend on the corpus module so it can be used
 /// while that module changes.
 pub fn write_corpus_db(out: &PostOutput, opts: &PostOptions, path: &Path) -> Result<()> {
-    let conn = Connection::open(path)?;
+    write_corpus_db_multi(
+        &[DbEntry {
+            work: opts.work.clone(),
+            title: opts.work.clone(),
+            grp: "prototype".into(),
+            sub: String::new(),
+            output: out,
+        }],
+        std::slice::from_ref(&opts.scan_id),
+        path,
+    )
+}
+
+/// One work (or one sub-witness of a work) to write into the corpus database.
+#[derive(Debug, Clone)]
+pub struct DbEntry<'a> {
+    /// Canonical work id (`Genesis`, `1Kings`, ...).
+    pub work: String,
+    pub title: String,
+    /// `works.grp` for works missing from the canon table.
+    pub grp: String,
+    /// `units.sub`: empty for the base text, a tag (`B`, `Th`, ...) for a second printed text.
+    pub sub: String,
+    pub output: &'a PostOutput,
+}
+
+/// Provenance for a witness built from several scans.
+pub fn witness_attribution_multi(scan_ids: &[String]) -> String {
+    let ids: Vec<String> = scan_ids
+        .iter()
+        .map(|s| format!("archive.org/{s}"))
+        .collect();
+    format!(
+        "Transcribed by Metanoia from Swete (PD scans: {})",
+        ids.join(", ")
+    )
+}
+
+/// Write a corpus-v2-shaped database for any number of works: witness `grc-swete` (`ships = 0`,
+/// `CC0-1.0`), `works`, `units`, `texts`, the proofreading status table and an empty `proof_log`.
+pub fn write_corpus_db_multi(
+    entries: &[DbEntry<'_>],
+    scan_ids: &[String],
+    path: &Path,
+) -> Result<()> {
+    let mut conn = Connection::open(path)?;
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS works (id TEXT PRIMARY KEY, title TEXT NOT NULL, grp TEXT NOT NULL, canons TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS witnesses (id TEXT PRIMARY KEY, name TEXT NOT NULL, language TEXT NOT NULL, script TEXT NOT NULL,
@@ -1503,53 +1899,60 @@ pub fn write_corpus_db(out: &PostOutput, opts: &PostOptions, path: &Path) -> Res
            native_ref TEXT NOT NULL, text TEXT NOT NULL, rtl INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (witness_id, unit_id));
          CREATE TABLE IF NOT EXISTS swete_proof (witness_id TEXT NOT NULL, unit_id INTEGER NOT NULL, status TEXT NOT NULL
            CHECK (status IN ('ocr','auto-checked','proofread','verified')), mean_conf REAL NOT NULL, pages TEXT NOT NULL,
-           flags TEXT NOT NULL, partial INTEGER NOT NULL, PRIMARY KEY (witness_id, unit_id));",
+           flags TEXT NOT NULL, partial INTEGER NOT NULL, PRIMARY KEY (witness_id, unit_id));
+         CREATE TABLE IF NOT EXISTS proof_log (id INTEGER PRIMARY KEY, witness_id TEXT NOT NULL, unit_id INTEGER NOT NULL,
+           ts TEXT NOT NULL, reviewer TEXT NOT NULL, action TEXT NOT NULL, word_index INTEGER, from_text TEXT NOT NULL,
+           to_text TEXT NOT NULL, status_before TEXT NOT NULL, status_after TEXT NOT NULL, note TEXT NOT NULL DEFAULT '');",
     )?;
-    conn.execute(
+    let tx = conn.transaction()?;
+    tx.execute(
         "INSERT OR REPLACE INTO witnesses VALUES (?1, ?2, 'grc', 'Grek', ?3, ?4, 'CC0-1.0', ?5, 0)",
         params![
             WITNESS_ID,
             "Swete LXX (Metanoia transcription, draft)",
             "H. B. Swete, The Old Testament in Greek according to the Septuagint (Cambridge, 1887-1930); DRAFT, not proofread",
-            format!("https://archive.org/details/{}", opts.scan_id),
-            witness_attribution(&opts.scan_id),
+            scan_ids
+                .first()
+                .map_or_else(String::new, |s| format!("https://archive.org/details/{s}")),
+            witness_attribution_multi(scan_ids),
         ],
     )?;
-    conn.execute(
-        "INSERT OR IGNORE INTO works (id, title, grp, canons) VALUES (?1, ?1, 'prototype', '')",
-        params![opts.work],
-    )?;
-    for v in &out.verses {
-        conn.execute(
-            "INSERT OR IGNORE INTO units (work, chapter, verse, sub) VALUES (?1, ?2, ?3, '')",
-            params![v.work, v.chapter, v.verse],
+    for e in entries {
+        tx.execute(
+            "INSERT OR IGNORE INTO works (id, title, grp, canons) VALUES (?1, ?2, ?3, '')",
+            params![e.work, e.title, e.grp],
         )?;
-        let unit: i64 = conn.query_row(
-            "SELECT id FROM units WHERE work = ?1 AND chapter = ?2 AND verse = ?3 AND sub = ''",
-            params![v.work, v.chapter, v.verse],
-            |r| r.get(0),
-        )?;
-        conn.execute(
-            "INSERT OR REPLACE INTO texts (witness_id, unit_id, native_ref, text, rtl) VALUES (?1, ?2, ?3, ?4, 0)",
-            params![WITNESS_ID, unit, v.native_ref, v.text],
-        )?;
-        conn.execute(
-            "INSERT OR REPLACE INTO swete_proof VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![
-                WITNESS_ID,
-                unit,
-                v.status,
-                f64::from(v.mean_conf),
-                v.pages.join(","),
-                v.flags.join(","),
-                i64::from(v.partial)
-            ],
-        )?;
+        for v in &e.output.verses {
+            tx.execute(
+                "INSERT OR IGNORE INTO units (work, chapter, verse, sub) VALUES (?1, ?2, ?3, ?4)",
+                params![e.work, v.chapter, v.verse, e.sub],
+            )?;
+            let unit: i64 = tx.query_row(
+                "SELECT id FROM units WHERE work = ?1 AND chapter = ?2 AND verse = ?3 AND sub = ?4",
+                params![e.work, v.chapter, v.verse, e.sub],
+                |r| r.get(0),
+            )?;
+            tx.execute(
+                "INSERT OR REPLACE INTO texts (witness_id, unit_id, native_ref, text, rtl) VALUES (?1, ?2, ?3, ?4, 0)",
+                params![WITNESS_ID, unit, v.native_ref, v.text],
+            )?;
+            tx.execute(
+                "INSERT OR REPLACE INTO swete_proof VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    WITNESS_ID,
+                    unit,
+                    v.status,
+                    f64::from(v.mean_conf),
+                    v.pages.join(","),
+                    v.flags.join(","),
+                    i64::from(v.partial)
+                ],
+            )?;
+        }
     }
+    tx.commit()?;
     Ok(())
 }
-
-// ---------------------------------------------------------------- QA against a private reference
 
 /// Levenshtein distance over chars.
 pub fn edit_distance(a: &str, b: &str) -> usize {
@@ -1790,4 +2193,22 @@ pub fn qa_raw_cer(
         cer(&fold_letters(raw_body), &r),
         cer(&fold_letters(raw_page), &r),
     )
+}
+
+/// Vertical centres of the body text lines of a page (header, footer and apparatus excluded), for the
+/// margin-strip pass.
+pub fn body_line_centres(page: &OcrPage) -> Vec<i32> {
+    layout_page(page, &LayoutOptions::default())
+        .body
+        .iter()
+        .map(|b| b.cy)
+        .collect()
+}
+
+/// Verses per chapter of a USFM file: structure only, the text is discarded.
+pub fn verse_counts_from_usfm(usfm: &str) -> BTreeMap<u32, u32> {
+    usfm_verse_sets(usfm)
+        .into_iter()
+        .map(|(c, v)| (c, v.keys().filter(|n| **n > 0).count() as u32))
+        .collect()
 }

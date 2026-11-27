@@ -15,6 +15,7 @@ fn opts(start: Option<(u32, u32)>) -> PostOptions {
         start,
         low_conf: 85.0,
         layout: LayoutOptions::default(),
+        verse_counts: Default::default(),
     }
 }
 

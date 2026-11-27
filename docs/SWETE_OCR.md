@@ -1,6 +1,6 @@
 # Swete LXX: our own OCR + proofread CC0 transcription
 
-Status: **prototype** (2026-11-26). Tracked as `CONTENT.swete-ocr` (decision recorded in
+Status: **full draft run in progress** (2026-11-26; prototype results in section 4, margin-strip fix and full-run tooling in sections 8-11). Tracked as `CONTENT.swete-ocr` (decision recorded in
 `docs/RUST_MIGRATION.md`, "Decisions"). Sources and licence reasoning: `docs/CONTENT_SOURCES.md` section 1.
 
 Goal: a clean, CC0 transcription of H. B. Swete, *The Old Testament in Greek according to the Septuagint*
@@ -114,6 +114,10 @@ Outputs per run:
    wrong position. Each hit goes on the low-confidence list with its reason.
 7. **Status**: rows with no flag and no low-confidence word get `auto-checked`, all others `ocr`. Nothing is `proofread`
    or `verified` until a human sets it; the witness stays `ships = 0` (draft).
+8. **Margin geometry and strip re-OCR** (added 2026-11-26, section 8): margin columns are detected per page from word
+   boxes, numerals are re-read from cropped strips, old-style numerals (`ιο` = 10) are normalised.
+9. **Structural prior** (section 8): Brenton verse counts per chapter, counts only, place chapter boundaries and reject
+   implausible numerals. Lacuna brackets and editorial signs become per-word token flags.
 
 ## 4. Prototype results (private QA, scratchpad only)
 
@@ -211,7 +215,140 @@ second-pass error rate under 1 per 5,000 words.
 ## 7. Open items
 
 - Confirm printing/edition per volume from title pages and record in the witness `edition` field.
-- Implement margin-strip re-OCR and running-head anchoring (section 4), then re-measure Genesis 1-3.
+- ~~Implement margin-strip re-OCR~~ (done, section 8). Running-head anchoring is still only a cross-check
+  (`head_mismatches`); using it to re-anchor chapter/verse at page boundaries is open.
+- Genesis 2-3: Swete's versification differs from Brenton's (section 8); a Swete-to-canonical verse map is needed.
+- Double texts (Judges A/B, Daniel OG/Theodotion, Tobit BA/S, Joshua, Judith): the second text is kept raw in
+  `apparatus.jsonl`; segment it into `sub` units (section 10).
 - Sidecar word boxes per verse for the review tool.
 - Fixture note: `rust/tools/metanoia-content/tests/fixtures/swete/ps22_p257_tiny.tsv` is a trimmed tesseract TSV of one page we
   generated ourselves from the PD scan (no third-party text).
+
+## 8. Segmentation fix (margin columns, strip re-OCR, structural prior)
+
+Code: `swete.rs` (`page_geometry`, `classify_margin`, decoder), `swete_margin.rs` (strip pass), tests in
+`tests/swete_segmentation.rs` with trimmed fixtures of our own OCR (`tests/fixtures/swete/gen_p33_tiny*.tsv`).
+
+What changed:
+
+1. **Margin columns from word-box geometry.** `page_geometry` takes the 10th percentile of line-start x and the 90th
+   percentile of line-end x over wordy lines in the upper 62% of the page (the apparatus below runs full width and
+   skews the edges; verse pages are ragged, so a mode does not work). Words outside that column are margin material
+   (replaces the fixed 0.13 / 0.90 fractions).
+2. **Strip re-OCR** (`swete-margin-ocr`). For every body line a strip is cut on each side (height 0.6 line pitch, 9% of
+   the page width, upscaled 3x, white border) with one `magick` call per page, then read with one tesseract call per
+   page over the image list (`grc --psm 7`, about 3 s per page). Readings go to `<stem>_margin.tsv` and are merged
+   by `post_process`. Tried and rejected: `--psm 8` and digit-whitelist passes added as extra readings (they add spurious
+   numerals: Genesis 1-3 identity fell from 84% to 68%); `psm 6/11` on a whole column strip (misses half of the numerals).
+   The option is kept (`--extra-digits`, `--digits`) for experiments.
+3. **Old-style numerals.** Swete prints 1 as a small `ι`/`I` and 0 as `o` for 10-19: `ιο` = 10, `ιι` = 11, `τ6` = 16 (tau
+   misread), a lone `ο` is an unreadable digit. Roman capitals stay chapter numerals; a roman token that is not the next
+   chapter (or is far from the chapter end, when a prior exists) is read as verse digits (`II` = 11).
+4. **Stacked numerals.** A single-digit group stacked beside a wide line (`1` over `2`) is merged into the line instead
+   of replacing it (this alone restored the missing first line of Genesis).
+5. **Structural prior.** `--structure-usfm` (Brenton USFM) is read for verses-per-chapter counts only. A numeral 1 opens
+   a chapter only when the chapter has reached its length (one verse early tolerated), a lost verse 1 is inferred when
+   2-3 follow the chapter end, numerals beyond the length are rejected, and a leading digit lost to a bracket (`15` read
+   as `5`) is repaired against the sequence. Without a prior the old rule (a `1` after verse 3) applies.
+6. **Token flags.** `lacuna-open/-inside/-close` for bracketed text and `editorial` for `§ † ¶`; the verse gets the flags
+   `lacuna` / `editorial-mark`. Stored in `verses.jsonl` (`token_flags`).
+
+Results (private QA against grclxx and Brenton, scratch only; Genesis = vol I leaves 33-37, Psalm 22 = vol II leaves 256-257):
+
+| Measure | Before | After |
+| --- | --- | --- |
+| Gen 1: verses found / Brenton | 27 / 31 | **31 / 31** |
+| Gen 2: verses found / Brenton | 31 / 25 (ran on) | 24 / 25 (missing 2:18) |
+| Gen 3: verses found / Brenton | 0 / 24 | 21 / 24 (missing 3:1, 3:19, 3:24) |
+| Verse identity agreement (Gen 1-3) | 57% | **84%** (target 95% **not reached**) |
+| CER per-verse best match, folded (Gen 1-3) | 39% | **16.6%** |
+| Psalm 22 verses / identity / CER folded | 6 / 100% / 7.3% | 6 / 100% / **7.1%** (no regression) |
+
+Why 95% was not reached, and a finding about the prior: **Swete's Genesis versification is not Brenton's.** On leaf 35 the
+margin reads `II 1` beside `λίαν. καὶ ἐγένετο ἑσπέρα...` (Brenton's 1:31b) and `2` beside `Καὶ συνετελέσθησαν` (Brenton's
+2:1); on leaf 36 chapter III starts at `καὶ ἦσαν οἱ δύο γυμνοί` (Brenton's 2:25) printed with a superscript 1. So per-chapter
+counts and the identity metric against Brenton are systematically off in Gen 2-3 even for a perfect transcription; the
+prior is soft for that reason (it never forces a count) and a Swete-to-canonical verse map is an open item. The remaining
+losses are (a) verses whose margin numeral the strip pass cannot read (2:18, 3:19; the old-style `ιο`/`ιι` forms read
+well, stacked pairs such as `13` over `14` do not), and (b) a chapter start whose roman numeral is lost (3:1).
+
+## 9. Full run (all three volumes)
+
+Commands (all in `metanoia-content`; scratch layout `raw/ pre/ ocr/` under one work dir):
+
+```sh
+export TESSDATA_PREFIX=.../tessdata
+metanoia-content swete-ocr-run   --vol 1 --work-dir W --tessdata T --jobs 6 --delay-ms 1500 --log W/run.log   # also --vol 2, 3
+metanoia-content swete-margin-ocr --vol 1 --work-dir W --tessdata T --jobs 6                                  # margin strips
+metanoia-content swete-assemble  --work-dir W --out-dir W/asm --brenton-dir BRENTON --ref-dir GRCLXX          # books, db, report
+```
+
+- `swete-ocr-run`: per leaf, `curl` of the single `.jp2` out of the archive.org zip (server-side extraction, one request
+  per leaf, a global minimum spacing of `--delay-ms` between request starts across all workers, 4 retries with growing
+  backoff, a descriptive User-Agent), `sips` to PNG, `magick` (gray, normalise, level), `tesseract grc --psm 4 tsv` with one
+  OpenMP thread per process. Up to `--jobs` leaves in flight. **Resumable**: a leaf whose `ocr/<stem>_grc.tsv` exists is
+  skipped, files are written atomically (`.part`, `.tmp` then rename). The raw jp2/png are deleted after preprocessing;
+  `pre/<stem>.png` (about 1.2 MB each, about 3.3 GB for all leaves) is kept because the margin pass and the proof crops need it.
+- Progress is appended to `run.log` (one line per leaf with seconds, counters and an ETA).
+- `swete-assemble` reads every leaf, reads the running head (Greek book name, fuzzy match against `swete_books::BOOKS`),
+  assigns leaves to books, runs the post-processor per book with the Brenton counts as prior, writes
+  `books/<canon>/{verses,apparatus,lowconf}.jsonl|tsv`, the combined `grc-swete.db` and `report.json` / `report.md`.
+- Private references (grclxx) are used only inside `swete-assemble --ref-dir` to compute CER and identity; nothing from
+  them is written to any output.
+
+## 10. Book mapping and double texts (decisions)
+
+- **Book boundaries** come from running heads, not from page numbers: Greek capitals such as `ΓΕΝΕΣΙΣ`, `ΕΞΟΔΟΣ`,
+  `ΒΑΣΙΛΕΙΩΝ Γ`; OCR forms such as `ΤΈΝΕΣΙΣ` and `ΛΔΛΕΥΕΙΤΙΚΟΝ` match within an edit distance of a quarter of the name.
+  A title page has no running head; it is claimed when a large-print line (>= 1.4x the median word height) matches
+  strongly, or as the headless leaf before a book's first head. A new book must be confirmed by a following leaf, and a
+  span with fewer than 2 head hits and fewer than 3 leaves is folded back into the surrounding book.
+- **Canon ids**: Swete's Kingdoms A-D are `1Samuel`, `2Samuel`, `1Kings`, `2Kings`; Chronicles `1/2Chronicles`; Esdras A is
+  `1Esdras`; **Esdras B is split at chapter 10/11 into `Ezra` and `Nehemiah`** (Nehemiah chapters renumbered 1-13); Odes
+  (`ΩΔΑΙ`) is the existing canon id `Odes` (Anagignoskomena section, directly after the Psalms where Swete prints it);
+  Psalms of Solomon is `PsalmsofSolomon` (not in `ORTHODOX_ORDER`, section "Other writings" until the canon table gets it);
+  Susanna, Bel, Baruch, Letter of Jeremiah, 1-4 Maccabees, Wisdom, Sirach, Judith, Tobit are the existing Anagignoskomena ids.
+  Psalm 151 and the Prayer of Manasseh are not separate headed books in Swete and stay inside Psalms / Odes.
+- **Double texts** (Swete prints two recensions on the same pages: Judges A and B, Joshua, Tobit BA and S, Judith, Daniel
+  OG and Theodotion, Susanna and Bel in both): the **upper/primary text is the base witness text (`units.sub = ''`)**, the
+  second text is **kept raw in `apparatus.jsonl`** (the apparatus splitter puts the lower block there) and the book row
+  in the report is marked `double text`. Reason: canonical alignment only joins `sub = ''` units
+  (`corpus/mod.rs`), the lower text has its own verse numbering and sigla, and merging it would silently mix recensions.
+  Next step: run the post-processor a second time over the lower block per page and store the result as `sub = 'B'` (Judges),
+  `'S'` (Tobit), `'Th'` (Daniel) units of the same witness `grc-swete`, flagged `recension` in `swete_proof.flags`.
+- `works.grp` comes from `order_key`, so works in the Orthodox order land in their section and unknown ones in "Other writings".
+
+## 11. Proofreading tooling (no model calls)
+
+Code: `swete_proof.rs`, tests in `tests/swete_proof.rs`.
+
+`swete-proof-queue --books-dir W/asm/books --pre-dir W/pre --out-dir Q [--only Genesis,Psalms] [--max-conf 85] [--limit N]`
+writes `Q/queue.jsonl` (lowest confidence first; validator hits are always included) and `Q/crops/*.png`. One record per
+flagged word:
+
+```json
+{"id":"Genesis/1:1/1","work":"Genesis","chapter":1,"verse":1,"word_index":1,"page_id":"oldtestamentingr01swetuoft_0033",
+ "bbox":[434,940,152,37],"line_crop":"Q/crops/..._940_434_1.png","bbox_in_crop":[434,28,152,37],
+ "ocr_text":"ΑΡΧΗ","confidence":90.0,"reasons":["conf<85"],"verse_text":"ΕΝ ΑΡΧΗ ἐποίησεν ..."}
+```
+
+The crop is a full-width strip of the page (word box plus 28 px above and below), cut with one `magick` call per page; a
+vision model or a human gets the crop, the box inside it, the OCR reading and the verse as context.
+
+`swete-proof-apply --db grc-swete.db --corrections C.json [--dry-run]` applies a JSON array of corrections:
+
+```json
+[{"work":"Genesis","chapter":1,"verse":1,"action":"edit","word_index":1,"from":"ΑΡΧΗ","to":"ἀρχῇ","reviewer":"human:anna"},
+ {"work":"Genesis","chapter":1,"verse":2,"action":"accept","reviewer":"model:vision-x"},
+ {"work":"Genesis","chapter":1,"verse":1,"action":"verify","reviewer":"human:ben"}]
+```
+
+- Actions: `edit` (one word by `word_index` with an optional `from` guard against stale queues, or the whole verse
+  with `text`), `accept` (read against the image, correct as it stands), `verify` (second independent human pass).
+- `reviewer` is `human`, `human:<name>` or `model:<name>`; every applied step is appended to `proof_log` with reviewer,
+  RFC 3339 timestamp, action, word index, before/after text and status before/after.
+- Status rules: a model moves `ocr` to `auto-checked` at most and cannot touch text a human already proofread or verify;
+  a human edit or accept moves to `proofread`; `verify` needs `proofread` and a **different** human; a human text edit of
+  a verified verse drops it back to `proofread`.
+- Each correction is independent: rejected ones (stale `from`, bad index, unknown verse, bad reviewer) are listed with
+  a reason and the rest apply, in one transaction (`--dry-run` rolls it back).

@@ -10,7 +10,7 @@ use metanoia_content::shard::{self, ShardSet};
 use metanoia_content::witness_usfm::{self, UsfmSource};
 use metanoia_content::{
     brenton, corpus, fts, index, lexicon, migrate, modernize, recover, rp, split, strongs, swete,
-    user_split, web, ContentError, Summary,
+    swete_assemble, swete_margin, swete_proof, swete_run, user_split, web, ContentError, Summary,
 };
 use metanoia_core::canon::Canon;
 
@@ -76,6 +76,111 @@ enum Command {
         /// QA only: chapters to compare, comma separated.
         #[arg(long, value_delimiter = ',')]
         qa_chapters: Vec<u32>,
+        /// Structure prior: a USFM file read ONLY for verses-per-chapter counts (no text is used).
+        #[arg(long, value_name = "FILE.usfm")]
+        structure_usfm: Option<PathBuf>,
+    },
+    /// Download, preprocess and OCR Swete scan leaves with a worker pool (resumable; docs/SWETE_OCR.md).
+    SweteOcrRun {
+        /// Volume 1, 2 or 3.
+        #[arg(long)]
+        vol: u32,
+        /// First leaf (default 1).
+        #[arg(long, default_value_t = 1)]
+        first: u32,
+        /// Last leaf (default: end of the volume).
+        #[arg(long)]
+        last: Option<u32>,
+        /// Scratch directory holding raw/, pre/, ocr/.
+        #[arg(long, value_name = "DIR")]
+        work_dir: PathBuf,
+        /// Directory with grc.traineddata.
+        #[arg(long, value_name = "DIR")]
+        tessdata: PathBuf,
+        #[arg(long, default_value_t = 6)]
+        jobs: usize,
+        /// Minimum milliseconds between archive.org requests.
+        #[arg(long, default_value_t = 1500)]
+        delay_ms: u64,
+        /// Progress log file.
+        #[arg(long, value_name = "FILE")]
+        log: PathBuf,
+    },
+    /// Re-OCR the margin strips (verse/chapter numerals) of already OCR'd Swete leaves (docs/SWETE_OCR.md).
+    SweteMarginOcr {
+        #[arg(long)]
+        vol: u32,
+        #[arg(long, default_value_t = 1)]
+        first: u32,
+        #[arg(long)]
+        last: Option<u32>,
+        #[arg(long, value_name = "DIR")]
+        work_dir: PathBuf,
+        #[arg(long, value_name = "DIR")]
+        tessdata: PathBuf,
+        #[arg(long, default_value_t = 6)]
+        jobs: usize,
+        /// Tesseract psm for strips (7 line, 8 word).
+        #[arg(long, default_value_t = 7)]
+        psm: u32,
+        /// Restrict characters to digits, roman capitals and old-style forms.
+        #[arg(long)]
+        digits: bool,
+        /// Also add whitelisted psm 7 and psm 8 readings per strip.
+        #[arg(long)]
+        extra_digits: bool,
+    },
+    /// Assemble OCR'd Swete leaves into per-book drafts, `grc-swete.db` and the per-book report.
+    SweteAssemble {
+        /// Directory holding ocr/ (and pre/).
+        #[arg(long, value_name = "DIR")]
+        work_dir: PathBuf,
+        #[arg(long, value_name = "DIR")]
+        out_dir: PathBuf,
+        /// Brenton USFM directory: verse counts only (structure prior).
+        #[arg(long, value_name = "DIR")]
+        brenton_dir: Option<PathBuf>,
+        /// QA only: private grclxx USFM directory, used to measure error rates.
+        #[arg(long, value_name = "DIR")]
+        ref_dir: Option<PathBuf>,
+        #[arg(long, value_delimiter = ',', default_value = "1,2,3")]
+        vols: Vec<u32>,
+        #[arg(long, default_value_t = 85.0)]
+        low_conf: f32,
+        /// Only these canon ids (comma separated).
+        #[arg(long, value_delimiter = ',')]
+        only: Option<Vec<String>>,
+    },
+    /// Export the proofreading queue: one record per flagged word with page id, bbox, line crop, OCR text, confidence.
+    SweteProofQueue {
+        /// Assembled `books/` directory (from swete-assemble).
+        #[arg(long, value_name = "DIR")]
+        books_dir: PathBuf,
+        /// Directory of preprocessed page PNGs (`pre/`); needed for crops.
+        #[arg(long, value_name = "DIR")]
+        pre_dir: Option<PathBuf>,
+        /// Output directory (queue.jsonl and crops/).
+        #[arg(long, value_name = "DIR")]
+        out_dir: PathBuf,
+        /// Only these works (comma separated canon ids).
+        #[arg(long, value_delimiter = ',')]
+        only: Option<Vec<String>>,
+        /// Keep words with confidence up to this value (validator hits are always kept).
+        #[arg(long, default_value_t = 85.0)]
+        max_conf: f32,
+        #[arg(long)]
+        limit: Option<usize>,
+    },
+    /// Apply reviewed corrections (JSON) to a grc-swete.db with provenance, moving verses through statuses.
+    SweteProofApply {
+        #[arg(long, value_name = "grc-swete.db")]
+        db: PathBuf,
+        /// JSON array of corrections.
+        #[arg(long, value_name = "FILE.json")]
+        corrections: PathBuf,
+        /// Validate and report without writing.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Import the World English Bible (version WEB).
     ImportWeb {
@@ -295,6 +400,145 @@ fn canon_filter(arg: CanonArg) -> Option<Canon> {
 
 fn run(cli: Cli) -> Result<(), ContentError> {
     match cli.command {
+        Command::SweteAssemble {
+            work_dir,
+            out_dir,
+            brenton_dir,
+            ref_dir,
+            vols,
+            low_conf,
+            only,
+        } => {
+            let reports = swete_assemble::assemble(&swete_assemble::AssembleConfig {
+                work_dir,
+                out_dir: out_dir.clone(),
+                brenton_dir,
+                ref_dir,
+                vols,
+                low_conf,
+                only,
+            })?;
+            let md = swete_assemble::report_markdown(&reports);
+            let path = out_dir.join("report.md");
+            std::fs::write(&path, &md).map_err(|e| ContentError::Io {
+                path: path.display().to_string(),
+                source: e,
+            })?;
+            println!("{md}");
+        }
+        Command::SweteProofQueue {
+            books_dir,
+            pre_dir,
+            out_dir,
+            only,
+            max_conf,
+            limit,
+        } => {
+            let mut items = swete_proof::build_queue(&books_dir, only.as_deref(), max_conf, limit)?;
+            std::fs::create_dir_all(&out_dir).map_err(|e| ContentError::Io {
+                path: out_dir.display().to_string(),
+                source: e,
+            })?;
+            let crops = match &pre_dir {
+                Some(p) => swete_proof::write_crops(&mut items, p, &out_dir.join("crops"))?,
+                None => 0,
+            };
+            let mut body = String::new();
+            for it in &items {
+                body.push_str(&serde_json::to_string(it)?);
+                body.push('\n');
+            }
+            let path = out_dir.join("queue.jsonl");
+            std::fs::write(&path, body).map_err(|e| ContentError::Io {
+                path: path.display().to_string(),
+                source: e,
+            })?;
+            println!(
+                "{} queue items, {crops} crops -> {}",
+                items.len(),
+                path.display()
+            );
+        }
+        Command::SweteProofApply {
+            db,
+            corrections,
+            dry_run,
+        } => {
+            let text = std::fs::read_to_string(&corrections).map_err(|e| ContentError::Io {
+                path: corrections.display().to_string(),
+                source: e,
+            })?;
+            let list: Vec<swete_proof::Correction> = serde_json::from_str(&text)?;
+            let mut conn = rusqlite::Connection::open(&db)?;
+            let rep = swete_proof::apply_corrections(&mut conn, &list, dry_run)?;
+            println!("{}", serde_json::to_string_pretty(&rep)?);
+        }
+        Command::SweteMarginOcr {
+            vol,
+            first,
+            last,
+            work_dir,
+            tessdata,
+            jobs,
+            psm,
+            digits,
+            extra_digits,
+        } => {
+            let (scan_id, count) = swete_run::VOLUMES
+                .iter()
+                .find(|v| v.0 == vol)
+                .map(|v| (v.1.to_string(), v.2))
+                .ok_or_else(|| ContentError::UnknownWork(format!("volume {vol}")))?;
+            let opts = swete_margin::MarginOptions {
+                tessdata,
+                psm,
+                whitelist: digits.then(|| swete_margin::DIGIT_WHITELIST.to_string()),
+                extra: if extra_digits {
+                    vec![
+                        (7, Some(swete_margin::DIGIT_WHITELIST.to_string())),
+                        (8, Some(swete_margin::DIGIT_WHITELIST.to_string())),
+                    ]
+                } else {
+                    Vec::new()
+                },
+            };
+            let n = swete_margin::run_margin_pass(
+                &work_dir,
+                &scan_id,
+                first,
+                last.unwrap_or(count),
+                jobs,
+                &opts,
+            )?;
+            println!("margin pass wrote {n} pages");
+        }
+        Command::SweteOcrRun {
+            vol,
+            first,
+            last,
+            work_dir,
+            tessdata,
+            jobs,
+            delay_ms,
+            log,
+        } => {
+            let (scan_id, count) = swete_run::VOLUMES
+                .iter()
+                .find(|v| v.0 == vol)
+                .map(|v| (v.1.to_string(), v.2))
+                .ok_or_else(|| ContentError::UnknownWork(format!("volume {vol}")))?;
+            let stats = swete_run::run(swete_run::RunConfig {
+                scan_id,
+                work_dir,
+                tessdata,
+                first,
+                last: last.unwrap_or(count),
+                jobs,
+                delay_ms,
+                log,
+            })?;
+            println!("{stats:?}");
+        }
         Command::SweteOcrPost {
             pages,
             work,
@@ -306,6 +550,7 @@ fn run(cli: Cli) -> Result<(), ContentError> {
             qa_ref_usfm,
             qa_brenton_usfm,
             qa_chapters,
+            structure_usfm,
         } => {
             let mut ocr = Vec::new();
             for p in &pages {
@@ -317,22 +562,41 @@ fn run(cli: Cli) -> Result<(), ContentError> {
                     .file_stem()
                     .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
                 let is_hocr = p.extension().is_some_and(|e| e == "hocr" || e == "html");
-                ocr.push(if is_hocr {
+                let mut page = if is_hocr {
                     swete::parse_hocr(&label, &text)?
                 } else {
                     swete::parse_tsv(&label, &text)?
-                });
+                };
+                // Margin-strip sidecar written by `swete-margin-ocr` (`..._grc.tsv` -> `..._margin.tsv`).
+                if let Some(stem) = label.strip_suffix("_grc") {
+                    let side = p.with_file_name(format!("{stem}_margin.tsv"));
+                    if let Ok(t) = std::fs::read_to_string(&side) {
+                        page.margin = swete_margin::parse_readings_tsv(&t);
+                    }
+                }
+                ocr.push(page);
             }
             let start = start.and_then(|s| {
                 let (c, v) = s.split_once(':')?;
                 Some((c.parse().ok()?, v.parse().ok()?))
             });
+            let prior_counts = match &structure_usfm {
+                Some(p) => {
+                    let text = std::fs::read_to_string(p).map_err(|e| ContentError::Io {
+                        path: p.display().to_string(),
+                        source: e,
+                    })?;
+                    swete::verse_counts_from_usfm(&text)
+                }
+                None => std::collections::BTreeMap::new(),
+            };
             let opts = swete::PostOptions {
                 work,
                 scan_id,
                 start,
                 low_conf,
                 layout: swete::LayoutOptions::default(),
+                verse_counts: prior_counts,
             };
             let out = swete::post_process(&ocr, &opts);
             swete::write_outputs(&out, &out_dir)?;
