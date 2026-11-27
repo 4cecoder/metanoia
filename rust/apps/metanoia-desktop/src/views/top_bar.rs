@@ -148,9 +148,12 @@ fn witness_picker(ui: &mut Ui, state: &State, catalog: &Catalog, actions: &mut V
                             ..SettingsPatch::default()
                         },
                     });
-                    actions.push(Action::Navigate {
-                        passage: Passage::new(id, &passage.book, passage.chapter, None),
-                    });
+                    // Keep the verse at the top of the view when the witness changes.
+                    let target = match super::reader::top_verse(ui.ctx()) {
+                        Some(t) => Passage::new(id, &t.book, t.chapter, Some(t.verse)),
+                        None => Passage::new(id, &passage.book, passage.chapter, None),
+                    };
+                    actions.push(Action::Navigate { passage: target });
                 }
             };
             ui.label(RichText::new("Continuous").small().strong());

@@ -11,6 +11,11 @@ fn every_action() -> Vec<Action> {
         },
         Action::NextChapter,
         Action::PrevChapter,
+        Action::ExtendWindow { forward: true },
+        Action::FocusChapter {
+            passage: p("John", 4, None),
+        },
+        Action::PrefetchNeighbours,
         Action::SelectVerse { number: 2 },
         Action::ClearSelection,
         Action::SetSearchQuery {

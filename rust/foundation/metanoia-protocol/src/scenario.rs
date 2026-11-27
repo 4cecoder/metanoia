@@ -52,6 +52,11 @@ pub enum StepKind {
     Screenshot {
         name: String,
     },
+    /// Wheel-scroll by `dy` points, optionally over the widget with `label`.
+    Scroll {
+        label: Option<String>,
+        dy: f32,
+    },
 }
 
 impl StepKind {
@@ -64,6 +69,7 @@ impl StepKind {
             StepKind::Click { .. } => "click",
             StepKind::Type { .. } => "type",
             StepKind::Screenshot { .. } => "screenshot",
+            StepKind::Scroll { .. } => "scroll",
         }
     }
 }
@@ -100,6 +106,10 @@ impl Step {
                 text: text.clone(),
             },
             StepKind::Screenshot { name } => Command::Screenshot { name: name.clone() },
+            StepKind::Scroll { label, dy } => Command::Scroll {
+                label: label.clone(),
+                dy: *dy,
+            },
         }
     }
 }
@@ -125,13 +135,14 @@ pub enum LoadError {
     Invalid { path: PathBuf, msg: String },
 }
 
-const ACTIONS: [&str; 6] = [
+const ACTIONS: [&str; 7] = [
     "dispatch",
     "wait_for",
     "assert",
     "click",
     "type",
     "screenshot",
+    "scroll",
 ];
 
 /// Parses and validates scenario JSON text.
@@ -278,6 +289,21 @@ fn parse_kind(index: usize, action: &str, payload: &Value) -> Result<StepKind, S
                 .ok_or_else(|| ctx("payload must be a non-empty name string"))?;
             Ok(StepKind::Screenshot {
                 name: name.to_string(),
+            })
+        }
+        "scroll" => {
+            let obj = payload
+                .as_object()
+                .ok_or_else(|| ctx("payload must be an object"))?;
+            let dy = obj
+                .get("dy")
+                .and_then(Value::as_f64)
+                .ok_or_else(|| ctx("`dy` must be a number"))?;
+            #[allow(clippy::cast_possible_truncation, reason = "scroll deltas are small")]
+            let dy = dy as f32;
+            Ok(StepKind::Scroll {
+                label: string_field(obj, "label"),
+                dy,
             })
         }
         _ => Err(ctx("unknown action")),

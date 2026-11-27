@@ -8,6 +8,7 @@
 //! writes, so ordering stays simple).
 
 mod audio;
+mod cache;
 mod index;
 mod user_read;
 mod worker;
@@ -27,7 +28,9 @@ use metanoia_state::{Action, Effect, Session, Settings, State, Store};
 use serde::Serialize;
 
 pub use audio::{AudioSink, Emitter, NoopAudio};
+pub use cache::{CacheStats, CAPACITY as CHAPTER_CACHE_CAPACITY};
 
+use cache::SharedCache;
 use index::ChapterIndex;
 use worker::{Channel, Job, Msg, WakeFn, WakerSlot};
 
@@ -72,6 +75,7 @@ pub struct Runtime {
     rx: Receiver<Msg>,
     audio: Arc<dyn AudioSink>,
     in_flight: usize,
+    cache: SharedCache,
     last_error: Option<String>,
     clipboard: Option<String>,
 }
@@ -128,11 +132,13 @@ impl Runtime {
             tx,
             waker: WakerSlot::default(),
         };
+        let cache = SharedCache::default();
         let jobs = worker::spawn_pool(
             &paths.content_dir,
             &paths.user_db,
             audio.clone(),
             channel.clone(),
+            cache.clone(),
         )?;
 
         let mut runtime = Runtime {
@@ -144,6 +150,7 @@ impl Runtime {
             rx,
             audio,
             in_flight: 0,
+            cache,
             last_error: migration_error.take().or(settings_error).or(session_error),
             clipboard: None,
         };
@@ -215,6 +222,16 @@ impl Runtime {
         Ok(())
     }
 
+    /// True when no background work is in flight (loads, searches, prefetch).
+    pub fn is_idle(&self) -> bool {
+        self.in_flight == 0
+    }
+
+    /// Chapter cache counters: hits, misses and chapters held.
+    pub fn cache_stats(&self) -> CacheStats {
+        self.cache.lock().map(|c| c.stats()).unwrap_or_default()
+    }
+
     pub fn paths(&self) -> &Paths {
         &self.paths
     }
@@ -246,8 +263,26 @@ impl Runtime {
     fn run_effects(&mut self, effects: Vec<Effect>) {
         for effect in effects {
             match effect {
-                Effect::LoadChapter(passage) => self.spawn(Job::Load(passage)),
-                Effect::LoadParallel(passage) => self.spawn(Job::LoadParallel(passage)),
+                Effect::LoadChapter(passage) => match self.cached(&passage) {
+                    Some(verses) => self.dispatch(Action::ChapterLoaded { passage, verses }),
+                    None => self.spawn(Job::Load(passage)),
+                },
+                Effect::LoadParallel(passage) => match self.cached(&passage) {
+                    Some(verses) => self.dispatch(Action::ParallelLoaded { passage, verses }),
+                    None => self.spawn(Job::LoadParallel(passage)),
+                },
+                Effect::Prefetch { passages } => {
+                    let missing: Vec<_> = {
+                        let cache = self.cache.lock();
+                        passages
+                            .into_iter()
+                            .filter(|p| cache.as_ref().is_ok_and(|c| !c.contains(p)))
+                            .collect()
+                    };
+                    if !missing.is_empty() {
+                        self.spawn(Job::Prefetch(missing));
+                    }
+                }
                 Effect::Search { query, version } => self.spawn(Job::Search { query, version }),
                 Effect::Synthesize { verses, voice } => {
                     self.spawn(Job::Synthesize { verses, voice });
@@ -256,13 +291,13 @@ impl Runtime {
                 Effect::PauseAudio => self.audio.pause(),
                 Effect::ResumeAudio => self.audio.resume(),
                 Effect::PersistSettings(settings) => {
-                    if let Err(e) = persist_json(&self.paths.settings_json, &settings) {
+                    if let Err(e) = persist_json(&self.paths.settings_json, &settings, true) {
                         self.last_error = Some(e.to_string());
                     }
                 }
                 Effect::PersistSession(session) => {
                     let path = session_path(&self.paths.settings_json);
-                    if let Err(e) = persist_json(&path, &session) {
+                    if let Err(e) = persist_json(&path, &session, false) {
                         self.last_error = Some(e.to_string());
                     }
                 }
@@ -335,6 +370,12 @@ impl Runtime {
                 }
             }
         }
+    }
+
+    /// The chapter from the cache, as owned verses, when it was loaded recently.
+    fn cached(&self, passage: &metanoia_state::Passage) -> Option<Vec<metanoia_state::Verse>> {
+        let mut cache = self.cache.lock().ok()?;
+        cache.get(passage).map(|v| v.as_ref().clone())
     }
 
     /// Reports a failed user-data write through the state, so the UI can show it.
@@ -417,8 +458,9 @@ fn now_millis() -> i64 {
         .unwrap_or(0)
 }
 
-/// Writes JSON to `<path>.json.tmp`, fsyncs, then renames over `path`.
-fn persist_json<T: Serialize>(path: &Path, value: &T) -> Result<(), RuntimeError> {
+/// Writes JSON to `<path>.json.tmp`, fsyncs when `durable`, then renames over `path`. The
+/// session skips the fsync: it is rewritten on every chapter change and is only a convenience.
+fn persist_json<T: Serialize>(path: &Path, value: &T, durable: bool) -> Result<(), RuntimeError> {
     let io_err = |source| RuntimeError::Io {
         path: path.to_path_buf(),
         source,
@@ -430,7 +472,9 @@ fn persist_json<T: Serialize>(path: &Path, value: &T) -> Result<(), RuntimeError
     let tmp = path.with_extension("json.tmp");
     let mut file = fs::File::create(&tmp).map_err(io_err)?;
     file.write_all(&json).map_err(io_err)?;
-    file.sync_all().map_err(io_err)?;
+    if durable {
+        file.sync_all().map_err(io_err)?;
+    }
     drop(file);
     fs::rename(&tmp, path).map_err(io_err)
 }

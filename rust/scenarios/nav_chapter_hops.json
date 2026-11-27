@@ -15,5 +15,5 @@
     { "click": { "label": "Previous chapter" } },
     { "wait_for": { "path": "chapter", "variant": "ready" }, "timeout_ms": 5000 },
     { "assert": { "path": "passage.chapter", "equals": 3 } },
-    { "screenshot": "nav_continuous_scroll_john3" }
+    { "screenshot": "nav_chapter_hops_john3" }
   ] }

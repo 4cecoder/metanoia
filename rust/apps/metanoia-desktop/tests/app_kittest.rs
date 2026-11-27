@@ -45,7 +45,19 @@ fn settle(harness: &mut Harness<'_, DesktopApp>, book: &str, chapter: u16) {
             return;
         }
     }
-    panic!("chapter {book} {chapter} did not load");
+    let st = harness.state().state();
+    panic!(
+        "chapter {book} {chapter} did not load: {:?} {:?} before={:?} after={:?}",
+        st.passage,
+        st.chapter,
+        st.reader
+            .before
+            .iter()
+            .map(|b| (b.passage.chapter, &b.verses))
+            .collect::<Vec<_>>()
+            .len(),
+        st.reader.after.len()
+    );
 }
 
 #[test]

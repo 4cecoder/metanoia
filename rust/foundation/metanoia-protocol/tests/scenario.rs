@@ -57,7 +57,7 @@ fn reader_navigate_converts_to_control_commands() {
     assert_eq!(
         cmds[0],
         Command::Dispatch {
-            action: json!({"type": "navigate", "passage": {"version": "NKJV", "book": "John", "chapter": 3, "verse": null}}),
+            action: json!({"type": "navigate", "passage": {"version": "eng-web", "book": "John", "chapter": 3, "verse": null}}),
         }
     );
     assert_eq!(
@@ -243,4 +243,25 @@ fn matcher_json_shapes_are_stable() {
         serde_json::to_string(&Matcher::Exists).unwrap(),
         r#""exists""#
     );
+}
+
+#[test]
+fn scroll_step_parses_and_maps_to_control_scroll() {
+    let json = r#"{"name":"s","steps":[{"scroll":{"label":"Reader","dy":-1200.0}},{"scroll":{"dy":400}}]}"#;
+    let sc = scenario::parse(json).unwrap();
+    assert_eq!(sc.steps[0].kind.name(), "scroll");
+    match sc.steps[0].to_command() {
+        Command::Scroll { label, dy } => {
+            assert_eq!(label.as_deref(), Some("Reader"));
+            assert!((dy + 1200.0).abs() < f32::EPSILON);
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+    match sc.steps[1].to_command() {
+        Command::Scroll { label, dy } => {
+            assert!(label.is_none());
+            assert!((dy - 400.0).abs() < f32::EPSILON);
+        }
+        other => panic!("unexpected {other:?}"),
+    }
 }

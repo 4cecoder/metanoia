@@ -14,11 +14,12 @@ mod store;
 
 pub use action::{Action, Effect};
 pub use model::{
-    BookCount, BookmarkEntry, ChapterAnnotations, ChapterCount, CrossRefView, HighlightEntry, Job,
-    LexiconView, LibraryData, NoteSummary, Panel, Panels, Passage, ReadingClock, SearchHit, State,
-    StatsSummary, StudyData, StudyWord, Tab, Tts, TtsStatus, Verse,
+    BookCount, BookmarkEntry, ChapterAnnotations, ChapterBlock, ChapterCount, CrossRefView,
+    HighlightEntry, Job, LexiconView, LibraryData, NoteSummary, Panel, Panels, Passage,
+    ReaderWindow, ReadingClock, ScrollAnchor, SearchHit, State, StatsSummary, StudyData, StudyWord,
+    Tab, Tts, TtsStatus, Verse, MAX_WINDOW,
 };
-pub use reducer::{reduce, Canon, CHAPTER_READ_AFTER_MS};
+pub use reducer::{reduce, Canon, CHAPTER_READ_AFTER_MS, PREFETCH_REACH};
 pub use session::Session;
 pub use settings::{GlassQuality, Settings, SettingsPatch};
 pub use store::Store;

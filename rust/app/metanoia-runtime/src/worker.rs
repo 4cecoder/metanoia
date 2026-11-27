@@ -12,6 +12,7 @@ use metanoia_state::{Action, LexiconView, Passage, SearchHit, StudyWord, Verse};
 use rusqlite::{Connection, OpenFlags};
 
 use crate::audio::{AudioSink, Emitter};
+use crate::cache::SharedCache;
 use crate::index::to_u16;
 use crate::user_read;
 use crate::RuntimeError;
@@ -33,14 +34,29 @@ pub(crate) enum Msg {
 pub(crate) enum Job {
     Load(Passage),
     LoadParallel(Passage),
-    Search { query: String, version: String },
-    Synthesize { verses: Vec<Verse>, voice: String },
+    /// Fills the cache; reports nothing.
+    Prefetch(Vec<Passage>),
+    Search {
+        query: String,
+        version: String,
+    },
+    Synthesize {
+        verses: Vec<Verse>,
+        voice: String,
+    },
     Annotations(Passage),
-    Study { passage: Passage, verse: u16 },
-    Lexicon { strongs: String },
+    Study {
+        passage: Passage,
+        verse: u16,
+    },
+    Lexicon {
+        strongs: String,
+    },
     Notes,
     Library,
-    Stats { now_ms: i64 },
+    Stats {
+        now_ms: i64,
+    },
 }
 
 /// Result channel plus the waker. Cloned into every worker and emitter.
@@ -79,6 +95,7 @@ pub(crate) fn spawn_pool(
     user_path: &Path,
     audio: Arc<dyn AudioSink>,
     channel: Channel,
+    cache: SharedCache,
 ) -> Result<Sender<Job>, RuntimeError> {
     let (job_tx, job_rx) = crossbeam_channel::unbounded::<Job>();
     for i in 0..WORKERS {
@@ -87,9 +104,10 @@ pub(crate) fn spawn_pool(
         let jobs = job_rx.clone();
         let audio = audio.clone();
         let channel = channel.clone();
+        let cache = cache.clone();
         thread::Builder::new()
             .name(format!("metanoia-worker-{i}"))
-            .spawn(move || worker_loop(&content, &user, &jobs, audio.as_ref(), &channel))
+            .spawn(move || worker_loop(&content, &user, &jobs, audio.as_ref(), &channel, &cache))
             .map_err(RuntimeError::Spawn)?;
     }
     Ok(job_tx)
@@ -123,13 +141,14 @@ fn worker_loop(
     jobs: &Receiver<Job>,
     audio: &dyn AudioSink,
     channel: &Channel,
+    cache: &SharedCache,
 ) {
     let readers = Readers::open(content_path, user_path);
     while let Ok(job) = jobs.recv() {
         match job {
             Job::Load(passage) => {
                 let action = match &readers.content {
-                    Ok(db) => load_action(db, passage),
+                    Ok(db) => load_action(db, passage, cache),
                     Err(e) => Action::ChapterFailed {
                         passage,
                         error: e.clone(),
@@ -139,7 +158,7 @@ fn worker_loop(
             }
             Job::LoadParallel(passage) => {
                 let action = match &readers.content {
-                    Ok(db) => match load_verses(db, &passage) {
+                    Ok(db) => match load_cached(db, &passage, cache) {
                         Ok(verses) => Action::ParallelLoaded { passage, verses },
                         Err(error) => Action::ParallelFailed { passage, error },
                     },
@@ -149,6 +168,14 @@ fn worker_loop(
                     },
                 };
                 channel.send_action(action);
+            }
+            Job::Prefetch(passages) => {
+                if let Ok(db) = &readers.content {
+                    for passage in &passages {
+                        // A chapter without text simply stays uncached.
+                        load_cached(db, passage, cache).ok();
+                    }
+                }
             }
             Job::Search { query, version } => {
                 let action = match &readers.content {
@@ -251,8 +278,17 @@ fn load_verses(db: &Corpus, passage: &Passage) -> Result<Vec<Verse>, String> {
         .collect())
 }
 
-fn load_action(db: &Corpus, passage: Passage) -> Action {
-    match load_verses(db, &passage) {
+/// `load_verses`, filling the shared cache on success.
+fn load_cached(db: &Corpus, passage: &Passage, cache: &SharedCache) -> Result<Vec<Verse>, String> {
+    let verses = load_verses(db, passage)?;
+    if let Ok(mut cache) = cache.lock() {
+        cache.put(passage, verses.clone());
+    }
+    Ok(verses)
+}
+
+fn load_action(db: &Corpus, passage: Passage, cache: &SharedCache) -> Action {
+    match load_cached(db, &passage, cache) {
         Ok(verses) => Action::ChapterLoaded { passage, verses },
         Err(error) => Action::ChapterFailed { passage, error },
     }

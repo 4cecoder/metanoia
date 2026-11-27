@@ -16,6 +16,18 @@ pub enum Action {
     },
     NextChapter,
     PrevChapter,
+    /// Adds the chapter after (`forward`) or before the reader window's edge, loading it.
+    /// Crosses book boundaries in canonical order and trims the far end to `MAX_WINDOW`.
+    ExtendWindow {
+        forward: bool,
+    },
+    /// The reader scrolled so another chapter of the window is mostly in view: it becomes
+    /// `State::passage`. No reload and no scroll request.
+    FocusChapter {
+        passage: Passage,
+    },
+    /// The reader is idle on a loaded chapter: warm the cache with its neighbours.
+    PrefetchNeighbours,
     /// Toggles the verse in the selection set.
     SelectVerse {
         number: u16,
@@ -166,6 +178,10 @@ pub enum Effect {
     LoadChapter(Passage),
     /// Loads the chapter of `passage` in the second pane's witness.
     LoadParallel(Passage),
+    /// Loads these chapters into the runtime cache without reporting them (idle prefetch).
+    Prefetch {
+        passages: Vec<Passage>,
+    },
     Search {
         query: String,
         version: String,

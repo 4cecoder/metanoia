@@ -253,6 +253,44 @@ pub struct ReadingClock {
     pub recorded: bool,
 }
 
+/// Most chapters the reader keeps on screen at once (the focused one plus its neighbours).
+pub const MAX_WINDOW: usize = 7;
+
+/// A canonical position the reader should scroll to: a chapter top, or one verse of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScrollAnchor {
+    pub book: String,
+    pub chapter: u16,
+    pub verse: Option<u16>,
+}
+
+/// One extra chapter shown beside the focused one in the continuous reader.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChapterBlock {
+    /// Primary witness, book and chapter (`verse` is always `None`).
+    pub passage: Passage,
+    pub verses: Job<Vec<Verse>>,
+    /// The same chapter in the parallel witness, loaded while parallel is on.
+    pub parallel: Job<Vec<Verse>>,
+}
+
+/// The chapters around `State::passage` that the reader shows as one scroll.
+/// `State::chapter` and `State::parallel` hold the focused chapter itself; `before` and
+/// `after` hold its neighbours in reading order (`before` ends with the chapter just above
+/// the focused one, `after` starts with the one just below).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReaderWindow {
+    pub before: Vec<ChapterBlock>,
+    pub after: Vec<ChapterBlock>,
+    /// Where the view should jump after the last navigation (verse or chapter top).
+    pub anchor: Option<ScrollAnchor>,
+    /// Bumped each time `anchor` is set, so the view can tell a new request from an old one.
+    pub anchor_seq: u64,
+    /// Focused chapter (and parallel flag) whose neighbours were already prefetched.
+    pub prefetched: Option<(Passage, bool)>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
@@ -260,6 +298,8 @@ pub struct State {
     pub chapter: Job<Vec<Verse>>,
     /// The same chapter in `settings.parallel_witness`, loaded while parallel is on.
     pub parallel: Job<Vec<Verse>>,
+    /// Neighbouring chapters shown above and below `chapter` (continuous reading).
+    pub reader: ReaderWindow,
     pub selection: BTreeSet<u16>,
     pub search_query: String,
     pub search: Job<Vec<SearchHit>>,
@@ -287,6 +327,7 @@ impl Default for State {
             passage: Passage::default(),
             chapter: Job::Idle,
             parallel: Job::Idle,
+            reader: ReaderWindow::default(),
             selection: BTreeSet::new(),
             search_query: String::new(),
             search: Job::Idle,

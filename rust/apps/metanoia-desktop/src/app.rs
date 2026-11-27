@@ -99,12 +99,32 @@ impl DesktopApp {
     /// Applies completed background results and sends the clock tick. Runs once per frame before `show`.
     pub fn logic(&mut self) {
         self.runtime.poll();
+        self.prefetch_when_idle();
         let due = self.last_tick.is_none_or(|t| t.elapsed() >= TICK);
         if due {
             self.last_tick = Some(Instant::now());
             self.dispatch(Action::Tick {
                 now_ms: now_millis(),
             });
+        }
+    }
+
+    /// Warms the cache with the neighbours of a loaded chapter once nothing else is loading.
+    fn prefetch_when_idle(&mut self) {
+        if !self.runtime.is_idle() {
+            return;
+        }
+        let state = self.runtime.state();
+        if !matches!(state.chapter, Job::Ready(_)) {
+            return;
+        }
+        let p = &state.passage;
+        let key = (
+            Passage::new(&p.version, &p.book, p.chapter, None),
+            state.settings.parallel,
+        );
+        if state.reader.prefetched.as_ref() != Some(&key) {
+            self.runtime.dispatch(Action::PrefetchNeighbours);
         }
     }
 

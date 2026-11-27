@@ -1,6 +1,7 @@
 use crate::action::{Action, Effect};
 use crate::model::{
-    ChapterAnnotations, Job, Panel, Passage, State, StudyData, Tab, TtsStatus, Verse,
+    ChapterAnnotations, ChapterBlock, Job, Panel, Passage, ScrollAnchor, State, StudyData, Tab,
+    TtsStatus, Verse, MAX_WINDOW,
 };
 use crate::session::Session;
 
@@ -21,14 +22,17 @@ pub trait Canon {
 pub fn reduce(state: &mut State, action: Action, canon: &dyn Canon) -> Vec<Effect> {
     match action {
         Action::Navigate { passage } => navigate(state, passage),
-        Action::NextChapter => match next_passage(state, canon) {
+        Action::NextChapter => match step_chapter(&state.passage, canon, true) {
             Some(p) => navigate(state, p),
             None => vec![],
         },
-        Action::PrevChapter => match prev_passage(state, canon) {
+        Action::PrevChapter => match step_chapter(&state.passage, canon, false) {
             Some(p) => navigate(state, p),
             None => vec![],
         },
+        Action::ExtendWindow { forward } => extend_window(state, forward, canon),
+        Action::FocusChapter { passage } => focus_chapter(state, &passage),
+        Action::PrefetchNeighbours => prefetch_neighbours(state, canon),
         Action::SelectVerse { number } => select_verse(state, number),
         Action::MoveVerse { delta } => move_verse(state, delta),
         Action::ClearSelection => {
@@ -67,24 +71,32 @@ pub fn reduce(state: &mut State, action: Action, canon: &dyn Canon) -> Vec<Effec
         Action::ChapterLoaded { passage, verses } => {
             if passage.same_chapter(&state.passage) {
                 state.chapter = Job::Ready(verses);
+            } else if let Some(block) = block_mut(state, &passage) {
+                block.verses = Job::Ready(verses);
             }
             vec![]
         }
         Action::ChapterFailed { passage, error } => {
             if passage.same_chapter(&state.passage) {
                 state.chapter = Job::Failed(error);
+            } else if let Some(block) = block_mut(state, &passage) {
+                block.verses = Job::Failed(error);
             }
             vec![]
         }
         Action::ParallelLoaded { passage, verses } => {
             if parallel_matches(state, &passage) {
                 state.parallel = Job::Ready(verses);
+            } else if let Some(block) = parallel_block_mut(state, &passage) {
+                block.parallel = Job::Ready(verses);
             }
             vec![]
         }
         Action::ParallelFailed { passage, error } => {
             if parallel_matches(state, &passage) {
                 state.parallel = Job::Failed(error);
+            } else if let Some(block) = parallel_block_mut(state, &passage) {
+                block.parallel = Job::Failed(error);
             }
             vec![]
         }
@@ -135,6 +147,7 @@ pub fn reduce(state: &mut State, action: Action, canon: &dyn Canon) -> Vec<Effec
             );
             if before != after {
                 effects.extend(load_parallel(state));
+                effects.extend(load_parallel_blocks(state));
             }
             effects
         }
@@ -378,6 +391,24 @@ pub fn reduce(state: &mut State, action: Action, canon: &dyn Canon) -> Vec<Effec
 }
 
 fn navigate(state: &mut State, passage: Passage) -> Vec<Effect> {
+    if let Some(effects) = focus_in_window(state, &passage) {
+        return effects;
+    }
+    let mut effects = begin_chapter(state, &passage);
+    state.chapter = Job::Loading;
+    state.reader.before.clear();
+    state.reader.after.clear();
+    set_anchor(state, &passage);
+    effects.push(Effect::LoadChapter(passage.clone()));
+    effects.extend(load_parallel(state));
+    effects.push(Effect::LoadAnnotations(passage));
+    effects.push(persist_session(state));
+    effects
+}
+
+/// Makes `passage` the focused chapter and clears everything that belongs to the old one.
+/// Returns the audio-stop effect when narration was running.
+fn begin_chapter(state: &mut State, passage: &Passage) -> Vec<Effect> {
     let mut effects = Vec::new();
     if state.tts.status != TtsStatus::Idle {
         effects.push(Effect::StopAudio);
@@ -386,23 +417,245 @@ fn navigate(state: &mut State, passage: Passage) -> Vec<Effect> {
     }
     state.passage = passage.clone();
     state.selection.clear();
-    state.chapter = Job::Loading;
     state.annotations = ChapterAnnotations::default();
     state.study = Job::Idle;
     state.reading = Default::default();
-    effects.push(Effect::LoadChapter(passage.clone()));
-    effects.extend(load_parallel(state));
-    effects.push(Effect::LoadAnnotations(passage));
+    effects
+}
+
+/// `passage` as a chapter key: same witness, book and chapter, no verse.
+fn chapter_key(passage: &Passage) -> Passage {
+    Passage::new(&passage.version, &passage.book, passage.chapter, None)
+}
+
+fn set_anchor(state: &mut State, passage: &Passage) {
+    state.reader.anchor = Some(ScrollAnchor {
+        book: passage.book.clone(),
+        chapter: passage.chapter,
+        verse: passage.verse,
+    });
+    state.reader.anchor_seq += 1;
+}
+
+/// Navigation to a chapter already in the reader window, loaded: no reload, the window
+/// stays and the view is asked to scroll there. `None` when the chapter is not in the window.
+fn focus_in_window(state: &mut State, passage: &Passage) -> Option<Vec<Effect>> {
+    if passage.version != state.passage.version || passage.same_chapter(&state.passage) {
+        return None;
+    }
+    let ready = state
+        .reader
+        .before
+        .iter()
+        .chain(state.reader.after.iter())
+        .find(|b| b.passage.same_chapter(passage))
+        .is_some_and(|b| {
+            matches!(b.verses, Job::Ready(_))
+                && (!state.settings.parallel || matches!(b.parallel, Job::Ready(_)))
+        });
+    if !ready || !rotate_window(state, passage) {
+        return None;
+    }
+    let mut effects = begin_chapter(state, passage);
+    set_anchor(state, passage);
+    effects.push(Effect::LoadAnnotations(passage.clone()));
     effects.push(persist_session(state));
+    Some(effects)
+}
+
+/// Makes the window chapter `target` the focused one (`State::chapter`), keeping every
+/// other window chapter in place. False (and no change) when `target` is not in the window.
+fn rotate_window(state: &mut State, target: &Passage) -> bool {
+    let current = ChapterBlock {
+        passage: chapter_key(&state.passage),
+        verses: state.chapter.clone(),
+        parallel: state.parallel.clone(),
+    };
+    let reader = &state.reader;
+    let mut flat: Vec<ChapterBlock> = reader
+        .before
+        .iter()
+        .cloned()
+        .chain(std::iter::once(current))
+        .chain(reader.after.iter().cloned())
+        .collect();
+    let Some(i) = flat.iter().position(|b| b.passage.same_chapter(target)) else {
+        return false;
+    };
+    let after = flat.split_off(i + 1);
+    let Some(focused) = flat.pop() else {
+        return false;
+    };
+    state.chapter = focused.verses;
+    state.parallel = if state.settings.parallel {
+        focused.parallel
+    } else {
+        Job::Idle
+    };
+    state.reader.before = flat;
+    state.reader.after = after;
+    true
+}
+
+/// The reader scrolled another window chapter into focus.
+fn focus_chapter(state: &mut State, passage: &Passage) -> Vec<Effect> {
+    // Narration belongs to the chapter it started on; scrolling must not retarget it.
+    if state.tts.status != TtsStatus::Idle || passage.same_chapter(&state.passage) {
+        return vec![];
+    }
+    let key = chapter_key(&Passage {
+        version: state.passage.version.clone(),
+        ..passage.clone()
+    });
+    if !rotate_window(state, &key) {
+        return vec![];
+    }
+    let mut effects = begin_chapter(state, &key);
+    effects.push(Effect::LoadAnnotations(key));
+    effects.push(persist_session(state));
+    effects
+}
+
+fn block_mut<'a>(state: &'a mut State, passage: &Passage) -> Option<&'a mut ChapterBlock> {
+    let reader = &mut state.reader;
+    reader
+        .before
+        .iter_mut()
+        .chain(reader.after.iter_mut())
+        .find(|b| b.passage.same_chapter(passage))
+}
+
+fn parallel_block_mut<'a>(state: &'a mut State, passage: &Passage) -> Option<&'a mut ChapterBlock> {
+    if !state.settings.parallel {
+        return None;
+    }
+    let witness = state.settings.parallel_witness.clone();
+    let reader = &mut state.reader;
+    reader
+        .before
+        .iter_mut()
+        .chain(reader.after.iter_mut())
+        .find(|b| parallel_of(&b.passage, &witness) == *passage)
+}
+
+/// Adds the neighbouring chapter beyond the window edge and loads it.
+fn extend_window(state: &mut State, forward: bool, canon: &dyn Canon) -> Vec<Effect> {
+    if !matches!(state.chapter, Job::Ready(_)) {
+        return vec![];
+    }
+    let reader = &state.reader;
+    let edge = if forward {
+        reader.after.last()
+    } else {
+        reader.before.first()
+    };
+    if edge.is_some_and(|b| matches!(b.verses, Job::Loading)) {
+        return vec![];
+    }
+    let edge_passage = edge.map_or_else(|| chapter_key(&state.passage), |b| b.passage.clone());
+    let total = reader.before.len() + reader.after.len() + 1;
+    let far_side_empty = if forward {
+        reader.before.is_empty()
+    } else {
+        reader.after.is_empty()
+    };
+    if total >= MAX_WINDOW && far_side_empty {
+        return vec![];
+    }
+    let Some(next) = step_chapter(&edge_passage, canon, forward) else {
+        return vec![];
+    };
+    let mut effects = vec![Effect::LoadChapter(next.clone())];
+    let mut block = ChapterBlock {
+        passage: next.clone(),
+        verses: Job::Loading,
+        parallel: Job::Idle,
+    };
+    if state.settings.parallel {
+        block.parallel = Job::Loading;
+        effects.push(Effect::LoadParallel(parallel_of(
+            &next,
+            &state.settings.parallel_witness,
+        )));
+    }
+    let reader = &mut state.reader;
+    if forward {
+        reader.after.push(block);
+    } else {
+        reader.before.insert(0, block);
+    }
+    // Drop from the side the reader is moving away from.
+    while reader.before.len() + reader.after.len() + 1 > MAX_WINDOW {
+        if forward && !reader.before.is_empty() {
+            reader.before.remove(0);
+        } else if !forward && !reader.after.is_empty() {
+            reader.after.pop();
+        } else {
+            break;
+        }
+    }
+    effects
+}
+
+/// Warms the runtime cache with the chapters around the focused one, once per chapter.
+fn prefetch_neighbours(state: &mut State, canon: &dyn Canon) -> Vec<Effect> {
+    if !matches!(state.chapter, Job::Ready(_)) {
+        return vec![];
+    }
+    let key = (chapter_key(&state.passage), state.settings.parallel);
+    if state.reader.prefetched.as_ref() == Some(&key) {
+        return vec![];
+    }
+    state.reader.prefetched = Some(key.clone());
+    let mut passages = Vec::new();
+    for forward in [true, false] {
+        let mut at = key.0.clone();
+        for _ in 0..PREFETCH_REACH {
+            let Some(next) = step_chapter(&at, canon, forward) else {
+                break;
+            };
+            passages.push(next.clone());
+            if state.settings.parallel {
+                passages.push(parallel_of(&next, &state.settings.parallel_witness));
+            }
+            at = next;
+        }
+    }
+    if passages.is_empty() {
+        vec![]
+    } else {
+        vec![Effect::Prefetch { passages }]
+    }
+}
+
+/// How many chapters each way idle prefetch warms.
+pub const PREFETCH_REACH: usize = 2;
+
+/// The window chapters' parallel loads, after the parallel setting or witness changed.
+fn load_parallel_blocks(state: &mut State) -> Vec<Effect> {
+    let on = state.settings.parallel;
+    let witness = state.settings.parallel_witness.clone();
+    let reader = &mut state.reader;
+    let mut effects = Vec::new();
+    for block in reader.before.iter_mut().chain(reader.after.iter_mut()) {
+        if on {
+            block.parallel = Job::Loading;
+            effects.push(Effect::LoadParallel(parallel_of(&block.passage, &witness)));
+        } else {
+            block.parallel = Job::Idle;
+        }
+    }
     effects
 }
 
 /// The passage shown in the second pane: the current chapter in the parallel witness.
 fn parallel_passage(state: &State) -> Passage {
-    let mut p = state.passage.clone();
-    p.version = state.settings.parallel_witness.clone();
-    p.verse = None;
-    p
+    parallel_of(&state.passage, &state.settings.parallel_witness)
+}
+
+/// `passage` in the parallel witness, as a chapter key.
+fn parallel_of(passage: &Passage, witness: &str) -> Passage {
+    Passage::new(witness, &passage.book, passage.chapter, None)
 }
 
 fn parallel_matches(state: &State, passage: &Passage) -> bool {
@@ -596,19 +849,17 @@ fn first_selected(state: &State) -> Option<u16> {
     state.selection.iter().next().copied()
 }
 
-fn next_passage(state: &State, canon: &dyn Canon) -> Option<Passage> {
-    let cur = &state.passage;
+/// The chapter after (`forward`) or before `cur` in canonical order, crossing book
+/// boundaries. Same witness, no verse. `None` at either end of the canon.
+fn step_chapter(cur: &Passage, canon: &dyn Canon, forward: bool) -> Option<Passage> {
     let count = canon.chapter_count(&cur.book)?;
-    if cur.chapter < count {
-        return Some(Passage::new(&cur.version, &cur.book, cur.chapter + 1, None));
+    if forward {
+        if cur.chapter < count {
+            return Some(Passage::new(&cur.version, &cur.book, cur.chapter + 1, None));
+        }
+        let next = canon.next_book(&cur.book)?;
+        return Some(Passage::new(&cur.version, &next, 1, None));
     }
-    let next = canon.next_book(&cur.book)?;
-    Some(Passage::new(&cur.version, &next, 1, None))
-}
-
-fn prev_passage(state: &State, canon: &dyn Canon) -> Option<Passage> {
-    let cur = &state.passage;
-    canon.chapter_count(&cur.book)?;
     if cur.chapter > 1 {
         return Some(Passage::new(&cur.version, &cur.book, cur.chapter - 1, None));
     }
