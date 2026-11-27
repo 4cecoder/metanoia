@@ -41,6 +41,7 @@ metanoia-sync = { path = "app/metanoia-sync" }
 metanoia-insights = { path = "app/metanoia-insights" }
 metanoia-qwen = { path = "engines/metanoia-qwen" }
 metanoia-tts = { path = "engines/metanoia-tts" }
+metanoia-asr = { path = "engines/metanoia-asr" }
 # external
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

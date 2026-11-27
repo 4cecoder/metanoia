@@ -599,7 +599,7 @@ deps = ["W7.qwen-pipeline"]
 id = "ASR1.engine"
 title = "engines/metanoia-asr: candle Whisper (GGUF quantized), mel exact vs oracle, greedy+beam decode, word timestamps (DTW), VAD chunking, streaming partials; oracle fixtures from whisper.cpp/openai-whisper; WER on LibriSpeech subset; RTF targets"
 wave = 9
-status = "todo"
+status = "done"
 
 [[task]]
 id = "ASR2.integrations"
