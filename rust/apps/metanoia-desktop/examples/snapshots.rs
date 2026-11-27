@@ -39,10 +39,11 @@ fn main() -> ExitCode {
         eprintln!("snapshots: cannot create {}: {err}", out.display());
         return ExitCode::FAILURE;
     }
-    let content = PathBuf::from(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../data/bible.db"
-    ));
+    // METANOIA_CONTENT_DIR, else the repo's rust/target/content (`cargo mh content build`).
+    let content = std::env::var_os("METANOIA_CONTENT_DIR").map_or_else(
+        || PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/content")),
+        PathBuf::from,
+    );
     let data_dir = match tempfile::tempdir() {
         Ok(dir) => dir,
         Err(err) => {
@@ -71,12 +72,13 @@ fn default_out() -> PathBuf {
 
 fn snapshot(content: &Path, data_dir: &Path, tab: Tab, path: &Path) -> Result<(), String> {
     let paths = Paths {
-        content_db: content.to_path_buf(),
+        content_dir: content.to_path_buf(),
+        content_db: None,
         user_db: data_dir.join("user.db"),
         settings_json: data_dir.join("settings.json"),
     };
     let runtime = Runtime::new(paths).map_err(|e| e.to_string())?;
-    let catalog = Catalog::load(content).map_err(|e| e.to_string())?;
+    let catalog = Catalog::load(content, "orthodox").map_err(|e| e.to_string())?;
     let app = DesktopApp::new(runtime, catalog, &egui::Context::default());
 
     let mut harness = Harness::builder()
@@ -92,11 +94,13 @@ fn snapshot(content: &Path, data_dir: &Path, tab: Tab, path: &Path) -> Result<()
     harness.state_mut().dispatch(Action::UpdateSettings {
         patch: SettingsPatch {
             theme_mode: Some("night".to_string()),
+            // Greek Bible with the English pane beside it.
+            parallel: Some(true),
             ..SettingsPatch::default()
         },
     });
     harness.state_mut().dispatch(Action::Navigate {
-        passage: Passage::new("NKJV", "John", 3, None),
+        passage: Passage::new("greek-bible", "John", 3, None),
     });
     settle(&mut harness)?;
     harness

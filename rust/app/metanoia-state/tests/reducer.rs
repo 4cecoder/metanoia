@@ -146,7 +146,7 @@ fn table_one_case_per_action() {
             Action::SubmitSearch,
             vec![Effect::Search {
                 query: "love".to_string(),
-                version: "NKJV".to_string(),
+                version: "greek-bible".to_string(),
             }],
             |s| s.search == Job::Loading,
         ),

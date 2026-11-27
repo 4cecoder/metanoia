@@ -1,15 +1,17 @@
 //! Settings tab: one screen of summaries. Every control dispatches `UpdateSettings`.
 
 use egui::{Checkbox, ComboBox, Role, Slider, Ui};
+use metanoia_db::corpus::{ENGLISH_BIBLE, GREEK_BIBLE};
 use metanoia_state::{Action, GlassQuality, SettingsPatch, State};
 use metanoia_ui::section_header;
 use metanoia_ui::tokens::{size, space};
 
 use super::{segmented, set_label};
 
+use crate::catalog::Catalog;
 use crate::theme::{accent_index, ACCENTS};
 
-pub fn content(ui: &mut Ui, state: &State, versions: &[String], actions: &mut Vec<Action>) {
+pub fn content(ui: &mut Ui, state: &State, catalog: &Catalog, actions: &mut Vec<Action>) {
     section_header(ui, "Settings");
     ui.add_space(space::SM);
     let s = &state.settings;
@@ -89,20 +91,23 @@ pub fn content(ui: &mut Ui, state: &State, versions: &[String], actions: &mut Ve
 
         let ui = &mut cols[1];
         section_header(ui, "Reading");
-        let mut version = s.default_version.clone();
-        let combo = ComboBox::from_id_salt("default_version")
-            .selected_text(version.clone())
+        let mut witness = s.primary_witness.clone();
+        let combo = ComboBox::from_id_salt("primary_witness")
+            .selected_text(catalog.witness_label(&witness))
             .show_ui(ui, |ui| {
-                for v in versions {
-                    ui.selectable_value(&mut version, v.clone(), v);
+                for id in [GREEK_BIBLE, ENGLISH_BIBLE] {
+                    ui.selectable_value(&mut witness, id.to_string(), catalog.witness_label(id));
+                }
+                for w in catalog.witnesses() {
+                    ui.selectable_value(&mut witness, w.id.clone(), &w.name);
                 }
             });
-        set_label(&combo.response, Role::ComboBox, "Default version");
-        if version != s.default_version {
+        set_label(&combo.response, Role::ComboBox, "Default witness");
+        if witness != s.primary_witness {
             patch(
                 actions,
                 SettingsPatch {
-                    default_version: Some(version),
+                    primary_witness: Some(witness),
                     ..Default::default()
                 },
             );

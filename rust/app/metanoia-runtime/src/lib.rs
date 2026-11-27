@@ -20,8 +20,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
+use metanoia_db::corpus::{is_composite, CanonFilter, Corpus, CorpusError};
 use metanoia_db::user::{UserDb, UserDbError};
-use metanoia_db::{ContentDb, DbError};
+use metanoia_db::DbError;
 use metanoia_state::{Action, Effect, Session, Settings, State, Store};
 use serde::Serialize;
 
@@ -33,7 +34,11 @@ use worker::{Channel, Job, Msg, WakeFn, WakerSlot};
 /// File locations used by the runtime.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Paths {
-    pub content_db: PathBuf,
+    /// Directory of content shards (`core.db`, `witness-<id>.db`, `index.db`, ...).
+    pub content_dir: PathBuf,
+    /// The legacy single `bible.db`. Only read, once, to import old notes, highlights
+    /// and bookmarks (mapped to canonical LXX keys). `None` skips the import.
+    pub content_db: Option<PathBuf>,
     pub user_db: PathBuf,
     pub settings_json: PathBuf,
 }
@@ -42,6 +47,8 @@ pub struct Paths {
 pub enum RuntimeError {
     #[error(transparent)]
     Db(#[from] DbError),
+    #[error(transparent)]
+    Corpus(#[from] CorpusError),
     #[error(transparent)]
     UserDb(#[from] UserDbError),
     #[error("{path}: {source}")]
@@ -90,20 +97,30 @@ impl Runtime {
     /// (`session.json` beside the settings file), its passage, tab and inspector
     /// state are restored and the passage is loaded.
     pub fn with_audio(paths: Paths, audio: Arc<dyn AudioSink>) -> Result<Runtime, RuntimeError> {
-        let index = {
-            let content = ContentDb::open_readonly(&paths.content_db)?;
-            ChapterIndex::from_db(&content)?
-        };
-        let user_db = UserDb::open(&paths.user_db)?;
+        let corpus = Corpus::open(&paths.content_dir)?;
+        let mut user_db = UserDb::open(&paths.user_db)?;
         let (settings, settings_error) = load_settings(&paths.settings_json);
         let (session, session_error) = load_session(&session_path(&paths.settings_json));
+        let index = ChapterIndex::from_corpus(&corpus, CanonFilter::from_name(&settings.canon))?;
+        let mut migration_error = migrate_user_data(&mut user_db, &corpus, &paths);
 
         let mut state = State::default();
         state.tts.voice = settings.selected_voice.clone();
+        state.passage.version = settings.primary_witness.clone();
         state.settings = settings;
+        let session = session.map(|mut s| {
+            // A session saved before the witness model names NKJV and the like.
+            if !is_composite(&s.passage.version)
+                && !corpus.witness_ids().contains(&s.passage.version)
+            {
+                s.passage.version = state.settings.primary_witness.clone();
+            }
+            s
+        });
         if let Some(session) = &session {
             session.restore_into(&mut state);
         }
+        drop(corpus);
         let store = Store::new(state, Box::new(index));
 
         let (tx, rx) = crossbeam_channel::unbounded();
@@ -112,7 +129,7 @@ impl Runtime {
             waker: WakerSlot::default(),
         };
         let jobs = worker::spawn_pool(
-            &paths.content_db,
+            &paths.content_dir,
             &paths.user_db,
             audio.clone(),
             channel.clone(),
@@ -127,7 +144,7 @@ impl Runtime {
             rx,
             audio,
             in_flight: 0,
-            last_error: settings_error.or(session_error),
+            last_error: migration_error.take().or(settings_error).or(session_error),
             clipboard: None,
         };
         if let Some(session) = session {
@@ -230,6 +247,7 @@ impl Runtime {
         for effect in effects {
             match effect {
                 Effect::LoadChapter(passage) => self.spawn(Job::Load(passage)),
+                Effect::LoadParallel(passage) => self.spawn(Job::LoadParallel(passage)),
                 Effect::Search { query, version } => self.spawn(Job::Search { query, version }),
                 Effect::Synthesize { verses, voice } => {
                     self.spawn(Job::Synthesize { verses, voice });
@@ -335,6 +353,28 @@ impl Runtime {
             self.last_error = Some("worker pool is not running".to_string());
         }
     }
+}
+
+/// Rewrites user rows keyed by the old English/NKJV numbering to canonical LXX keys
+/// (once, `meta`-marked), then imports the legacy `bible.db` user tables the same way
+/// when one is given. Returns a message when either step failed.
+fn migrate_user_data(user_db: &mut UserDb, corpus: &Corpus, paths: &Paths) -> Option<String> {
+    let mut failure: Option<String> = None;
+    let mut map = |book: &str, chapter: u32, verse: u32| match corpus
+        .english_to_canonical(book, chapter, verse)
+    {
+        Ok(key) => (key.work, key.chapter, key.verse),
+        Err(_) => (book.to_string(), chapter, verse),
+    };
+    if let Err(e) = user_db.migrate_to_canonical(&mut map) {
+        failure = Some(format!("user data migration: {e}"));
+    }
+    if let Some(legacy) = paths.content_db.as_deref().filter(|p| p.is_file()) {
+        if let Err(e) = user_db.import_legacy_canonical(legacy, &mut map) {
+            failure.get_or_insert(format!("legacy import: {e}"));
+        }
+    }
+    failure
 }
 
 /// Reads settings, falling back to defaults. The error (if any) is reported

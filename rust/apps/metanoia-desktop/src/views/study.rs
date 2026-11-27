@@ -60,11 +60,9 @@ fn study_columns(
             ui.columns(2, |cols| {
                 let ui = &mut cols[0];
                 section_header(ui, "Interlinear");
+                super::inspector::ot_notice(ui, state, data);
                 for (i, word) in data.words.iter().enumerate() {
-                    let text = format!(
-                        "{}   {}   {}",
-                        word.original_text, word.strongs, word.translation
-                    );
+                    let text = super::inspector::word_text(word);
                     let row = ui.selectable_label(data.selected_word == Some(i), text);
                     set_label(&row, egui::Role::ListItem, &format!("Word {}", i + 1));
                     if row.clicked() {
@@ -90,6 +88,7 @@ fn study_columns(
                         ui.label("Select a word to see its entry.");
                     }
                 }
+                super::inspector::lexicon_footer(ui, data);
                 section_header(ui, "Cross references");
                 for cr in &data.cross_refs {
                     let label = format!(

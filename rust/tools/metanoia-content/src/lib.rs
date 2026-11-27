@@ -57,6 +57,7 @@ pub mod shard;
 pub mod split;
 pub mod strongs;
 pub mod summary;
+pub mod swete;
 pub mod user_split;
 pub mod usfm;
 pub mod web;

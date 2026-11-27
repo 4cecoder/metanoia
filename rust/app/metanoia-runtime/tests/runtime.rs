@@ -10,11 +10,10 @@ use metanoia_state::{Action, Job, Passage, Settings, SettingsPatch, TtsStatus, V
 
 const IDLE: Duration = Duration::from_secs(20);
 
-fn content_db() -> PathBuf {
-    PathBuf::from(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../data/bible.db"
-    ))
+fn content_dir(root: &std::path::Path) -> PathBuf {
+    let dir = root.join("content");
+    metanoia_db::corpus::fixture::write_fixture(&dir).unwrap();
+    dir
 }
 
 struct Fixture {
@@ -25,7 +24,8 @@ struct Fixture {
 fn fixture() -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths {
-        content_db: content_db(),
+        content_dir: content_dir(dir.path()),
+        content_db: None,
         user_db: dir.path().join("user.db"),
         settings_json: dir.path().join("settings.json"),
     };
@@ -42,11 +42,11 @@ fn navigate(version: &str, book: &str, chapter: u16) -> Action {
 fn navigate_john_3_loads_chapter_with_verse_16() {
     let f = fixture();
     let mut rt = Runtime::new(f.paths.clone()).unwrap();
-    rt.dispatch(navigate("NKJV", "John", 3));
+    rt.dispatch(navigate("eng-web", "John", 3));
     assert!(rt.run_until_idle(IDLE));
 
     let state = rt.state();
-    assert_eq!(state.passage, Passage::new("NKJV", "John", 3, None));
+    assert_eq!(state.passage, Passage::new("eng-web", "John", 3, None));
     let Job::Ready(verses) = &state.chapter else {
         panic!("chapter not ready: {:?}", state.chapter);
     };
@@ -58,12 +58,12 @@ fn navigate_john_3_loads_chapter_with_verse_16() {
 fn next_chapter_from_john_21_goes_to_acts_1() {
     let f = fixture();
     let mut rt = Runtime::new(f.paths.clone()).unwrap();
-    rt.dispatch(navigate("NKJV", "John", 21));
+    rt.dispatch(navigate("eng-web", "John", 21));
     assert!(rt.run_until_idle(IDLE));
     rt.dispatch(Action::NextChapter);
     assert!(rt.run_until_idle(IDLE));
 
-    assert_eq!(rt.state().passage, Passage::new("NKJV", "Acts", 1, None));
+    assert_eq!(rt.state().passage, Passage::new("eng-web", "Acts", 1, None));
     assert!(matches!(rt.state().chapter, Job::Ready(ref v) if !v.is_empty()));
 }
 
@@ -73,13 +73,17 @@ fn prev_chapter_from_genesis_1_stays_put() {
     let mut rt = Runtime::new(f.paths.clone()).unwrap();
     rt.dispatch(Action::PrevChapter);
     assert!(rt.run_until_idle(IDLE));
-    assert_eq!(rt.state().passage, Passage::new("NKJV", "Genesis", 1, None));
+    assert_eq!(
+        rt.state().passage,
+        Passage::new("greek-bible", "Genesis", 1, None)
+    );
 }
 
 #[test]
 fn search_living_water_yields_hits() {
     let f = fixture();
     let mut rt = Runtime::new(f.paths.clone()).unwrap();
+    rt.dispatch(navigate("eng-web", "John", 3));
     rt.dispatch(Action::SetSearchQuery {
         query: "living water".into(),
     });
@@ -137,7 +141,7 @@ fn waker_is_called_when_results_are_ready() {
     rt.set_waker(move || {
         w.fetch_add(1, Ordering::SeqCst);
     });
-    rt.dispatch(navigate("NKJV", "John", 3));
+    rt.dispatch(navigate("eng-web", "John", 3));
     assert!(rt.run_until_idle(IDLE));
     assert!(wakes.load(Ordering::SeqCst) >= 1);
 }
@@ -146,7 +150,7 @@ fn waker_is_called_when_results_are_ready() {
 fn failed_load_for_unknown_book_is_failed() {
     let f = fixture();
     let mut rt = Runtime::new(f.paths.clone()).unwrap();
-    rt.dispatch(navigate("NKJV", "NoSuchBook", 1));
+    rt.dispatch(navigate("eng-web", "NoSuchBook", 1));
     assert!(rt.run_until_idle(IDLE));
     assert!(matches!(rt.state().chapter, Job::Failed(_)));
 }
@@ -155,11 +159,14 @@ fn failed_load_for_unknown_book_is_failed() {
 fn rapid_navigate_a_then_b_keeps_only_b() {
     let f = fixture();
     let mut rt = Runtime::new(f.paths.clone()).unwrap();
-    rt.dispatch(navigate("NKJV", "Genesis", 1));
-    rt.dispatch(navigate("NKJV", "Psalms", 23));
+    rt.dispatch(navigate("eng-web", "Genesis", 1));
+    rt.dispatch(navigate("eng-web", "Psalms", 22));
     assert!(rt.run_until_idle(IDLE));
 
-    assert_eq!(rt.state().passage, Passage::new("NKJV", "Psalms", 23, None));
+    assert_eq!(
+        rt.state().passage,
+        Passage::new("eng-web", "Psalms", 22, None)
+    );
     let Job::Ready(verses) = &rt.state().chapter else {
         panic!("chapter not ready: {:?}", rt.state().chapter);
     };
@@ -171,7 +178,7 @@ fn rapid_navigate_a_then_b_keeps_only_b() {
 fn dispatch_json_and_snapshot_round_trip() {
     let f = fixture();
     let mut rt = Runtime::new(f.paths.clone()).unwrap();
-    rt.dispatch_json(r#"{"type":"navigate","passage":{"version":"NKJV","book":"John","chapter":3,"verse":null}}"#)
+    rt.dispatch_json(r#"{"type":"navigate","passage":{"version":"eng-web","book":"John","chapter":3,"verse":null}}"#)
         .unwrap();
     assert!(rt.run_until_idle(IDLE));
     assert!(rt.dispatch_json("{not json").is_err());
@@ -190,7 +197,7 @@ fn poll_reports_state_change_once_results_arrive() {
         tx.send(()).ok();
     });
     assert!(!rt.poll());
-    rt.dispatch(navigate("NKJV", "John", 3));
+    rt.dispatch(navigate("eng-web", "John", 3));
     // Navigation also loads annotations. An empty annotation load leaves state
     // unchanged, so wait for the first poll that reports a change.
     let mut changed = false;
@@ -241,7 +248,7 @@ fn tts_effects_reach_the_audio_sink() {
     let f = fixture();
     let sink = Arc::new(Recorder::default());
     let mut rt = Runtime::with_audio(f.paths.clone(), sink.clone()).unwrap();
-    rt.dispatch(navigate("NKJV", "John", 3));
+    rt.dispatch(navigate("eng-web", "John", 3));
     assert!(rt.run_until_idle(IDLE));
 
     rt.dispatch(Action::TtsPlay);
@@ -253,7 +260,7 @@ fn tts_effects_reach_the_audio_sink() {
 
     // Navigating away mid-playback reduces to StopAudio, which must reach the sink.
     rt.dispatch(Action::TtsPlay);
-    rt.dispatch(navigate("NKJV", "John", 4));
+    rt.dispatch(navigate("eng-web", "John", 4));
     assert!(rt.run_until_idle(IDLE));
     assert!(sink.log().contains(&"stop".to_string()));
 }
@@ -262,7 +269,7 @@ fn tts_effects_reach_the_audio_sink() {
 fn default_sink_reports_verse_starts_then_finish() {
     let f = fixture();
     let mut rt = Runtime::new(f.paths.clone()).unwrap();
-    rt.dispatch(navigate("NKJV", "John", 3));
+    rt.dispatch(navigate("eng-web", "John", 3));
     assert!(rt.run_until_idle(IDLE));
     rt.dispatch(Action::TtsPlay);
     assert!(rt.run_until_idle(IDLE));

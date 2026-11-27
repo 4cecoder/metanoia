@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use metanoia_desktop::catalog::Catalog;
-use metanoia_desktop::paths::{default_data_dir, find_content_db, parse_args, Cli};
+use metanoia_desktop::paths::{default_data_dir, find_content_dir, parse_args, Cli};
 use metanoia_desktop::DesktopApp;
 use metanoia_runtime::{Paths, Runtime};
 
@@ -14,7 +14,7 @@ fn main() -> ExitCode {
         Err(msg) => {
             eprintln!("metanoia: {msg}");
             eprintln!(
-                "usage: metanoia [--content-db PATH] [--data-dir PATH] [--window WxH] [--control PATH] [--screens DIR]"
+                "usage: metanoia [--content-dir DIR] [--legacy-db PATH] [--data-dir PATH] [--window WxH] [--control PATH] [--screens DIR]"
             );
             return ExitCode::from(2);
         }
@@ -31,26 +31,28 @@ fn main() -> ExitCode {
     if let Some(dir) = cwd.as_deref() {
         starts.push(dir);
     }
-    let content_db = match cli.content_db.clone().or_else(|| find_content_db(&starts)) {
+    let data_dir = cli.data_dir.clone().unwrap_or_else(default_data_dir);
+    let env_dir = std::env::var_os("METANOIA_CONTENT_DIR").map(PathBuf::from);
+    let content_dir = match cli
+        .content_dir
+        .clone()
+        .or_else(|| find_content_dir(env_dir.as_deref(), &data_dir, &starts))
+    {
         Some(path) => path,
         None => {
-            eprintln!("metanoia: data/bible.db not found; pass --content-db PATH");
+            eprintln!(
+                "metanoia: content shards not found; pass --content-dir DIR, set \
+                 METANOIA_CONTENT_DIR, or run `cargo mh content build` (see README)"
+            );
             return ExitCode::FAILURE;
         }
     };
-    let data_dir = cli.data_dir.clone().unwrap_or_else(default_data_dir);
 
     let paths = Paths {
-        content_db: content_db.clone(),
+        content_dir: content_dir.clone(),
+        content_db: cli.legacy_db.clone(),
         user_db: data_dir.join("user.db"),
         settings_json: data_dir.join("settings.json"),
-    };
-    let catalog = match Catalog::load(&content_db) {
-        Ok(catalog) => catalog,
-        Err(err) => {
-            eprintln!("metanoia: cannot read {}: {err}", content_db.display());
-            return ExitCode::FAILURE;
-        }
     };
     let runtime = match Runtime::new(paths) {
         Ok(runtime) => runtime,
@@ -59,7 +61,13 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-
+    let catalog = match Catalog::load(&content_dir, &runtime.state().settings.canon) {
+        Ok(catalog) => catalog,
+        Err(err) => {
+            eprintln!("metanoia: cannot read {}: {err}", content_dir.display());
+            return ExitCode::FAILURE;
+        }
+    };
     let control_server = match start_control(&cli) {
         Ok(server) => server,
         Err(msg) => {

@@ -2,7 +2,7 @@
   "steps": [
     { "click": { "label": "Notes" } },
     { "assert": { "path": "active_tab", "equals": "notes" } },
-    { "dispatch": { "type": "navigate", "passage": { "version": "NKJV", "book": "John", "chapter": 3, "verse": null } } },
+    { "dispatch": { "type": "navigate", "passage": { "version": "eng-web", "book": "John", "chapter": 3, "verse": null } } },
     { "wait_for": { "path": "chapter", "variant": "ready" }, "timeout_ms": 3000 },
     { "dispatch": { "type": "select_verse", "number": 16 } },
     { "assert": { "path": "selection.0", "equals": 16 } },

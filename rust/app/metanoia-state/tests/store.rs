@@ -49,7 +49,7 @@ fn dispatch_json_applies_action_and_returns_effects_json() {
     let effects: serde_json::Value = serde_json::from_str(&out).unwrap();
     assert_eq!(
         effects[0],
-        serde_json::json!({"type": "load_chapter", "version": "NKJV", "book": "Genesis", "chapter": 2, "verse": null})
+        serde_json::json!({"type": "load_chapter", "version": "greek-bible", "book": "Genesis", "chapter": 2, "verse": null})
     );
     assert_eq!(store.state().passage.chapter, 2);
 }

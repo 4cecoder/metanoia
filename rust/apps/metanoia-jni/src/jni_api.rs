@@ -55,13 +55,14 @@ fn new_jstring(env: &mut JNIEnv, s: &str) -> Result<jstring, JniError> {
 pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeInit(
     mut env: JNIEnv,
     _class: JClass,
-    content_db: JString,
+    content_dir: JString,
     user_db: JString,
     settings_json: JString,
 ) -> jlong {
     guarded(&mut env, 0, |env| {
         let paths = Paths {
-            content_db: PathBuf::from(read_string(env, &content_db)?),
+            content_dir: PathBuf::from(read_string(env, &content_dir)?),
+            content_db: None,
             user_db: PathBuf::from(read_string(env, &user_db)?),
             settings_json: PathBuf::from(read_string(env, &settings_json)?),
         };

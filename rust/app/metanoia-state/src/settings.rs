@@ -21,7 +21,6 @@ pub struct Settings {
     pub show_ethiopian_canon: bool,
     pub show_apocrypha: bool,
     pub ot_text_tradition: String,
-    pub bible_gateway_version: String,
     pub scraper_user_agent: String,
     pub nightly_updates_enabled: bool,
     pub last_update_check_millis: i64,
@@ -32,8 +31,16 @@ pub struct Settings {
     pub ui_scale: f32,
     pub reduce_motion: bool,
     pub glass_quality: GlassQuality,
-    /// Translation used when a passage does not name one.
-    pub default_version: String,
+    /// Canon the book list is filtered to: `orthodox` (default), `catholic`,
+    /// `protestant`, `ethiopian` or `all`.
+    pub canon: String,
+    /// Witness the reader opens: `greek-bible` (default composite: Greek LXX for the
+    /// OT, Robinson-Pierpont for the NT), `english-bible`, or a concrete witness id.
+    pub primary_witness: String,
+    /// Reading card shows a second witness beside the primary one.
+    pub parallel: bool,
+    /// The second pane's witness (`english-bible` by default: Brenton OT, WEB NT).
+    pub parallel_witness: String,
     pub show_verse_numbers: bool,
 }
 
@@ -67,7 +74,6 @@ impl Default for Settings {
             show_ethiopian_canon: true,
             show_apocrypha: true,
             ot_text_tradition: "septuagint".to_string(),
-            bible_gateway_version: "NKJV".to_string(),
             scraper_user_agent: "Mozilla/5.0 (Linux; Android 15; Pixel 9 Pro)".to_string(),
             nightly_updates_enabled: false,
             last_update_check_millis: 0,
@@ -76,7 +82,10 @@ impl Default for Settings {
             ui_scale: 1.0,
             reduce_motion: false,
             glass_quality: GlassQuality::default(),
-            default_version: "NKJV".to_string(),
+            canon: "orthodox".to_string(),
+            primary_witness: "greek-bible".to_string(),
+            parallel: false,
+            parallel_witness: "english-bible".to_string(),
             show_verse_numbers: true,
         }
     }
@@ -103,7 +112,6 @@ pub struct SettingsPatch {
     pub show_ethiopian_canon: Option<bool>,
     pub show_apocrypha: Option<bool>,
     pub ot_text_tradition: Option<String>,
-    pub bible_gateway_version: Option<String>,
     pub scraper_user_agent: Option<String>,
     pub nightly_updates_enabled: Option<bool>,
     pub last_update_check_millis: Option<i64>,
@@ -112,7 +120,10 @@ pub struct SettingsPatch {
     pub ui_scale: Option<f32>,
     pub reduce_motion: Option<bool>,
     pub glass_quality: Option<GlassQuality>,
-    pub default_version: Option<String>,
+    pub canon: Option<String>,
+    pub primary_witness: Option<String>,
+    pub parallel: Option<bool>,
+    pub parallel_witness: Option<String>,
     pub show_verse_numbers: Option<bool>,
 }
 
@@ -142,7 +153,6 @@ impl Settings {
             show_ethiopian_canon,
             show_apocrypha,
             ot_text_tradition,
-            bible_gateway_version,
             scraper_user_agent,
             nightly_updates_enabled,
             last_update_check_millis,
@@ -151,7 +161,10 @@ impl Settings {
             ui_scale,
             reduce_motion,
             glass_quality,
-            default_version,
+            canon,
+            primary_witness,
+            parallel,
+            parallel_witness,
             show_verse_numbers,
         );
         self.speech_speed = self.speech_speed.clamp(0.5, 2.0);

@@ -1,7 +1,8 @@
 //! Top glass bar: passage picker, version, search field and narration controls.
 
-use egui::{ComboBox, DragValue, Frame, Key, Panel, Role, TextEdit, Ui};
-use metanoia_state::{Action, Passage, State, Tab};
+use egui::{ComboBox, DragValue, Frame, Key, Panel, RichText, Role, TextEdit, Ui};
+use metanoia_db::corpus::{ENGLISH_BIBLE, GREEK_BIBLE};
+use metanoia_state::{Action, Passage, SettingsPatch, State, Tab};
 use metanoia_ui::tokens::{radius, space};
 use metanoia_ui::{glass_button, glass_panel_at, icon_button, Depth, Icon};
 
@@ -41,27 +42,29 @@ pub fn show(
 
 fn passage_picker(ui: &mut Ui, state: &State, catalog: &Catalog, actions: &mut Vec<Action>) {
     let passage = &state.passage;
-    let books = catalog.book_names(&passage.version);
 
     let book_combo = ComboBox::from_id_salt("book")
         .selected_text(book_display_name(&passage.book))
         .width(170.0)
         .show_ui(ui, |ui| {
-            for name in &books {
-                let selected = *name == passage.book;
-                if ui
-                    .selectable_label(selected, book_display_name(name))
-                    .clicked()
-                {
-                    actions.push(Action::Navigate {
-                        passage: Passage::new(&passage.version, name, 1, None),
-                    });
+            for (section, books) in catalog.sections() {
+                ui.label(RichText::new(section.label()).small().strong());
+                for book in books {
+                    let selected = book.work == passage.book;
+                    if ui
+                        .selectable_label(selected, book_display_name(&book.work))
+                        .clicked()
+                    {
+                        actions.push(Action::Navigate {
+                            passage: Passage::new(&passage.version, &book.work, 1, None),
+                        });
+                    }
                 }
             }
         });
     set_label(&book_combo.response, Role::ComboBox, "Book");
 
-    let count = catalog.chapter_count(&passage.version, &passage.book);
+    let count = catalog.chapter_count(&passage.book);
     let prev = icon_button(ui, Icon::ChevronLeft, "Previous chapter");
     set_label(&prev, Role::Button, "Previous chapter");
     if prev.clicked() {
@@ -90,25 +93,139 @@ fn passage_picker(ui: &mut Ui, state: &State, catalog: &Catalog, actions: &mut V
         actions.push(Action::NextChapter);
     }
 
-    let version_combo = ComboBox::from_id_salt("version")
-        .selected_text(passage.version.clone())
-        .width(90.0)
+    witness_picker(ui, state, catalog, actions);
+    parallel_controls(ui, state, catalog, actions);
+}
+
+/// Witness picker: the two continuous Bibles first, then every shipping witness grouped
+/// by language. The last entry opens the source card of the current selection.
+fn witness_picker(ui: &mut Ui, state: &State, catalog: &Catalog, actions: &mut Vec<Action>) {
+    let passage = &state.passage;
+    let combo = ComboBox::from_id_salt("witness")
+        .selected_text(catalog.witness_label(&passage.version))
+        .width(190.0)
         .show_ui(ui, |ui| {
-            for v in catalog.versions() {
-                if ui.selectable_label(*v == passage.version, v).clicked() {
-                    let c = catalog.chapter_count(v, &passage.book);
+            let mut choose = |ui: &mut Ui, id: &str, label: &str| {
+                if ui.selectable_label(id == passage.version, label).clicked() {
+                    actions.push(Action::UpdateSettings {
+                        patch: SettingsPatch {
+                            primary_witness: Some(id.to_string()),
+                            ..SettingsPatch::default()
+                        },
+                    });
                     actions.push(Action::Navigate {
-                        passage: Passage::new(
-                            v,
-                            &passage.book,
-                            clamp_chapter(passage.chapter, c),
-                            None,
-                        ),
+                        passage: Passage::new(id, &passage.book, passage.chapter, None),
+                    });
+                }
+            };
+            ui.label(RichText::new("Continuous").small().strong());
+            for id in [GREEK_BIBLE, ENGLISH_BIBLE] {
+                choose(ui, id, &catalog.witness_label(id));
+            }
+            for (language, witnesses) in catalog.language_groups() {
+                ui.label(RichText::new(language).small().strong());
+                for w in witnesses {
+                    choose(ui, &w.id, &w.name);
+                }
+            }
+            ui.separator();
+            if ui.button("Source card").clicked() {
+                set_source_card(ui.ctx(), true);
+            }
+        });
+    set_label(&combo.response, Role::ComboBox, "Witness");
+}
+
+/// The "Parallel" toggle and, while it is on, the second pane's witness.
+fn parallel_controls(ui: &mut Ui, state: &State, catalog: &Catalog, actions: &mut Vec<Action>) {
+    let s = &state.settings;
+    let toggle = glass_button(ui, None, "Parallel", "Parallel", s.parallel);
+    set_label(&toggle, Role::Button, "Parallel");
+    if toggle.clicked() {
+        actions.push(Action::UpdateSettings {
+            patch: SettingsPatch {
+                parallel: Some(!s.parallel),
+                ..SettingsPatch::default()
+            },
+        });
+    }
+    if !s.parallel {
+        return;
+    }
+    let combo = ComboBox::from_id_salt("second_witness")
+        .selected_text(catalog.witness_label(&s.parallel_witness))
+        .width(150.0)
+        .show_ui(ui, |ui| {
+            let mut ids: Vec<(String, String)> = [GREEK_BIBLE, ENGLISH_BIBLE]
+                .iter()
+                .map(|id| ((*id).to_string(), catalog.witness_label(id)))
+                .collect();
+            ids.extend(
+                catalog
+                    .witnesses()
+                    .iter()
+                    .map(|w| (w.id.clone(), w.name.clone())),
+            );
+            for (id, label) in ids {
+                if ui
+                    .selectable_label(id == s.parallel_witness, label)
+                    .clicked()
+                {
+                    actions.push(Action::UpdateSettings {
+                        patch: SettingsPatch {
+                            parallel_witness: Some(id),
+                            ..SettingsPatch::default()
+                        },
                     });
                 }
             }
         });
-    set_label(&version_combo.response, Role::ComboBox, "Version");
+    set_label(&combo.response, Role::ComboBox, "Second witness");
+}
+
+fn source_card_id() -> egui::Id {
+    egui::Id::unique("metanoia.source_card_open")
+}
+
+fn set_source_card(ctx: &egui::Context, open: bool) {
+    ctx.data_mut(|d| d.insert_temp(source_card_id(), open));
+}
+
+/// Floating card with edition, license and attribution of the selected witness (for the
+/// composites, of every witness they draw from). Opened from the witness picker.
+pub fn source_card(ctx: &egui::Context, state: &State, catalog: &Catalog) {
+    let mut open: bool = ctx.data(|d| d.get_temp(source_card_id())).unwrap_or(false);
+    if !open {
+        return;
+    }
+    let id = &state.passage.version;
+    egui::Window::new("Source card")
+        .open(&mut open)
+        .collapsible(false)
+        .default_width(420.0)
+        .show(ctx, |ui| {
+            ui.label(RichText::new(catalog.witness_label(id)).strong());
+            let shown = catalog.concrete_witnesses(id);
+            if shown.is_empty() {
+                ui.label("No source information for this witness.");
+            }
+            for w in shown {
+                ui.separator();
+                ui.label(RichText::new(&w.name).strong());
+                ui.label(format!("Edition: {}", w.edition));
+                ui.label(format!(
+                    "Language: {} ({})",
+                    crate::catalog::language_name(&w.language),
+                    w.script
+                ));
+                ui.label(format!("License: {}", w.license));
+                ui.label(format!("Attribution: {}", w.attribution));
+                if !w.source_url.is_empty() {
+                    ui.label(format!("Source: {}", w.source_url));
+                }
+            }
+        });
+    set_source_card(ctx, open);
 }
 
 fn search_field(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {

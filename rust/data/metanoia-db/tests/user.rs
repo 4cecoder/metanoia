@@ -330,3 +330,95 @@ fn import_from_temp_copy_of_real_bible_db_succeeds() {
     assert_eq!(report.count("bookmarks"), 0);
     assert_eq!(std::fs::read(&copy).unwrap(), before);
 }
+
+// ---------- canonical LXX key migration ----------
+
+mod canonical {
+    use super::*;
+    use metanoia_db::user::CANONICAL_KEYS_MARKER;
+
+    /// The English numbering is one psalm ahead for Psalms 10-147 in this toy map.
+    fn psalms_map(book: &str, chapter: u32, verse: u32) -> (String, u32, u32) {
+        if book == "Psalms" && (10..=147).contains(&chapter) {
+            (book.to_string(), chapter - 1, verse)
+        } else {
+            (book.to_string(), chapter, verse)
+        }
+    }
+
+    #[test]
+    fn psalm_23_note_becomes_lxx_psalm_22_once() {
+        let (_d, mut db) = fresh();
+        db.add_note("Psalms", 23, 1, "shepherd").unwrap();
+        db.add_note("John", 3, 16, "unchanged").unwrap();
+        db.set_highlight("Psalms", 23, 4, Some("gold")).unwrap();
+        db.add_bookmark("Psalms", 51, 1, None).unwrap();
+        db.record_chapter_read("Psalms", 23, 1000).unwrap();
+
+        let report = db.migrate_to_canonical(&mut psalms_map).unwrap();
+        assert!(!report.already_done);
+        assert_eq!(report.moved["notes"], 1);
+        assert_eq!(report.moved["highlights"], 1);
+        assert_eq!(report.moved["bookmarks"], 1);
+
+        assert_eq!(db.notes("Psalms", 22, 1).unwrap().len(), 1);
+        assert!(db.notes("Psalms", 23, 1).unwrap().is_empty());
+        assert_eq!(db.notes("John", 3, 16).unwrap().len(), 1);
+        assert_eq!(db.highlights("Psalms", 22).unwrap()[&4], "gold");
+        assert_eq!(db.bookmarks().unwrap()[0].chapter, 50);
+        assert_eq!(db.read_chapter_counts().unwrap()["Psalms"], 1);
+
+        // Idempotent: a second run (with a mapper that would move it again) does nothing.
+        let again = db.migrate_to_canonical(&mut psalms_map).unwrap();
+        assert!(again.already_done);
+        assert_eq!(db.notes("Psalms", 22, 1).unwrap().len(), 1);
+        assert!(db.notes("Psalms", 21, 1).unwrap().is_empty());
+    }
+
+    #[test]
+    fn empty_database_is_stamped_and_later_rows_are_left_alone() {
+        let (_d, mut db) = fresh();
+        let report = db.migrate_to_canonical(&mut psalms_map).unwrap();
+        assert_eq!(report.total(), 0);
+        db.add_note("Psalms", 23, 1, "written after migration")
+            .unwrap();
+        assert!(
+            db.migrate_to_canonical(&mut psalms_map)
+                .unwrap()
+                .already_done
+        );
+        assert_eq!(db.notes("Psalms", 23, 1).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn legacy_import_can_map_keys_while_copying() {
+        let dir = TempDir::new().unwrap();
+        let legacy = dir.path().join("bible.db");
+        make_legacy(&legacy);
+        Connection::open(&legacy)
+            .unwrap()
+            .execute(
+                "INSERT INTO notes (id, book, chapter, verse, content) VALUES (3, 'Psalms', 23, 1, 'legacy shepherd')",
+                [],
+            )
+            .unwrap();
+        let mut db = UserDb::open(dir.path().join("user.db")).unwrap();
+        let report = db
+            .import_legacy_canonical(&legacy, &mut psalms_map)
+            .unwrap();
+        assert_eq!(report.count("notes"), 3);
+        assert_eq!(
+            db.notes("Psalms", 22, 1).unwrap()[0].content,
+            "legacy shepherd"
+        );
+        assert!(db.notes("Psalms", 23, 1).unwrap().is_empty());
+        // The import already wrote canonical keys, so the migration must not move them again.
+        assert!(
+            db.migrate_to_canonical(&mut psalms_map)
+                .unwrap()
+                .already_done
+        );
+        assert_eq!(db.notes("Psalms", 22, 1).unwrap().len(), 1);
+        let _ = CANONICAL_KEYS_MARKER;
+    }
+}

@@ -14,22 +14,22 @@ use metanoia_runtime::{Paths, Runtime};
 use metanoia_state::{Action, Job, Passage};
 use serde_json::json;
 
-fn content_db() -> PathBuf {
-    PathBuf::from(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../data/bible.db"
-    ))
+fn content_dir(root: &std::path::Path) -> PathBuf {
+    let dir = root.join("content");
+    metanoia_db::corpus::fixture::write_fixture(&dir).unwrap();
+    dir
 }
 
 fn build_app(data_dir: &std::path::Path) -> DesktopApp {
-    let content = content_db();
+    let content = content_dir(data_dir);
     let paths = Paths {
-        content_db: content.clone(),
+        content_dir: content.clone(),
+        content_db: None,
         user_db: data_dir.join("user.db"),
         settings_json: data_dir.join("settings.json"),
     };
     let runtime = Runtime::new(paths).expect("runtime opens");
-    let catalog = Catalog::load(&content).expect("catalog loads");
+    let catalog = Catalog::load(&content, "orthodox").expect("catalog loads");
     DesktopApp::new(runtime, catalog, &egui::Context::default())
 }
 
@@ -72,7 +72,7 @@ fn pump_input(harness: &mut Harness<'_, DesktopApp>) {
 fn navigate(harness: &mut Harness<'_, DesktopApp>, book: &str, chapter: u16) {
     let ctx = egui::Context::default();
     let action = serde_json::to_value(Action::Navigate {
-        passage: Passage::new("NKJV", book, chapter, None),
+        passage: Passage::new("eng-web", book, chapter, None),
     })
     .unwrap();
     DesktopControl::new(harness.state_mut(), &ctx)

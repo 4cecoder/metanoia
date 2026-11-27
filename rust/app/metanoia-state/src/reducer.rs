@@ -75,6 +75,18 @@ pub fn reduce(state: &mut State, action: Action, canon: &dyn Canon) -> Vec<Effec
             }
             vec![]
         }
+        Action::ParallelLoaded { passage, verses } => {
+            if parallel_matches(state, &passage) {
+                state.parallel = Job::Ready(verses);
+            }
+            vec![]
+        }
+        Action::ParallelFailed { passage, error } => {
+            if parallel_matches(state, &passage) {
+                state.parallel = Job::Failed(error);
+            }
+            vec![]
+        }
         Action::TtsPlay => tts_play(state),
         Action::TtsPause => {
             if state.tts.status == TtsStatus::Playing {
@@ -109,9 +121,21 @@ pub fn reduce(state: &mut State, action: Action, canon: &dyn Canon) -> Vec<Effec
             vec![]
         }
         Action::UpdateSettings { patch } => {
+            let before = (
+                state.settings.parallel,
+                state.settings.parallel_witness.clone(),
+            );
             state.settings.apply(&patch);
             state.tts.voice = state.settings.selected_voice.clone();
-            vec![Effect::PersistSettings(state.settings.clone())]
+            let mut effects = vec![Effect::PersistSettings(state.settings.clone())];
+            let after = (
+                state.settings.parallel,
+                state.settings.parallel_witness.clone(),
+            );
+            if before != after {
+                effects.extend(load_parallel(state));
+            }
+            effects
         }
         Action::TogglePanel { panel } => {
             let slot = match panel {
@@ -366,9 +390,33 @@ fn navigate(state: &mut State, passage: Passage) -> Vec<Effect> {
     state.study = Job::Idle;
     state.reading = Default::default();
     effects.push(Effect::LoadChapter(passage.clone()));
+    effects.extend(load_parallel(state));
     effects.push(Effect::LoadAnnotations(passage));
     effects.push(persist_session(state));
     effects
+}
+
+/// The passage shown in the second pane: the current chapter in the parallel witness.
+fn parallel_passage(state: &State) -> Passage {
+    let mut p = state.passage.clone();
+    p.version = state.settings.parallel_witness.clone();
+    p.verse = None;
+    p
+}
+
+fn parallel_matches(state: &State, passage: &Passage) -> bool {
+    state.settings.parallel && *passage == parallel_passage(state)
+}
+
+/// Starts the parallel-pane load when parallel is on, and clears it otherwise.
+fn load_parallel(state: &mut State) -> Option<Effect> {
+    if state.settings.parallel {
+        state.parallel = Job::Loading;
+        Some(Effect::LoadParallel(parallel_passage(state)))
+    } else {
+        state.parallel = Job::Idle;
+        None
+    }
 }
 
 /// Navigates to `passage` (when it is another chapter), selects `verse`, and

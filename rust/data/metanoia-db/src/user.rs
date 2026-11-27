@@ -71,6 +71,29 @@ pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
 
 const LEGACY_IMPORT_KEY: &str = "legacy_import_completed_ms";
 
+/// `meta` key set once the user rows have been rewritten to canonical LXX keys.
+pub const CANONICAL_KEYS_MARKER: &str = "canonical_lxx_keys_v1";
+
+/// Maps a legacy (English/NKJV-numbered) `(book, chapter, verse)` to a canonical LXX key.
+pub type KeyMapper<'a> = &'a mut dyn FnMut(&str, u32, u32) -> (String, u32, u32);
+
+/// The mapper object type with its own lifetime, for helper signatures.
+type MapFn<'a> = dyn FnMut(&str, u32, u32) -> (String, u32, u32) + 'a;
+
+/// Outcome of [`UserDb::migrate_to_canonical`]. `moved` counts rows whose key changed.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct CanonicalMigrationReport {
+    /// True when an earlier run already completed; nothing was touched.
+    pub already_done: bool,
+    pub moved: BTreeMap<String, usize>,
+}
+
+impl CanonicalMigrationReport {
+    pub fn total(&self) -> usize {
+        self.moved.values().sum()
+    }
+}
+
 /// Tables copied from the legacy file, with the columns to copy. A table
 /// missing from the legacy file is skipped.
 const IMPORT_SPECS: &[(&str, &[&str])] = &[
@@ -541,6 +564,26 @@ impl UserDb {
     /// opened read-only. All rows are copied in one transaction, and a `meta`
     /// marker is written in that same transaction, so a second call is a no-op.
     pub fn import_legacy(&mut self, legacy_path: &Path) -> Result<ImportReport, UserDbError> {
+        self.import_legacy_inner(legacy_path, None)
+    }
+
+    /// Like [`UserDb::import_legacy`], but rewrites every imported `(book, chapter, verse)`
+    /// to its canonical LXX key with `map` while copying (chapter-level tables map verse 1).
+    /// Also stamps [`CANONICAL_KEYS_MARKER`], so a later [`UserDb::migrate_to_canonical`]
+    /// does not map the imported rows a second time.
+    pub fn import_legacy_canonical(
+        &mut self,
+        legacy_path: &Path,
+        map: KeyMapper<'_>,
+    ) -> Result<ImportReport, UserDbError> {
+        self.import_legacy_inner(legacy_path, Some(map))
+    }
+
+    fn import_legacy_inner(
+        &mut self,
+        legacy_path: &Path,
+        mut map: Option<KeyMapper<'_>>,
+    ) -> Result<ImportReport, UserDbError> {
         if self.meta_value(LEGACY_IMPORT_KEY)?.is_some() {
             return Ok(ImportReport {
                 already_imported: true,
@@ -562,17 +605,60 @@ impl UserDb {
         let tx = self.conn.transaction()?;
         let mut rows = BTreeMap::new();
         for (table, cols) in IMPORT_SPECS {
-            let n = copy_table(&tx, &legacy, table, cols)?;
+            let n = copy_table(&tx, &legacy, table, cols, map.as_deref_mut())?;
             rows.insert((*table).to_string(), n);
         }
         tx.execute(
             "INSERT INTO meta (key, value) VALUES (?1, ?2)",
             params![LEGACY_IMPORT_KEY, now_ms().to_string()],
         )?;
+        if map.is_some() {
+            tx.execute(
+                "INSERT OR IGNORE INTO meta (key, value) VALUES (?1, ?2)",
+                params![CANONICAL_KEYS_MARKER, now_ms().to_string()],
+            )?;
+        }
         tx.commit()?;
         Ok(ImportReport {
             already_imported: false,
             rows,
+        })
+    }
+
+    /// Rewrites every user row keyed by the old English/NKJV numbering to its canonical
+    /// LXX key (`Psalms 23` becomes `Psalms 22`) with `map`. Runs once: a `meta` marker
+    /// in the same transaction makes later calls no-ops. A fresh, empty database is
+    /// stamped without touching anything.
+    pub fn migrate_to_canonical(
+        &mut self,
+        map: KeyMapper<'_>,
+    ) -> Result<CanonicalMigrationReport, UserDbError> {
+        if self.meta_value(CANONICAL_KEYS_MARKER)?.is_some() {
+            return Ok(CanonicalMigrationReport {
+                already_done: true,
+                moved: BTreeMap::new(),
+            });
+        }
+        let tx = self.conn.transaction()?;
+        let mut moved = BTreeMap::new();
+        for (table, has_verse) in [
+            ("notes", true),
+            ("bookmarks", true),
+            ("highlights", true),
+            ("reading_progress", false),
+            ("reading_events", false),
+        ] {
+            let n = remap_table(&tx, table, has_verse, map)?;
+            moved.insert(table.to_string(), n);
+        }
+        tx.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2)",
+            params![CANONICAL_KEYS_MARKER, now_ms().to_string()],
+        )?;
+        tx.commit()?;
+        Ok(CanonicalMigrationReport {
+            already_done: false,
+            moved,
         })
     }
 
@@ -613,6 +699,7 @@ fn copy_table(
     legacy: &Connection,
     table: &str,
     cols: &[&str],
+    mut map: Option<&mut MapFn<'_>>,
 ) -> Result<usize, UserDbError> {
     let exists: Option<i64> = legacy
         .query_row(
@@ -633,12 +720,131 @@ fn copy_table(
     let mut rows = select.query([])?;
     let mut inserted = 0;
     while let Some(row) = rows.next()? {
-        let values = (0..cols.len())
+        let mut values = (0..cols.len())
             .map(|i| row.get::<_, Value>(i))
             .collect::<Result<Vec<_>, _>>()?;
+        if let Some(map) = map.as_deref_mut() {
+            remap_values(cols, &mut values, map);
+        }
         inserted += insert.execute(params_from_iter(values))?;
     }
     Ok(inserted)
+}
+
+/// Rewrites the `book`, `chapter` and `verse` values of one row about to be imported.
+fn remap_values(cols: &[&str], values: &mut [Value], map: &mut MapFn<'_>) {
+    let pos = |name: &str| cols.iter().position(|c| *c == name);
+    let (Some(b), Some(c)) = (pos("book"), pos("chapter")) else {
+        return;
+    };
+    let v = pos("verse");
+    let (Value::Text(book), Value::Integer(chapter)) = (values[b].clone(), values[c].clone())
+    else {
+        return;
+    };
+    let verse = match v.map(|i| values[i].clone()) {
+        Some(Value::Integer(n)) => u32::try_from(n).unwrap_or(1),
+        _ => 1,
+    };
+    let (nb, nc, nv) = map(&book, u32::try_from(chapter).unwrap_or(0), verse);
+    values[b] = Value::Text(nb);
+    values[c] = Value::Integer(i64::from(nc));
+    if let Some(i) = v {
+        values[i] = Value::Integer(i64::from(nv));
+    }
+}
+
+/// Moves the rows of one table to their canonical keys. Tables with a primary key on
+/// the position (`highlights`, `reading_progress`) are rebuilt; the others are updated
+/// in place by row id. Returns how many rows changed key.
+fn remap_table(
+    tx: &Transaction<'_>,
+    table: &str,
+    has_verse: bool,
+    map: &mut MapFn<'_>,
+) -> Result<usize, UserDbError> {
+    let keyed_by_position = matches!(table, "highlights" | "reading_progress");
+    if keyed_by_position {
+        return rebuild_table(tx, table, has_verse, map);
+    }
+    let verse_col = if has_verse { "verse" } else { "1" };
+    let rows: Vec<(i64, String, i64, i64)> = {
+        let mut stmt = tx.prepare(&format!(
+            "SELECT rowid, book, chapter, {verse_col} FROM {table}"
+        ))?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+        rows.collect::<Result<_, _>>()?
+    };
+    let mut moved = 0;
+    for (rowid, book, chapter, verse) in rows {
+        let (nb, nc, nv) = map(
+            &book,
+            u32::try_from(chapter).unwrap_or(0),
+            u32::try_from(verse).unwrap_or(0),
+        );
+        if nb == book && i64::from(nc) == chapter && (!has_verse || i64::from(nv) == verse) {
+            continue;
+        }
+        if has_verse {
+            tx.execute(
+                &format!("UPDATE {table} SET book = ?1, chapter = ?2, verse = ?3 WHERE rowid = ?4"),
+                params![nb, i64::from(nc), i64::from(nv), rowid],
+            )?;
+        } else {
+            tx.execute(
+                &format!("UPDATE {table} SET book = ?1, chapter = ?2 WHERE rowid = ?3"),
+                params![nb, i64::from(nc), rowid],
+            )?;
+        }
+        moved += 1;
+    }
+    Ok(moved)
+}
+
+/// `highlights` and `reading_progress` have the position as primary key, so changing
+/// keys in place can collide. Rows are read, deleted and re-inserted with `OR IGNORE`
+/// (the first mapped row of a collision wins).
+fn rebuild_table(
+    tx: &Transaction<'_>,
+    table: &str,
+    has_verse: bool,
+    map: &mut MapFn<'_>,
+) -> Result<usize, UserDbError> {
+    let cols: &[&str] = if has_verse {
+        &["book", "chapter", "verse", "color"]
+    } else {
+        &[
+            "book",
+            "chapter",
+            "first_read_at",
+            "last_read_at",
+            "read_count",
+            "reading_time_seconds",
+        ]
+    };
+    let col_list = cols.join(", ");
+    let rows: Vec<Vec<Value>> = {
+        let mut stmt = tx.prepare(&format!("SELECT {col_list} FROM {table} ORDER BY rowid"))?;
+        let rows = stmt.query_map([], |r| {
+            (0..cols.len()).map(|i| r.get::<_, Value>(i)).collect()
+        })?;
+        rows.collect::<Result<_, _>>()?
+    };
+    tx.execute(&format!("DELETE FROM {table}"), [])?;
+    let placeholders = vec!["?"; cols.len()].join(", ");
+    let mut insert = tx.prepare(&format!(
+        "INSERT OR IGNORE INTO {table} ({col_list}) VALUES ({placeholders})"
+    ))?;
+    let mut moved = 0;
+    for mut values in rows {
+        let before = values.clone();
+        remap_values(cols, &mut values, map);
+        if values != before {
+            moved += 1;
+        }
+        insert.execute(params_from_iter(values))?;
+    }
+    Ok(moved)
 }
 
 fn now_ms() -> i64 {

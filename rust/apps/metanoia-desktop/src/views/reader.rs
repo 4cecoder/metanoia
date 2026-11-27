@@ -43,6 +43,9 @@ pub fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
             let p = current_palette(ui.ctx());
             ui.label(RichText::new(format!("Could not load this chapter: {err}")).color(p.danger));
         }
+        Job::Ready(verses) if state.settings.parallel => {
+            parallel_chapter(ui, &style, state, actions, verses);
+        }
         Job::Ready(verses) => {
             ScrollArea::vertical()
                 .auto_shrink([false, false])
@@ -56,6 +59,62 @@ pub fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                 });
         }
     }
+}
+
+/// Two witnesses side by side, aligned by canonical verse number. The left pane is the
+/// primary witness with the usual verse actions; the right pane is read-only text of the
+/// parallel witness (or why it is missing).
+fn parallel_chapter(
+    ui: &mut Ui,
+    style: &VerseStyle,
+    state: &State,
+    actions: &mut Vec<Action>,
+    verses: &[metanoia_state::Verse],
+) {
+    let p = current_palette(ui.ctx());
+    let right: std::collections::BTreeMap<u16, &str> = match &state.parallel {
+        Job::Ready(v) => v.iter().map(|v| (v.number, v.text.as_str())).collect(),
+        _ => Default::default(),
+    };
+    ui.columns(2, |cols| {
+        cols[0].label(
+            RichText::new(crate::format::witness_short(&state.passage.version))
+                .size(size::SM)
+                .color(p.fg_muted),
+        );
+        cols[1].label(
+            RichText::new(crate::format::witness_short(
+                &state.settings.parallel_witness,
+            ))
+            .size(size::SM)
+            .color(p.fg_muted),
+        );
+    });
+    if let Job::Failed(err) = &state.parallel {
+        ui.label(RichText::new(format!("Second witness unavailable: {err}")).color(p.danger));
+    }
+    ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            for verse in verses {
+                ui.columns(2, |cols| {
+                    verse_row(&mut cols[0], style, state, actions, verse);
+                    if let Some(text) = right.get(&verse.number) {
+                        let label = cols[1].label(
+                            RichText::new(*text)
+                                .size(style.font_size)
+                                .color(p.fg_primary),
+                        );
+                        super::set_label(
+                            &label,
+                            egui::Role::ListItem,
+                            &format!("Parallel verse {}", verse.number),
+                        );
+                    }
+                });
+                ui.add_space(space::XS);
+            }
+        });
 }
 
 /// Width of the verse-number column (matches `metanoia_ui`'s verse rows).

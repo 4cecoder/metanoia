@@ -22,7 +22,6 @@ fn settings_defaults_match_kotlin_settings_manager() {
     assert!(s.show_ethiopian_canon);
     assert!(s.show_apocrypha);
     assert_eq!(s.ot_text_tradition, "septuagint");
-    assert_eq!(s.bible_gateway_version, "NKJV");
     assert_eq!(
         s.scraper_user_agent,
         "Mozilla/5.0 (Linux; Android 15; Pixel 9 Pro)"

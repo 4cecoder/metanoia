@@ -4,7 +4,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::settings::Settings;
 
-/// A position in the Bible. `version` is e.g. "NKJV" or "LXX".
+/// A position in the Bible. `chapter` and `verse` use the canonical (LXX) numbering.
+/// `version` holds a witness id (`eng-web`, `grc-rp2018`) or a composite such as
+/// `greek-bible`; the field keeps its old wire name so saved sessions and the Android
+/// bridge still parse.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Passage {
     pub version: String,
@@ -30,9 +33,9 @@ impl Passage {
 }
 
 impl Default for Passage {
-    /// Genesis 1 in NKJV, the app's starting position.
+    /// Genesis 1 in the Greek Bible, the app's starting position.
     fn default() -> Self {
-        Self::new("NKJV", "Genesis", 1, None)
+        Self::new("greek-bible", "Genesis", 1, None)
     }
 }
 
@@ -142,11 +145,14 @@ pub struct NoteSummary {
     pub created_at: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct StudyWord {
     pub original_text: String,
     pub strongs: String,
     pub translation: String,
+    pub lemma: String,
+    pub morph: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,7 +162,8 @@ pub struct CrossRefView {
     pub to_verse: u16,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct LexiconView {
     pub strongs: String,
     pub language: String,
@@ -164,6 +171,10 @@ pub struct LexiconView {
     pub transliteration: String,
     pub definition: String,
     pub usage: String,
+    /// License of the lexicon source (shown in the inspector footer).
+    pub license: String,
+    /// Attribution line the license requires.
+    pub attribution: String,
 }
 
 /// Study context for one verse: interlinear, cross references, and the lexicon
@@ -247,6 +258,8 @@ pub struct ReadingClock {
 pub struct State {
     pub passage: Passage,
     pub chapter: Job<Vec<Verse>>,
+    /// The same chapter in `settings.parallel_witness`, loaded while parallel is on.
+    pub parallel: Job<Vec<Verse>>,
     pub selection: BTreeSet<u16>,
     pub search_query: String,
     pub search: Job<Vec<SearchHit>>,
@@ -273,6 +286,7 @@ impl Default for State {
         Self {
             passage: Passage::default(),
             chapter: Job::Idle,
+            parallel: Job::Idle,
             selection: BTreeSet::new(),
             search_query: String::new(),
             search: Job::Idle,

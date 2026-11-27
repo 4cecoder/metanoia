@@ -1,4 +1,4 @@
-//! Host-side tests of the full core path (thread, runtime, real content DB).
+//! Host-side tests of the full core path (thread, runtime, fixture shards).
 //! They need no JVM. Run with `cargo test -p metanoia-jni`.
 //!
 //! `WRITE_FIXTURES=1` regenerates `tests/fixtures/state_default.json`, which the
@@ -17,14 +17,17 @@ use metanoia_runtime::Paths;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-fn content_db() -> PathBuf {
-    // rust/apps/metanoia-jni -> repo root data/bible.db (tracked in git).
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../data/bible.db")
+#[allow(clippy::expect_used)] // test setup: no fixture, no test
+fn content_dir(root: &Path) -> PathBuf {
+    let dir = root.join("content");
+    metanoia_db::corpus::fixture::write_fixture(&dir).expect("fixture shards");
+    dir
 }
 
 fn paths_in(dir: &Path) -> Paths {
     Paths {
-        content_db: content_db(),
+        content_dir: content_dir(dir),
+        content_db: None,
         user_db: dir.join("user.db"),
         settings_json: dir.join("settings.json"),
     }
@@ -68,11 +71,11 @@ fn default_snapshot_matches_fixture() -> TestResult {
 }
 
 #[test]
-fn navigate_loads_john_3_from_real_content_db() -> TestResult {
+fn navigate_loads_john_3_from_fixture_shards() -> TestResult {
     let dir = tempfile::tempdir()?;
     let table = HandleTable::new();
     let id = handles::open(&table, paths_in(dir.path()))?;
-    let action = r#"{"type":"navigate","passage":{"version":"NKJV","book":"John","chapter":3,"verse":null}}"#;
+    let action = r#"{"type":"navigate","passage":{"version":"eng-web","book":"John","chapter":3,"verse":null}}"#;
     handles::dispatch(&table, id, action)?;
     let snap = wait_for(&table, id, |s| s.contains(r#""chapter":{"ready""#))?;
     assert!(
@@ -116,7 +119,8 @@ fn missing_content_db_is_init_error() -> TestResult {
     let dir = tempfile::tempdir()?;
     let table = HandleTable::new();
     let paths = Paths {
-        content_db: dir.path().join("absent.db"),
+        content_dir: dir.path().join("absent"),
+        content_db: None,
         user_db: dir.path().join("user.db"),
         settings_json: dir.path().join("settings.json"),
     };
@@ -142,7 +146,7 @@ fn waker_fires_when_a_worker_result_is_ready() -> TestResult {
             counter.fetch_add(1, Ordering::SeqCst);
         }),
     )?;
-    let action = r#"{"type":"navigate","passage":{"version":"NKJV","book":"John","chapter":1,"verse":null}}"#;
+    let action = r#"{"type":"navigate","passage":{"version":"eng-web","book":"John","chapter":1,"verse":null}}"#;
     handles::dispatch(&table, id, action)?;
     let deadline = Instant::now() + Duration::from_secs(10);
     while wakes.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {

@@ -53,11 +53,9 @@ fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
             if let Job::Ready(data) = &state.study {
                 if data.verse == verse {
                     section_header(ui, "Interlinear");
+                    ot_notice(ui, state, data);
                     for (i, word) in data.words.iter().enumerate() {
-                        let text = format!(
-                            "{}  {}  {}",
-                            word.original_text, word.strongs, word.translation
-                        );
+                        let text = word_text(word);
                         let row = ui.selectable_label(data.selected_word == Some(i), text);
                         set_label(&row, Role::ListItem, &format!("Word {}", i + 1));
                         if row.clicked() {
@@ -72,6 +70,7 @@ fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                                 .color(metanoia_ui::current_palette(ui.ctx()).fg_primary),
                         );
                         ui.label(&lex.definition);
+                        lexicon_footer(ui, data);
                     }
                     if !data.cross_refs.is_empty() {
                         ui.add_space(space::SM);
@@ -138,4 +137,39 @@ fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
             }
             ui.data_mut(|d| d.insert_temp(draft_id(), draft));
         });
+}
+
+/// One interlinear row: surface, lemma, morphology, Strong's number and gloss.
+pub fn word_text(word: &metanoia_state::StudyWord) -> String {
+    let mut parts = vec![word.original_text.clone()];
+    for extra in [&word.lemma, &word.morph, &word.strongs, &word.translation] {
+        if !extra.is_empty() {
+            parts.push(extra.clone());
+        }
+    }
+    parts.join("  ")
+}
+
+/// Shown instead of an interlinear for OT books until the Swete Greek text ships.
+pub fn ot_notice(ui: &mut Ui, state: &State, data: &metanoia_state::StudyData) {
+    let old = metanoia_core::canon::find_book(&state.passage.book)
+        .is_some_and(|b| b.testament == metanoia_core::canon::Testament::Old);
+    if data.words.is_empty() && old {
+        ui.label(RichText::new("Greek OT coming (Swete)").size(size::SM));
+    }
+}
+
+/// License line the lexicon source requires (CC-BY-SA), shown under the entry.
+pub fn lexicon_footer(ui: &mut Ui, data: &metanoia_state::StudyData) {
+    let Some(lex) = &data.lexicon else {
+        return;
+    };
+    if lex.license.is_empty() && lex.attribution.is_empty() {
+        return;
+    }
+    ui.add_space(space::XS);
+    let text =
+        RichText::new(format!("Lexicon ({}): {}", lex.license, lex.attribution)).size(size::XS);
+    let footer = ui.label(text);
+    set_label(&footer, Role::Label, "Lexicon attribution");
 }

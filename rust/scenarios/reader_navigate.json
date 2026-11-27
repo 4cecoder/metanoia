@@ -1,6 +1,6 @@
 { "name": "reader_navigate", "window": [1280, 800], "step_delay_ms": 400,
   "steps": [
-    { "dispatch": { "type": "navigate", "passage": { "version": "NKJV", "book": "John", "chapter": 3, "verse": null } } },
+    { "dispatch": { "type": "navigate", "passage": { "version": "eng-web", "book": "John", "chapter": 3, "verse": null } } },
     { "wait_for": { "path": "chapter", "variant": "ready" }, "timeout_ms": 3000 },
     { "assert": { "path": "chapter.ready.15.text", "contains": "For God so loved" } },
     { "click": { "label": "Next chapter" } },

@@ -283,7 +283,7 @@ fn part(src: PathBuf, name: &str, kind: &'static str, witness: Option<String>) -
 /// Builds every layer pack that has content in `opts.shards`.
 pub fn build_packs(opts: &PackOptions) -> Result<Vec<PackOutput>> {
     let core_path = opts.shards.join(CORE_FILE);
-    let core = shard::open_shard(&core_path)?;
+    let core = metanoia_db::corpus::open_shard(&core_path)?;
     std::fs::create_dir_all(&opts.out).map_err(io_err(&opts.out))?;
 
     let mut by_layer: BTreeMap<Layer, Vec<String>> = BTreeMap::new();
@@ -346,7 +346,7 @@ pub fn build_packs(opts: &PackOptions) -> Result<Vec<PackOutput>> {
         let mut text = String::new();
         for id in &lexicons {
             let path = shard::lexicon_path(&opts.shards, id);
-            let conn = shard::open_shard(&path)?;
+            let conn = metanoia_db::corpus::open_shard(&path)?;
             text.push_str(&lexicon::license_text(&conn)?);
             text.push('\n');
             let (license, attribution): (String, String) = conn.query_row(

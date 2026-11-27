@@ -267,7 +267,7 @@ fn row_to_hit(r: &rusqlite::Row<'_>) -> rusqlite::Result<SearchHit> {
 }
 
 /// Splits "Book C[:V]" into (raw book text, chapter, optional verse).
-fn parse_reference(input: &str) -> Option<(&str, u32, Option<u32>)> {
+pub(crate) fn parse_reference(input: &str) -> Option<(&str, u32, Option<u32>)> {
     let s = input.trim();
     let (head, verse) = match s.rfind(':') {
         Some(i) => {
@@ -309,5 +309,6 @@ fn escape_like(s: &str) -> String {
     out
 }
 
+pub mod corpus;
 pub mod study;
 pub mod user;

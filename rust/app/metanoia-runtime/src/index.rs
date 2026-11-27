@@ -1,47 +1,27 @@
-//! `metanoia_state::Canon` backed by the metanoia-core book table and the
-//! chapter counts found in the content DB.
+//! `metanoia_state::Canon` backed by the books the corpus has text for, in
+//! Orthodox/LXX order. Next/previous chapter crosses book boundaries seamlessly
+//! (last OT book, the Anagignoskomena, then Matthew).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use metanoia_db::{ContentDb, DbError};
+use metanoia_db::corpus::{CanonFilter, Corpus, CorpusError};
 
 #[derive(Debug, Clone)]
 pub(crate) struct ChapterIndex {
-    /// Books present in the content DB, in canonical order.
+    /// Books with text in any witness, in Orthodox order.
     order: Vec<String>,
-    /// Largest chapter count of each book across all versions.
+    /// Chapter count of each book (largest across witnesses).
     chapters: BTreeMap<String, u16>,
 }
 
 impl ChapterIndex {
-    pub(crate) fn from_db(db: &ContentDb) -> Result<Self, DbError> {
-        let mut chapters: BTreeMap<String, u16> = BTreeMap::new();
-        for version in db.versions()? {
-            for book in db.books(&version.slug)? {
-                let count = to_u16(book.chapter_count);
-                let slot = chapters.entry(book.name).or_insert(0);
-                *slot = (*slot).max(count);
-            }
-        }
-
-        let mut known = metanoia_core::canon::books()
+    pub(crate) fn from_corpus(corpus: &Corpus, canon: CanonFilter) -> Result<Self, CorpusError> {
+        let books = corpus.books(canon, &[])?;
+        let chapters = books
             .iter()
-            .filter(|b| chapters.contains_key(&b.name))
-            .collect::<Vec<_>>();
-        known.sort_by_key(|b| b.canonical_order());
-        let mut seen: BTreeSet<String> = BTreeSet::new();
-        let mut order: Vec<String> = Vec::with_capacity(chapters.len());
-        for book in known {
-            if seen.insert(book.name.clone()) {
-                order.push(book.name.clone());
-            }
-        }
-        // Books the DB has but the core table does not list go last, by name.
-        for name in chapters.keys() {
-            if seen.insert(name.clone()) {
-                order.push(name.clone());
-            }
-        }
+            .map(|b| (b.work.clone(), to_u16(b.chapters)))
+            .collect();
+        let order = books.into_iter().map(|b| b.work).collect();
         Ok(Self { order, chapters })
     }
 

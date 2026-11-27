@@ -3,7 +3,7 @@
     { "click": { "label": "Library" } },
     { "assert": { "path": "active_tab", "equals": "library" } },
     { "click": { "label": "Genesis" } },
-    { "dispatch": { "type": "navigate", "passage": { "version": "NKJV", "book": "Genesis", "chapter": 1, "verse": null } } },
+    { "dispatch": { "type": "navigate", "passage": { "version": "greek-bible", "book": "Genesis", "chapter": 1, "verse": null } } },
     { "wait_for": { "path": "chapter", "variant": "ready" }, "timeout_ms": 3000 },
     { "assert": { "path": "passage.book", "equals": "Genesis" } },
     { "screenshot": "library_genesis" }

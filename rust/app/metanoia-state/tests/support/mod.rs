@@ -39,7 +39,7 @@ impl Canon for TestCanon {
 
 pub fn p(book: &str, chapter: u16, verse: Option<u16>) -> Passage {
     Passage {
-        version: "NKJV".to_string(),
+        version: "greek-bible".to_string(),
         book: book.to_string(),
         chapter,
         verse,

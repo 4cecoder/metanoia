@@ -6,10 +6,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use crossbeam_channel::{Receiver, Sender};
-use metanoia_core::canon::strongs_language_prefix;
+use metanoia_db::corpus::{Corpus, GREEK_BIBLE};
 use metanoia_db::user::UserDb;
-use metanoia_db::ContentDb;
-use metanoia_state::{Action, CrossRefView, LexiconView, Passage, SearchHit, StudyWord, Verse};
+use metanoia_state::{Action, LexiconView, Passage, SearchHit, StudyWord, Verse};
 use rusqlite::{Connection, OpenFlags};
 
 use crate::audio::{AudioSink, Emitter};
@@ -33,6 +32,7 @@ pub(crate) enum Msg {
 
 pub(crate) enum Job {
     Load(Passage),
+    LoadParallel(Passage),
     Search { query: String, version: String },
     Synthesize { verses: Vec<Verse>, voice: String },
     Annotations(Passage),
@@ -97,7 +97,7 @@ pub(crate) fn spawn_pool(
 
 /// Per-thread connections. Each is opened once; a failure is reported for every job that needs it.
 struct Readers {
-    content: Result<ContentDb, String>,
+    content: Result<Corpus, String>,
     user: Result<UserDb, String>,
     /// Plain read-only handle for the few user-DB queries `UserDb` does not expose.
     user_raw: Result<Connection, String>,
@@ -106,7 +106,7 @@ struct Readers {
 impl Readers {
     fn open(content_path: &Path, user_path: &Path) -> Self {
         Self {
-            content: ContentDb::open_readonly(content_path).map_err(|e| e.to_string()),
+            content: Corpus::open(content_path).map_err(|e| e.to_string()),
             user: UserDb::open(user_path).map_err(|e| e.to_string()),
             user_raw: Connection::open_with_flags(
                 user_path,
@@ -131,6 +131,19 @@ fn worker_loop(
                 let action = match &readers.content {
                     Ok(db) => load_action(db, passage),
                     Err(e) => Action::ChapterFailed {
+                        passage,
+                        error: e.clone(),
+                    },
+                };
+                channel.send_action(action);
+            }
+            Job::LoadParallel(passage) => {
+                let action = match &readers.content {
+                    Ok(db) => match load_verses(db, &passage) {
+                        Ok(verses) => Action::ParallelLoaded { passage, verses },
+                        Err(error) => Action::ParallelFailed { passage, error },
+                    },
+                    Err(e) => Action::ParallelFailed {
                         passage,
                         error: e.clone(),
                     },
@@ -217,42 +230,45 @@ fn worker_loop(
     }
 }
 
-fn load_action(db: &ContentDb, passage: Passage) -> Action {
-    let chapter = u32::from(passage.chapter);
-    match db.chapter(&passage.version, &passage.book, chapter) {
-        Ok(rows) if !rows.is_empty() => {
-            let verses = rows
-                .into_iter()
-                .map(|v| Verse {
-                    number: to_u16(v.number),
-                    text: v.text,
-                })
-                .collect();
-            Action::ChapterLoaded { passage, verses }
-        }
-        Ok(_) => Action::ChapterFailed {
-            error: format!(
-                "no verses for {} {} in {}",
-                passage.book, passage.chapter, passage.version
-            ),
-            passage,
-        },
-        Err(e) => Action::ChapterFailed {
-            passage,
-            error: e.to_string(),
-        },
+/// The verses of `passage` in its witness (composites resolve per book).
+fn load_verses(db: &Corpus, passage: &Passage) -> Result<Vec<Verse>, String> {
+    let witness = db.resolve_witness(&passage.version, &passage.book);
+    let rows = db
+        .chapter(&witness, &passage.book, u32::from(passage.chapter))
+        .map_err(|e| e.to_string())?;
+    if rows.is_empty() {
+        return Err(format!(
+            "no verses for {} {} in {}",
+            passage.book, passage.chapter, witness
+        ));
+    }
+    Ok(rows
+        .into_iter()
+        .map(|v| Verse {
+            number: to_u16(v.verse),
+            text: v.text,
+        })
+        .collect())
+}
+
+fn load_action(db: &Corpus, passage: Passage) -> Action {
+    match load_verses(db, &passage) {
+        Ok(verses) => Action::ChapterLoaded { passage, verses },
+        Err(error) => Action::ChapterFailed { passage, error },
     }
 }
 
-fn search_action(db: &ContentDb, query: String, version: &str) -> Action {
-    match db.search(&query, Some(version), SEARCH_LIMIT) {
+fn search_action(db: &Corpus, query: String, version: &str) -> Action {
+    let witnesses = db.concrete_witnesses(version);
+    let ids: Vec<&str> = witnesses.iter().map(String::as_str).collect();
+    match db.search(&query, &ids, SEARCH_LIMIT) {
         Ok(hits) => {
             let results = hits
                 .into_iter()
                 .map(|h| SearchHit {
                     passage: Passage::new(
                         version,
-                        &h.book,
+                        &h.work,
                         to_u16(h.chapter),
                         Some(to_u16(h.verse)),
                     ),
@@ -268,14 +284,16 @@ fn search_action(db: &ContentDb, query: String, version: &str) -> Action {
     }
 }
 
-/// Interlinear, cross references and the first word's lexicon entry for one verse.
-fn study_action(db: &ContentDb, passage: Passage, verse: u16) -> Action {
+/// Interlinear (Greek tokens: Robinson-Pierpont for the NT, Swete for the OT once it
+/// ships) and the first word's lexicon entry for one verse. Cross references are not in
+/// the shards yet, so that list is empty.
+fn study_action(db: &Corpus, passage: Passage, verse: u16) -> Action {
     match study_data(db, &passage, verse) {
-        Ok((words, cross_refs, lexicon)) => Action::StudyLoaded {
+        Ok((words, lexicon)) => Action::StudyLoaded {
             passage,
             verse,
             words,
-            cross_refs,
+            cross_refs: Vec::new(),
             lexicon,
         },
         Err(error) => Action::StudyFailed {
@@ -286,58 +304,45 @@ fn study_action(db: &ContentDb, passage: Passage, verse: u16) -> Action {
     }
 }
 
-type StudyParts = (Vec<StudyWord>, Vec<CrossRefView>, Option<LexiconView>);
+type StudyParts = (Vec<StudyWord>, Option<LexiconView>);
 
-fn study_data(db: &ContentDb, passage: &Passage, verse: u16) -> Result<StudyParts, String> {
-    let book = passage.book.as_str();
-    let chapter = u32::from(passage.chapter);
-    let verse = u32::from(verse);
-    let words: Vec<StudyWord> = db
-        .interlinear(book, chapter, verse)
-        .map_err(|e| e.to_string())?
+fn study_data(db: &Corpus, passage: &Passage, verse: u16) -> Result<StudyParts, String> {
+    let greek = db.resolve_witness(GREEK_BIBLE, &passage.book);
+    let tokens = db
+        .tokens(
+            &greek,
+            &passage.book,
+            u32::from(passage.chapter),
+            u32::from(verse),
+        )
+        .map_err(|e| e.to_string())?;
+    let words: Vec<StudyWord> = tokens
         .into_iter()
-        .map(|w| StudyWord {
-            original_text: w.original_text,
-            strongs: normalize_strongs(&w.strongs, book),
-            translation: w.translation,
+        .map(|t| StudyWord {
+            original_text: t.surface,
+            strongs: t.strongs.unwrap_or_default(),
+            translation: t.gloss.unwrap_or_default(),
+            lemma: t.lemma.unwrap_or_default(),
+            morph: t.morph.unwrap_or_default(),
         })
         .collect();
-    let cross_refs = db
-        .cross_references(book, chapter, verse)
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .map(|c| CrossRefView {
-            to_book: c.to_book,
-            to_chapter: to_u16(c.to_chapter),
-            to_verse: to_u16(c.to_verse),
-        })
-        .collect();
-    let lexicon = match words.first() {
-        Some(first) if !first.strongs.trim().is_empty() => lexicon_view(db, &first.strongs)?,
-        _ => None,
+    let lexicon = match words.iter().find(|w| !w.strongs.trim().is_empty()) {
+        Some(first) => lexicon_view(db, &first.strongs)?,
+        None => None,
     };
-    Ok((words, cross_refs, lexicon))
+    Ok((words, lexicon))
 }
 
-/// Interlinear rows store bare Strong's numbers (`430`). Prefix them with the book's
-/// language (`H` for Masoretic books, `G` otherwise) so they match lexicon keys.
-fn normalize_strongs(raw: &str, book: &str) -> String {
-    let s = raw.trim();
-    if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) {
-        format!("{}{s}", strongs_language_prefix(book))
-    } else {
-        s.to_string()
-    }
-}
-
-fn lexicon_view(db: &ContentDb, strongs: &str) -> Result<Option<LexiconView>, String> {
-    let entry = db.lexicon(strongs, None).map_err(|e| e.to_string())?;
+fn lexicon_view(db: &Corpus, strongs: &str) -> Result<Option<LexiconView>, String> {
+    let entry = db.lexicon(strongs).map_err(|e| e.to_string())?;
     Ok(entry.map(|e| LexiconView {
         strongs: e.strongs,
-        language: e.language,
+        language: "grc".to_string(),
         lemma: e.lemma,
-        transliteration: e.transliteration,
+        transliteration: e.translit,
         definition: e.definition,
         usage: e.usage,
+        license: e.source.license,
+        attribution: e.source.attribution,
     }))
 }

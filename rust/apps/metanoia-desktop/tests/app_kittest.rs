@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-//! Drives the real `DesktopApp` through egui_kittest, using the tracked `data/bible.db`.
+//! Drives the real `DesktopApp` through egui_kittest, over the tiny fixture shards.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -13,22 +13,22 @@ use metanoia_desktop::DesktopApp;
 use metanoia_runtime::{Paths, Runtime};
 use metanoia_state::{Action, GlassQuality, Job, Passage, Tab};
 
-fn content_db() -> PathBuf {
-    PathBuf::from(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../data/bible.db"
-    ))
+fn content_dir(root: &std::path::Path) -> PathBuf {
+    let dir = root.join("content");
+    metanoia_db::corpus::fixture::write_fixture(&dir).unwrap();
+    dir
 }
 
 fn build_app(data_dir: &std::path::Path) -> DesktopApp {
-    let content = content_db();
+    let content = content_dir(data_dir);
     let paths = Paths {
-        content_db: content.clone(),
+        content_dir: content.clone(),
+        content_db: None,
         user_db: data_dir.join("user.db"),
         settings_json: data_dir.join("settings.json"),
     };
     let runtime = Runtime::new(paths).expect("runtime opens");
-    let catalog = Catalog::load(&content).expect("catalog loads");
+    let catalog = Catalog::load(&content, "orthodox").expect("catalog loads");
     DesktopApp::new(runtime, catalog, &egui::Context::default())
 }
 
@@ -61,7 +61,7 @@ fn next_chapter_button_opens_john_3_and_verse_16_is_labelled() {
     );
 
     harness.state_mut().dispatch(Action::Navigate {
-        passage: Passage::new("NKJV", "John", 2, None),
+        passage: Passage::new("eng-web", "John", 2, None),
     });
     settle(&mut harness, "John", 2);
 
@@ -96,6 +96,9 @@ fn harness_sized(data_dir: &std::path::Path, size: egui::Vec2) -> Harness<'stati
 fn every_rail_tab_switches_the_active_tab() {
     let data_dir = tempfile::tempdir().unwrap();
     let mut harness = harness_for(data_dir.path());
+    // Let the initial chapter load finish so no spinner keeps the UI repainting.
+    harness.run_steps(2);
+    harness.state_mut().wait_idle(Duration::from_secs(5));
     harness.run();
     let tabs = [
         (Tab::Search, "Search"),
@@ -109,6 +112,8 @@ fn every_rail_tab_switches_the_active_tab() {
     ];
     for (tab, label) in tabs {
         harness.get_by_role_and_label(Role::Tab, label).click();
+        harness.run_steps(2);
+        harness.state_mut().wait_idle(Duration::from_secs(5));
         harness.run();
         assert_eq!(
             harness.state().state().active_tab,
@@ -124,7 +129,7 @@ fn hovering_verse_16_then_highlight_annotates_it() {
     // Verse 16 sits below the first screen of John 3, so use a tall window.
     let mut harness = harness_sized(data_dir.path(), egui::vec2(1440.0, 2600.0));
     harness.state_mut().dispatch(Action::Navigate {
-        passage: Passage::new("NKJV", "John", 3, None),
+        passage: Passage::new("eng-web", "John", 3, None),
     });
     settle(&mut harness, "John", 3);
 
@@ -168,4 +173,97 @@ fn glass_quality_in_settings_persists_to_state_and_file() {
     );
     let saved = std::fs::read_to_string(data_dir.path().join("settings.json")).unwrap();
     assert!(saved.contains("\"static\""), "settings.json was {saved}");
+}
+
+#[test]
+fn pickers_are_witness_book_and_parallel_with_no_nkjv_or_hebrew() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let mut harness = harness_for(data_dir.path());
+    harness.run();
+    harness.get_by_label("Book");
+    harness.get_by_label("Witness");
+    harness.get_by_label("Parallel");
+    assert!(harness.query_by_label("Version").is_none());
+    assert_eq!(
+        harness.state().state().passage.version,
+        "greek-bible",
+        "the Greek Bible is the default selection"
+    );
+    let nodes = harness.state().ui_nodes();
+    assert!(nodes
+        .iter()
+        .all(|n| !n.label.contains("NKJV") && !n.label.contains("Hebrew")));
+}
+
+#[test]
+fn parallel_toggle_shows_the_second_witness_beside_the_first() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let mut harness = harness_sized(data_dir.path(), egui::vec2(1440.0, 2600.0));
+    harness.state_mut().dispatch(Action::Navigate {
+        passage: Passage::new("greek-bible", "John", 3, None),
+    });
+    settle(&mut harness, "John", 3);
+    harness.get_by_label("Parallel").click();
+    harness.run();
+    for _ in 0..200 {
+        harness.state_mut().wait_idle(Duration::from_millis(50));
+        harness.run_steps(1);
+        if matches!(harness.state().state().parallel, Job::Ready(_)) {
+            break;
+        }
+    }
+    assert!(harness.state().state().settings.parallel);
+    harness.get_by_label("Second witness");
+    harness.get_by_label("Parallel verse 16");
+    let Job::Ready(en) = &harness.state().state().parallel else {
+        panic!("parallel pane not ready");
+    };
+    assert!(en.iter().any(|v| v.text.contains("For God so loved")));
+}
+
+#[test]
+fn inspector_shows_greek_interlinear_and_lexicon_attribution_for_nt() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let mut harness = harness_sized(data_dir.path(), egui::vec2(1440.0, 2600.0));
+    harness.state_mut().dispatch(Action::Navigate {
+        passage: Passage::new("greek-bible", "John", 3, None),
+    });
+    settle(&mut harness, "John", 3);
+    harness
+        .state_mut()
+        .dispatch(Action::SelectVerse { number: 16 });
+    harness.state_mut().dispatch(Action::ToggleInspector);
+    for _ in 0..200 {
+        harness.state_mut().wait_idle(Duration::from_millis(50));
+        harness.run_steps(1);
+        if matches!(harness.state().state().study, Job::Ready(_)) {
+            break;
+        }
+    }
+    harness.run();
+    harness.get_by_label("Word 3");
+    harness.get_by_label("Lexicon attribution");
+}
+
+#[test]
+fn inspector_says_greek_ot_is_coming_for_ot_books() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let mut harness = harness_sized(data_dir.path(), egui::vec2(1440.0, 2600.0));
+    harness.state_mut().dispatch(Action::Navigate {
+        passage: Passage::new("greek-bible", "Genesis", 1, None),
+    });
+    settle(&mut harness, "Genesis", 1);
+    harness
+        .state_mut()
+        .dispatch(Action::SelectVerse { number: 1 });
+    harness.state_mut().dispatch(Action::ToggleInspector);
+    for _ in 0..200 {
+        harness.state_mut().wait_idle(Duration::from_millis(50));
+        harness.run_steps(1);
+        if matches!(harness.state().state().study, Job::Ready(_)) {
+            break;
+        }
+    }
+    harness.run();
+    harness.get_by_label_contains("Greek OT coming (Swete)");
 }

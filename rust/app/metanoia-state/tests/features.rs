@@ -34,17 +34,19 @@ fn study_word(strongs: &str) -> StudyWord {
         original_text: "x".into(),
         strongs: strongs.into(),
         translation: "t".into(),
+        ..StudyWord::default()
     }
 }
 
 fn lexicon(strongs: &str) -> LexiconView {
     LexiconView {
         strongs: strongs.into(),
-        language: "hebrew".into(),
+        language: "grc".into(),
         lemma: "lemma".into(),
         transliteration: "tr".into(),
         definition: "def".into(),
         usage: "use".into(),
+        ..LexiconView::default()
     }
 }
 
@@ -532,11 +534,11 @@ fn open_note_navigates_to_its_verse_and_selects_it() {
     let mut s = ready_john3();
     s.notes_list = Job::Ready(vec![note(7, "Exodus", 2, 3)]);
     let effects = reduce_with(&mut s, Action::OpenNote { id: 7 });
-    assert_eq!(s.passage, Passage::new("NKJV", "Exodus", 2, Some(3)));
+    assert_eq!(s.passage, Passage::new("greek-bible", "Exodus", 2, Some(3)));
     assert!(s.selection.contains(&3));
     assert_eq!(s.active_tab, Tab::Reader);
     assert!(effects.contains(&Effect::LoadChapter(Passage::new(
-        "NKJV",
+        "greek-bible",
         "Exodus",
         2,
         Some(3)
@@ -794,7 +796,10 @@ fn new_settings_have_defaults() {
     assert!((s.ui_scale - 1.0).abs() < f32::EPSILON);
     assert!(!s.reduce_motion);
     assert_eq!(s.glass_quality, GlassQuality::Fluid);
-    assert_eq!(s.default_version, "NKJV");
+    assert_eq!(s.canon, "orthodox");
+    assert_eq!(s.primary_witness, "greek-bible");
+    assert!(!s.parallel);
+    assert_eq!(s.parallel_witness, "english-bible");
     assert!(s.show_verse_numbers);
     assert!(s.show_apocrypha && s.show_ethiopian_canon);
 }
@@ -810,7 +815,7 @@ fn update_settings_patches_new_fields_and_clamps_ui_scale() {
                 ui_scale: Some(3.0),
                 reduce_motion: Some(true),
                 glass_quality: Some(GlassQuality::Off),
-                default_version: Some("LXX".into()),
+                primary_witness: Some("eng-web".into()),
                 show_verse_numbers: Some(false),
                 ..Default::default()
             },
@@ -821,7 +826,7 @@ fn update_settings_patches_new_fields_and_clamps_ui_scale() {
     assert!((st.ui_scale - 1.6).abs() < f32::EPSILON);
     assert!(st.reduce_motion);
     assert_eq!(st.glass_quality, GlassQuality::Off);
-    assert_eq!(st.default_version, "LXX");
+    assert_eq!(st.primary_witness, "eng-web");
     assert!(!st.show_verse_numbers);
 
     reduce_with(
@@ -982,4 +987,81 @@ fn every_new_action_and_effect_roundtrips_through_json() {
         let back: Effect = serde_json::from_str(&json).unwrap();
         assert_eq!(back, effect, "{json}");
     }
+}
+
+#[test]
+fn default_passage_is_the_greek_bible_and_old_sessions_still_parse() {
+    assert_eq!(
+        Passage::default(),
+        Passage::new("greek-bible", "Genesis", 1, None)
+    );
+    let old: Passage =
+        serde_json::from_str(r#"{"version":"NKJV","book":"John","chapter":3,"verse":null}"#)
+            .unwrap();
+    assert_eq!(old.version, "NKJV");
+}
+
+#[test]
+fn parallel_toggle_loads_second_witness_and_follows_navigation() {
+    let mut s = State {
+        passage: Passage::new("greek-bible", "John", 3, None),
+        ..State::default()
+    };
+    let fx = reduce_with(
+        &mut s,
+        Action::UpdateSettings {
+            patch: SettingsPatch {
+                parallel: Some(true),
+                parallel_witness: Some("eng-web".into()),
+                ..Default::default()
+            },
+        },
+    );
+    let want = Passage::new("eng-web", "John", 3, None);
+    assert!(fx.contains(&Effect::LoadParallel(want.clone())), "{fx:?}");
+    assert_eq!(s.parallel, Job::Loading);
+
+    reduce_with(
+        &mut s,
+        Action::ParallelLoaded {
+            passage: want.clone(),
+            verses: vec![Verse {
+                number: 1,
+                text: "x".into(),
+            }],
+        },
+    );
+    assert!(matches!(s.parallel, Job::Ready(_)));
+
+    // A stale result for another chapter is ignored; navigating reloads the pane.
+    let fx = reduce_with(
+        &mut s,
+        Action::Navigate {
+            passage: Passage::new("greek-bible", "John", 4, None),
+        },
+    );
+    assert!(fx.contains(&Effect::LoadParallel(Passage::new(
+        "eng-web", "John", 4, None
+    ))));
+    reduce_with(
+        &mut s,
+        Action::ParallelLoaded {
+            passage: want,
+            verses: vec![],
+        },
+    );
+    assert_eq!(s.parallel, Job::Loading);
+
+    // Turning parallel off clears the pane and loads nothing.
+    let fx = reduce_with(
+        &mut s,
+        Action::UpdateSettings {
+            patch: SettingsPatch {
+                parallel: Some(false),
+                ..Default::default()
+            },
+        },
+    );
+    assert!(!fx.iter().any(|e| matches!(e, Effect::LoadParallel(_))));
+    assert_eq!(s.parallel, Job::Idle);
 }

@@ -14,12 +14,18 @@ pub fn book_display_name(name: &str) -> String {
     canon::find_book(name).map_or_else(|| name.to_string(), |b| b.display_name())
 }
 
-/// `"John 3 (NKJV)"`, or `"John 3:16 (NKJV)"` when a verse is selected.
+/// Short witness name for titles: composites by name, concrete ids as they are.
+pub fn witness_short(id: &str) -> String {
+    crate::catalog::composite_label(id).map_or_else(|| id.to_string(), str::to_string)
+}
+
+/// `"John 3 (Greek Bible)"`, or `"John 3:16 (eng-web)"` when a verse is selected.
 pub fn passage_title(passage: &Passage) -> String {
     let book = book_display_name(&passage.book);
+    let witness = witness_short(&passage.version);
     match passage.verse {
-        Some(v) => format!("{book} {}:{v} ({})", passage.chapter, passage.version),
-        None => format!("{book} {} ({})", passage.chapter, passage.version),
+        Some(v) => format!("{book} {}:{v} ({witness})", passage.chapter),
+        None => format!("{book} {} ({witness})", passage.chapter),
     }
 }
 
@@ -93,9 +99,9 @@ mod tests {
 
     #[test]
     fn passage_title_with_and_without_verse() {
-        let p = Passage::new("NKJV", "John", 3, None);
-        assert_eq!(passage_title(&p), "John 3 (NKJV)");
-        let p = Passage::new("NKJV", "John", 3, Some(16));
-        assert_eq!(passage_title(&p), "John 3:16 (NKJV)");
+        let p = Passage::new("greek-bible", "John", 3, None);
+        assert_eq!(passage_title(&p), "John 3 (Greek Bible)");
+        let p = Passage::new("eng-web", "John", 3, Some(16));
+        assert_eq!(passage_title(&p), "John 3:16 (eng-web)");
     }
 }

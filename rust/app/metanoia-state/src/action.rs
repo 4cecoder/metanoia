@@ -41,6 +41,15 @@ pub enum Action {
         passage: Passage,
         error: String,
     },
+    /// The chapter of `passage` in the parallel witness (`passage.version` is that witness).
+    ParallelLoaded {
+        passage: Passage,
+        verses: Vec<Verse>,
+    },
+    ParallelFailed {
+        passage: Passage,
+        error: String,
+    },
     TtsPlay,
     TtsPause,
     TtsStop,
@@ -147,8 +156,11 @@ pub enum Action {
 /// Work requested by the reducer. The runtime runs these and feeds results back as `Action`s.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)] // `PersistSettings` carries the whole settings struct by design.
 pub enum Effect {
     LoadChapter(Passage),
+    /// Loads the chapter of `passage` in the second pane's witness.
+    LoadParallel(Passage),
     Search {
         query: String,
         version: String,

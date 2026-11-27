@@ -9,7 +9,7 @@ use metanoia_content::pack::{build_content_pack, verify_pack, ContentPackOptions
 use metanoia_content::shard::{self, ShardSet};
 use metanoia_content::witness_usfm::{self, UsfmSource};
 use metanoia_content::{
-    brenton, corpus, fts, index, lexicon, migrate, modernize, recover, rp, split, strongs,
+    brenton, corpus, fts, index, lexicon, migrate, modernize, recover, rp, split, strongs, swete,
     user_split, web, ContentError, Summary,
 };
 use metanoia_core::canon::Canon;
@@ -44,6 +44,39 @@ enum CanonArg {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Post-process tesseract TSV/hOCR of Swete scan pages into draft `grc-swete` verses (docs/SWETE_OCR.md).
+    SweteOcrPost {
+        /// Page OCR files (`.tsv` or `.hocr`) in book order.
+        #[arg(required = true, value_name = "PAGE.tsv")]
+        pages: Vec<PathBuf>,
+        /// Work name as used in the corpus (for example Genesis, Psalms).
+        #[arg(long)]
+        work: String,
+        /// archive.org identifier of the scan (provenance).
+        #[arg(long)]
+        scan_id: String,
+        /// First verse that begins on the first page, `CHAPTER:VERSE`.
+        #[arg(long, value_name = "C:V")]
+        start: Option<String>,
+        /// Words below this tesseract confidence go on the proofreading list.
+        #[arg(long, default_value_t = 85.0)]
+        low_conf: f32,
+        /// Output directory (verses.jsonl, apparatus.jsonl, lowconf.tsv, optional corpus db, qa.json).
+        #[arg(long, value_name = "DIR")]
+        out_dir: PathBuf,
+        /// Also write a corpus-v2-shaped SQLite file (witness grc-swete, ships = 0).
+        #[arg(long, value_name = "OUT.db")]
+        db: Option<PathBuf>,
+        /// QA only: private reference USFM used to MEASURE character error rate. Never shipped or merged.
+        #[arg(long, value_name = "FILE.usfm")]
+        qa_ref_usfm: Option<PathBuf>,
+        /// QA only: Brenton USFM for verse-structure agreement.
+        #[arg(long, value_name = "FILE.usfm")]
+        qa_brenton_usfm: Option<PathBuf>,
+        /// QA only: chapters to compare, comma separated.
+        #[arg(long, value_delimiter = ',')]
+        qa_chapters: Vec<u32>,
+    },
     /// Import the World English Bible (version WEB).
     ImportWeb {
         #[command(flatten)]
@@ -262,6 +295,91 @@ fn canon_filter(arg: CanonArg) -> Option<Canon> {
 
 fn run(cli: Cli) -> Result<(), ContentError> {
     match cli.command {
+        Command::SweteOcrPost {
+            pages,
+            work,
+            scan_id,
+            start,
+            low_conf,
+            out_dir,
+            db,
+            qa_ref_usfm,
+            qa_brenton_usfm,
+            qa_chapters,
+        } => {
+            let mut ocr = Vec::new();
+            for p in &pages {
+                let text = std::fs::read_to_string(p).map_err(|e| ContentError::Io {
+                    path: p.display().to_string(),
+                    source: e,
+                })?;
+                let label = p
+                    .file_stem()
+                    .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+                let is_hocr = p.extension().is_some_and(|e| e == "hocr" || e == "html");
+                ocr.push(if is_hocr {
+                    swete::parse_hocr(&label, &text)?
+                } else {
+                    swete::parse_tsv(&label, &text)?
+                });
+            }
+            let start = start.and_then(|s| {
+                let (c, v) = s.split_once(':')?;
+                Some((c.parse().ok()?, v.parse().ok()?))
+            });
+            let opts = swete::PostOptions {
+                work,
+                scan_id,
+                start,
+                low_conf,
+                layout: swete::LayoutOptions::default(),
+            };
+            let out = swete::post_process(&ocr, &opts);
+            swete::write_outputs(&out, &out_dir)?;
+            if let Some(db) = &db {
+                swete::write_corpus_db(&out, &opts, db)?;
+            }
+            println!(
+                "{} verses, {} apparatus lines, {} low-confidence words, {} noise lines dropped",
+                out.verses.len(),
+                out.apparatus.len(),
+                out.lowconf.len(),
+                out.dropped_noise_lines
+            );
+            for m in &out.head_mismatches {
+                println!("running-head mismatch: {m}");
+            }
+            if qa_ref_usfm.is_some() || qa_brenton_usfm.is_some() {
+                let read = |p: &Option<PathBuf>| -> Result<Option<String>, ContentError> {
+                    p.as_ref()
+                        .map(|p| {
+                            std::fs::read_to_string(p).map_err(|e| ContentError::Io {
+                                path: p.display().to_string(),
+                                source: e,
+                            })
+                        })
+                        .transpose()
+                };
+                let (r, b) = (read(&qa_ref_usfm)?, read(&qa_brenton_usfm)?);
+                let rep = swete::qa_report(&out, &qa_chapters, r.as_deref(), b.as_deref());
+                let raw_body = swete::raw_body_text(&ocr, &opts.layout);
+                let raw_page = swete::raw_page_text(&ocr);
+                let mut json = serde_json::to_value(&rep)?;
+                if let Some(r) = &r {
+                    let (cb, cp) = swete::qa_raw_cer(&out, &qa_chapters, r, &raw_body, &raw_page);
+                    json["cer_folded_raw_body_text"] = cb.into();
+                    json["cer_folded_raw_page_text"] = cp.into();
+                }
+                let path = out_dir.join("qa.json");
+                std::fs::write(&path, serde_json::to_string_pretty(&json)?).map_err(|e| {
+                    ContentError::Io {
+                        path: path.display().to_string(),
+                        source: e,
+                    }
+                })?;
+                println!("{}", serde_json::to_string_pretty(&json)?);
+            }
+        }
         Command::ImportWeb { source, db } => {
             let summary = match (source.usfm_dir, source.json_dir) {
                 (Some(dir), _) => web::import_usfm_dir(&dir, &db)?,

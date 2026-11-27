@@ -51,22 +51,18 @@ impl std::fmt::Debug for DesktopApp {
 
 impl DesktopApp {
     /// Wires the runtime waker to `ctx` and opens the initial passage. The state default
-    /// (Genesis 1, NKJV) is used when the catalog has that version; otherwise the first
-    /// version and its first book are used.
+    /// (Genesis 1, Greek Bible) is used when the catalog has that witness and book;
+    /// otherwise the primary witness setting and the first book are used.
     pub fn new(mut runtime: Runtime, catalog: Catalog, ctx: &Context) -> Self {
         let waker = ctx.clone();
         runtime.set_waker(move || waker.request_repaint());
         let mut passage = runtime.state().passage.clone();
-        if !catalog.versions().contains(&passage.version) {
-            if let Some(first) = catalog.versions().first() {
-                passage.version = first.clone();
-                passage.book = catalog
-                    .book_names(first)
-                    .first()
-                    .cloned()
-                    .unwrap_or_default();
-                passage.chapter = 1;
-            }
+        if !catalog.knows_witness(&passage.version) {
+            passage.version = runtime.state().settings.primary_witness.clone();
+        }
+        if catalog.chapter_count(&passage.book).is_none() {
+            passage.book = catalog.book_names().first().cloned().unwrap_or_default();
+            passage.chapter = 1;
         }
         runtime.dispatch(Action::Navigate { passage });
         Self {
@@ -219,6 +215,7 @@ impl DesktopApp {
                 &mut sink,
                 &mut actions,
             );
+            views::top_bar::source_card(&ctx, state, &self.catalog);
         }
         self.ui_nodes = ui_registry::end_frame();
         for action in actions {
@@ -304,8 +301,7 @@ fn central(
                 Tab::Voice => views::voice::content(ui, state, actions),
                 Tab::Stats => views::stats::content(ui, state, actions),
                 Tab::Settings => {
-                    let versions = catalog.versions().to_vec();
-                    views::settings::content(ui, state, &versions, actions);
+                    views::settings::content(ui, state, catalog, actions);
                 }
             }
         });

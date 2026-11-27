@@ -19,17 +19,7 @@ pub const STRONGS_GREEK_ATTRIBUTION: &str =
      Derived from the XML e-text by Ulrik Petersen.";
 pub const STRONGS_GREEK_SOURCE_URL: &str = "https://github.com/openscriptures/strongs";
 
-const LEXICON_DDL: &str = "
-CREATE TABLE entries (
-  strongs TEXT PRIMARY KEY,
-  lemma TEXT,
-  translit TEXT,
-  derivation TEXT,
-  strongs_def TEXT,
-  kjv_def TEXT
-);
-CREATE TABLE lexicon_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-";
+use metanoia_db::corpus::LEXICON_DDL;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LexiconReport {

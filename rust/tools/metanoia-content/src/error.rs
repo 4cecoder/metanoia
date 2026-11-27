@@ -42,6 +42,19 @@ pub enum ContentError {
     UserDb(#[from] metanoia_db::user::UserDbError),
 }
 
+impl From<metanoia_db::corpus::CorpusError> for ContentError {
+    fn from(err: metanoia_db::corpus::CorpusError) -> Self {
+        use metanoia_db::corpus::CorpusError as C;
+        match err {
+            C::Io { path, source } => ContentError::Io { path, source },
+            C::Sql(e) => ContentError::Sql(e),
+            C::ShardNotFound(p) => ContentError::ShardNotFound(p),
+            C::InvalidShard { path, message } => ContentError::InvalidShard { path, message },
+            C::UnknownWitness(w) => ContentError::UnknownWitness(w),
+        }
+    }
+}
+
 pub type Result<T> = std::result::Result<T, ContentError>;
 
 pub(crate) fn io_err(path: &Path) -> impl FnOnce(std::io::Error) -> ContentError + '_ {

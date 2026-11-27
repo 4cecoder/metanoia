@@ -10,11 +10,10 @@ use metanoia_state::{
 
 const IDLE: Duration = Duration::from_secs(20);
 
-fn content_db() -> PathBuf {
-    PathBuf::from(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../data/bible.db"
-    ))
+fn content_dir(root: &std::path::Path) -> PathBuf {
+    let dir = root.join("content");
+    metanoia_db::corpus::fixture::write_fixture(&dir).unwrap();
+    dir
 }
 
 struct Fixture {
@@ -25,7 +24,8 @@ struct Fixture {
 fn fixture() -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths {
-        content_db: content_db(),
+        content_dir: content_dir(dir.path()),
+        content_db: None,
         user_db: dir.path().join("user.db"),
         settings_json: dir.path().join("settings.json"),
     };
@@ -34,7 +34,7 @@ fn fixture() -> Fixture {
 
 fn john3() -> Action {
     Action::Navigate {
-        passage: Passage::new("NKJV", "John", 3, None),
+        passage: Passage::new("eng-web", "John", 3, None),
     }
 }
 
@@ -199,7 +199,7 @@ fn notes_list_is_newest_first_and_open_note_navigates() {
     rt.dispatch(Action::SelectVerse { number: 16 });
     rt.dispatch(Action::ClearSelection);
     rt.dispatch(Action::Navigate {
-        passage: Passage::new("NKJV", "Genesis", 1, None),
+        passage: Passage::new("greek-bible", "Genesis", 1, None),
     });
     assert!(rt.run_until_idle(IDLE));
     rt.dispatch(Action::SelectVerse { number: 1 });
@@ -222,7 +222,7 @@ fn notes_list_is_newest_first_and_open_note_navigates() {
     assert!(rt.run_until_idle(IDLE));
     assert_eq!(
         rt.state().passage,
-        Passage::new("NKJV", "John", 3, Some(16))
+        Passage::new("greek-bible", "John", 3, Some(16))
     );
     assert!(rt.state().selection.contains(&16));
     assert_eq!(rt.state().active_tab, Tab::Reader);
@@ -332,7 +332,7 @@ fn session_restores_passage_tab_and_inspector_on_a_new_runtime() {
     }
 
     let mut rt = Runtime::new(f.paths.clone()).unwrap();
-    assert_eq!(rt.state().passage, Passage::new("NKJV", "John", 3, None));
+    assert_eq!(rt.state().passage, Passage::new("eng-web", "John", 3, None));
     assert_eq!(rt.state().active_tab, Tab::Study);
     assert!(rt.state().inspector_open);
     assert!(rt.run_until_idle(IDLE));
@@ -364,7 +364,7 @@ fn new_settings_fields_persist_across_runtimes() {
                 ui_scale: Some(1.25),
                 reduce_motion: Some(true),
                 glass_quality: Some(GlassQuality::Static),
-                default_version: Some("LXX".into()),
+                primary_witness: Some("eng-lxxe".into()),
                 show_verse_numbers: Some(false),
                 ..Default::default()
             },
@@ -376,6 +376,123 @@ fn new_settings_fields_persist_across_runtimes() {
     assert!((s.ui_scale - 1.25).abs() < f32::EPSILON);
     assert!(s.reduce_motion);
     assert_eq!(s.glass_quality, GlassQuality::Static);
-    assert_eq!(s.default_version, "LXX");
+    assert_eq!(s.primary_witness, "eng-lxxe");
     assert!(!s.show_verse_numbers);
+}
+
+// ---------- witness model: migration, composites, parallel, study ----------
+
+#[test]
+fn nkjv_keyed_psalm_23_note_becomes_lxx_psalm_22_on_startup() {
+    let f = fixture();
+    {
+        let db = metanoia_db::user::UserDb::open(&f.paths.user_db).unwrap();
+        db.add_note("Psalms", 23, 1, "my shepherd").unwrap();
+        db.set_highlight("Psalms", 23, 4, Some("gold")).unwrap();
+        db.add_note("John", 3, 16, "stays").unwrap();
+    }
+    let mut rt = Runtime::new(f.paths.clone()).unwrap();
+    assert!(rt.last_error().is_none(), "{:?}", rt.last_error());
+    rt.dispatch(Action::Navigate {
+        passage: Passage::new("eng-web", "Psalms", 22, None),
+    });
+    assert!(rt.run_until_idle(IDLE));
+    let ann = &rt.state().annotations;
+    assert_eq!(ann.notes[&1][0].content, "my shepherd");
+    assert_eq!(ann.highlights[&4], "gold");
+    assert!(rt.user_db().notes("Psalms", 23, 1).unwrap().is_empty());
+    drop(rt);
+
+    // A second start must not move the (now canonical) rows again.
+    let rt = Runtime::new(f.paths.clone()).unwrap();
+    assert_eq!(rt.user_db().notes("Psalms", 22, 1).unwrap().len(), 1);
+    assert_eq!(rt.user_db().notes("John", 3, 16).unwrap().len(), 1);
+}
+
+#[test]
+fn legacy_bible_db_import_maps_keys_to_canonical() {
+    let mut f = fixture();
+    let legacy = f.dir.path().join("bible.db");
+    let c = rusqlite::Connection::open(&legacy).unwrap();
+    c.execute_batch(
+        "CREATE TABLE notes (id INTEGER PRIMARY KEY, book TEXT, chapter INTEGER, verse INTEGER, content TEXT, created_at TEXT);
+         INSERT INTO notes (id, book, chapter, verse, content, created_at) VALUES (1, 'Psalms', 23, 2, 'green pastures', '2024-01-01');",
+    )
+    .unwrap();
+    drop(c);
+    f.paths.content_db = Some(legacy);
+    let rt = Runtime::new(f.paths.clone()).unwrap();
+    assert_eq!(
+        rt.user_db().notes("Psalms", 22, 2).unwrap()[0].content,
+        "green pastures"
+    );
+}
+
+#[test]
+fn default_greek_bible_resolves_per_book_and_old_session_is_normalised() {
+    let f = fixture();
+    std::fs::write(
+        f.dir.path().join("session.json"),
+        r#"{"passage":{"version":"NKJV","book":"John","chapter":3,"verse":null},"active_tab":"reader","inspector_open":false}"#,
+    )
+    .unwrap();
+    let mut rt = Runtime::new(f.paths.clone()).unwrap();
+    assert!(rt.run_until_idle(IDLE));
+    // NKJV is gone: the session falls back to the default Greek Bible.
+    assert_eq!(rt.state().passage.version, "greek-bible");
+    let Job::Ready(verses) = &rt.state().chapter else {
+        panic!("{:?}", rt.state().chapter)
+    };
+    assert!(
+        verses.iter().any(|v| v.text.contains("Οὕτως")),
+        "NT is Greek RP"
+    );
+
+    rt.dispatch(Action::Navigate {
+        passage: Passage::new("greek-bible", "Genesis", 1, None),
+    });
+    assert!(rt.run_until_idle(IDLE));
+    let Job::Ready(verses) = &rt.state().chapter else {
+        panic!("{:?}", rt.state().chapter)
+    };
+    // No Swete shard yet: the OT falls back to Brenton.
+    assert!(verses[0].text.contains("In the beginning God made"));
+}
+
+#[test]
+fn parallel_pane_loads_the_english_witness_beside_the_greek() {
+    let f = fixture();
+    let mut rt = john3_runtime(&f.paths);
+    rt.dispatch(Action::UpdateSettings {
+        patch: SettingsPatch {
+            primary_witness: Some("greek-bible".into()),
+            parallel: Some(true),
+            ..SettingsPatch::default()
+        },
+    });
+    rt.dispatch(Action::Navigate {
+        passage: Passage::new("greek-bible", "John", 3, None),
+    });
+    assert!(rt.run_until_idle(IDLE));
+    let Job::Ready(en) = &rt.state().parallel else {
+        panic!("{:?}", rt.state().parallel)
+    };
+    assert!(en.iter().any(|v| v.text.contains("For God so loved")));
+}
+
+#[test]
+fn study_uses_rp_tokens_and_lexicon_with_cc_by_sa_attribution() {
+    let f = fixture();
+    let mut rt = john3_runtime(&f.paths);
+    rt.dispatch(Action::SelectVerse { number: 16 });
+    rt.dispatch(Action::ToggleInspector);
+    assert!(rt.run_until_idle(IDLE));
+    let Job::Ready(study) = &rt.state().study else {
+        panic!("{:?}", rt.state().study)
+    };
+    assert_eq!(study.words[2].lemma, "ἀγαπάω");
+    assert_eq!(study.words[2].morph, "V-AAI-3S");
+    let lex = study.lexicon.as_ref().expect("lexicon of first word");
+    assert_eq!(lex.license, "CC-BY-SA");
+    assert!(lex.attribution.contains("Open Scriptures"));
 }

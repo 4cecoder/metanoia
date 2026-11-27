@@ -23,6 +23,7 @@ sha2 = { workspace = true }
 hex = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+unicode-normalization-alignments = "0.1"
 thiserror = { workspace = true }
 
 [dev-dependencies]

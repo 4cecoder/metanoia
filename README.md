@@ -27,6 +27,33 @@ Linux needs the usual windowing/audio dev packages: `libx11-dev libxcursor-dev l
 | `cargo mh app launch` then `cargo mh app click "Next chapter"` / `state passage` / `tree` / `screenshot x` / `repl` | drive the running app (agents and humans) |
 | `cargo mh zig` | legacy Zig code still to port |
 
+## Content shards (dev data)
+
+The app reads the volatility-split shards (`core.db`, `witness-<id>.db`, `index.db`,
+`lexicon-<id>.db`), not `data/bible.db`. The reader opens the **Greek Bible** (Greek LXX
+for the OT once `grc-swete` ships, Brenton until then, plus Robinson-Pierpont for the NT)
+in Orthodox order; English (Brenton OT, WEB NT) is the optional parallel pane.
+
+The desktop app finds shards in this order: `--content-dir DIR`, env `METANOIA_CONTENT_DIR`,
+`<app-support>/Metanoia/content`, then `rust/target/content`. To build the last one from
+the sources (eBible USFM zips, the RP2018 edition, OpenScriptures Strong's Greek), from `rust/`:
+
+```
+M="cargo run -q -p metanoia-content --"
+$M import-usfm-witness --usfm-dir <eng-web_usfm> --witness web --db target/corpus.db
+$M import-usfm-witness --usfm-dir <eng-Brenton_usfm> --witness brenton --db target/corpus.db
+$M import-rp --src <rp2018-2023> --db target/corpus.db
+$M shard --corpus target/corpus.db --out target/content
+$M import-lexicon --strongs-js <strongs-greek-dictionary.js> --out target/content
+$M reindex --shards target/content
+cargo run -p metanoia-desktop --bin metanoia -- --content-dir target/content
+```
+
+Tests never need these files: they build tiny shards with `metanoia_db::corpus::fixture`.
+Notes, highlights and bookmarks from an old NKJV-keyed `user.db` are moved to canonical LXX
+keys on first start (Psalm 23 becomes Psalm 22); pass `--legacy-db data/bible.db` once to
+import the user tables of the old single-file database the same way.
+
 ## Layout
 
 ```
