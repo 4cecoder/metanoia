@@ -241,8 +241,7 @@ crate = "metanoia-qwen"
 id = "W7.qwen-pipeline"
 title = "TTS + clone pipeline, streaming, metanoia-tts worker binary"
 wave = 7
-status = "active"
-owner = "Qwen E2E pipeline + tts worker (sonnet)"
+status = "done"
 deps = ["W6.qwen-codepred", "W6.qwen-speaker", "W7.qwen-codec", "W5.qwen-sampling"]
 crate = "metanoia-qwen"
 
@@ -618,3 +617,23 @@ id = "ANDROID.content-dir"
 title = "Kotlin bridge: NativeCore.nativeInit passes content dir (shards) instead of content.db; AssetPacks extracts layer packs (content-orthodox, lexicon) into files/content; update CoreState for witness ids/greek-bible"
 wave = 9
 status = "todo"
+
+[[task]]
+id = "QWEN.encoder-stream"
+title = "Codec encoder (WAV -> RVQ codes, == ref-codes.bin) for ICL from fresh clips + stateful streaming decoder (no re-decode per flush); first audio <= 2 frames"
+wave = 9
+status = "active"
+owner = "Qwen codec encoder + streaming dec (sonnet)"
+
+[[task]]
+id = "QWEN.speaker-exact"
+title = "Speaker encoder bit-exact vs oracle (2.2e-4 drift changes clone sampling) using the stage-dump method"
+wave = 9
+status = "todo"
+
+[[task]]
+id = "DESKTOP.voice-tab"
+title = "Desktop narration: Play/Pause/Stop via metanoia-tts worker process (split binary), cpal streaming playback, verse-follow highlighting, voice picker (narrator library + clones); AudioSink in runtime"
+wave = 9
+status = "todo"
+deps = ["W7.qwen-pipeline"]
