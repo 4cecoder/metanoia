@@ -832,7 +832,7 @@ fn extract_margins(g: &Group, page_w: i32, numerals_right: bool) -> BodyLine {
     let mut words = g.words.clone();
     let mut margins = Margins::default();
     let wf = page_w as f32;
-    let mut put = |m: MarginTok, text: &str, margins: &mut Margins| match m {
+    let put = |m: MarginTok, text: &str, margins: &mut Margins| match m {
         MarginTok::Verse(n) => margins.verse_numbers.push(n),
         MarginTok::UnknownVerse => margins.verse_numbers.push(0),
         MarginTok::Chapter(c) => margins.chapter_roman = Some(c),
@@ -1156,7 +1156,7 @@ fn boundary(
     if let Some(i) = toks
         .iter()
         .enumerate()
-        .position(|(i, t)| i > min_idx.max(0) && i > 0 && t.junk_prefix)
+        .position(|(i, t)| i > min_idx && i > 0 && t.junk_prefix)
     {
         return (i, Some("boundary-inferred-junk"));
     }
@@ -1355,7 +1355,12 @@ pub fn post_process(pages: &[OcrPage], opts: &PostOptions) -> PostOutput {
                 }
                 starts.remove(0);
                 verse = n;
-                let flag = if n == 1 && chapter_without_roman { chapter_without_roman = false; Some("chapter-inferred") } else { flag };
+                let flag = if n == 1 && chapter_without_roman {
+                    chapter_without_roman = false;
+                    Some("chapter-inferred")
+                } else {
+                    flag
+                };
                 b.open(chapter, n, flag);
                 if first_open {
                     first_open = false;

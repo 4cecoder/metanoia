@@ -3048,6 +3048,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "metanoia-tts-worker"
+version = "0.1.0"
+dependencies = [
+ "metanoia-qwen",
+ "metanoia-tts",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "metanoia-ui"
 version = "0.1.0"
 dependencies = [

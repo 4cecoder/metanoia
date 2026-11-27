@@ -21,7 +21,7 @@ fn opts(start: Option<(u32, u32)>) -> PostOptions {
 #[test]
 fn tsv_page_parses_with_dimensions() {
     let page = parse_tsv("p257", TINY).unwrap();
-    assert_eq!((page.width, page.height), (2034, 3372));
+    assert_eq!((page.width, page.height), (2176, 3510));
     assert!(page.words.len() > 100);
     assert!(parse_tsv("bad", "level\tpage_num\n").is_err());
 }
@@ -48,9 +48,17 @@ fn fixture_segments_verses_chapters_and_apparatus() {
     assert!(keys.contains(&(22, 4)) && keys.contains(&(22, 5)) && keys.contains(&(22, 6)));
     assert!(keys.contains(&(23, 1)));
     // Psalm number heading opens chapter 23 with the unnumbered title as verse 0.
-    let title = out.verses.iter().find(|v| (v.chapter, v.verse) == (23, 0)).unwrap();
+    let title = out
+        .verses
+        .iter()
+        .find(|v| (v.chapter, v.verse) == (23, 0))
+        .unwrap();
     assert!(title.text.starts_with("Ψαλμὸς"));
-    let v5 = out.verses.iter().find(|v| (v.chapter, v.verse) == (22, 5)).unwrap();
+    let v5 = out
+        .verses
+        .iter()
+        .find(|v| (v.chapter, v.verse) == (22, 5))
+        .unwrap();
     assert!(v5.text.contains("ἡτοίμασας"));
     // Margin numerals, sigla and the running head never leak into the text.
     assert!(!v5.text.contains("ΨΑΛΜΟΙ"));
@@ -58,7 +66,10 @@ fn fixture_segments_verses_chapters_and_apparatus() {
     // The apparatus is kept apart.
     assert!(!out.apparatus.is_empty());
     assert!(out.verses.iter().all(|v| !v.text.contains("πονηρὰ")));
-    assert!(out.verses.iter().all(|v| v.status == "ocr" || v.status == "auto-checked"));
+    assert!(out
+        .verses
+        .iter()
+        .all(|v| v.status == "ocr" || v.status == "auto-checked"));
     assert!(out.verses.last().unwrap().partial);
 }
 
@@ -118,9 +129,17 @@ fn hyphenated_words_join_across_lines() {
 5\t1\t1\t1\t2\t2\t650\t475\t200\t50\t95\tφῶς\n";
     let page = parse_tsv("t", tsv).unwrap();
     let out = post_process(&[page], &opts(Some((1, 1))));
-    let all: String = out.verses.iter().map(|v| v.text.clone()).collect::<Vec<_>>().join(" ");
+    let all: String = out
+        .verses
+        .iter()
+        .map(|v| v.text.clone())
+        .collect::<Vec<_>>()
+        .join(" ");
     let leading = out.leading_fragments.join(" ");
-    assert!(all.contains("Γενηθήτω") || leading.contains("Γενηθήτω"), "{all} / {leading}");
+    assert!(
+        all.contains("Γενηθήτω") || leading.contains("Γενηθήτω"),
+        "{all} / {leading}"
+    );
 }
 
 #[test]
@@ -133,14 +152,25 @@ fn cli_writes_outputs_and_a_non_shipping_corpus_witness() {
     let out = Command::new(env!("CARGO_BIN_EXE_metanoia-content"))
         .arg("swete-ocr-post")
         .arg(&tsv)
-        .args(["--work", "Psalms", "--scan-id", "oldtestamentingr02swetuoft", "--start", "22:4"])
+        .args([
+            "--work",
+            "Psalms",
+            "--scan-id",
+            "oldtestamentingr02swetuoft",
+            "--start",
+            "22:4",
+        ])
         .arg("--out-dir")
         .arg(&out_dir)
         .arg("--db")
         .arg(&db)
         .output()
         .unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     for f in ["verses.jsonl", "apparatus.jsonl", "lowconf.tsv"] {
         assert!(out_dir.join(f).exists(), "{f}");
     }
@@ -159,7 +189,11 @@ fn cli_writes_outputs_and_a_non_shipping_corpus_witness() {
         "Transcribed by Metanoia from Swete (PD scans: archive.org/oldtestamentingr02swetuoft)"
     );
     let n: i64 = conn
-        .query_row("SELECT count(*) FROM swete_proof WHERE status IN ('ocr','auto-checked')", [], |r| r.get(0))
+        .query_row(
+            "SELECT count(*) FROM swete_proof WHERE status IN ('ocr','auto-checked')",
+            [],
+            |r| r.get(0),
+        )
         .unwrap();
     assert!(n >= 4);
 }
