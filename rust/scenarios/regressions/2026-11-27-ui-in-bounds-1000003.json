@@ -1,0 +1,28 @@
+{
+  "name": "regressions_ui_in_bounds_1000003",
+  "qa": {
+    "detail": "`Toggle inspector` at [1178.125,26,105.8125,28] is outside the 1280x800 window",
+    "episode": "ep000",
+    "invariant": "ui-in-bounds",
+    "reproduced": true,
+    "seed": 1000003
+  },
+  "step_delay_ms": 150,
+  "steps": [
+    {
+      "dispatch": {
+        "patch": {
+          "primary_witness": "eng-web"
+        },
+        "type": "update_settings"
+      }
+    },
+    {
+      "screenshot": "violation"
+    }
+  ],
+  "window": [
+    1280,
+    800
+  ]
+}

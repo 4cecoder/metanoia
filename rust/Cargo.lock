@@ -2922,6 +2922,7 @@ dependencies = [
  "clap",
  "glob",
  "metanoia-protocol",
+ "metanoia-state",
  "owo-colors",
  "serde",
  "serde_json",

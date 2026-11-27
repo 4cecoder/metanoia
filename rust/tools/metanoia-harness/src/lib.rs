@@ -10,6 +10,7 @@ pub mod deps;
 pub mod doctor;
 pub mod loc;
 pub mod parity;
+pub mod qa;
 pub mod scenario;
 pub mod status;
 pub mod tasks;

@@ -1,0 +1,381 @@
+{
+  "name": "regressions_no_failed_jobs_1000004",
+  "qa": {
+    "detail": "job `parallel` failed: \"no verses for Jonah 4 in grc-rp2018\"",
+    "episode": "ep001",
+    "invariant": "no-failed-jobs",
+    "reproduced": false,
+    "seed": 1000004
+  },
+  "step_delay_ms": 150,
+  "steps": [
+    {
+      "dispatch": {
+        "query": "\"unterminated",
+        "type": "set_search_query"
+      }
+    },
+    {
+      "dispatch": {
+        "type": "submit_search"
+      }
+    },
+    {
+      "click": {
+        "label": "Library"
+      }
+    },
+    {
+      "dispatch": {
+        "patch": {
+          "theme_mode": "🙂"
+        },
+        "type": "update_settings"
+      }
+    },
+    {
+      "click": {
+        "label": "Previous chapter"
+      }
+    },
+    {
+      "click": {
+        "label": "Previous chapter"
+      }
+    },
+    {
+      "click": {
+        "label": "Previous chapter"
+      }
+    },
+    {
+      "click": {
+        "label": "Previous chapter"
+      }
+    },
+    {
+      "click": {
+        "label": "Previous chapter"
+      }
+    },
+    {
+      "click": {
+        "label": "Previous chapter"
+      }
+    },
+    {
+      "click": {
+        "label": "Previous chapter"
+      }
+    },
+    {
+      "dispatch": {
+        "panel": "lexicon",
+        "type": "toggle_panel"
+      }
+    },
+    {
+      "dispatch": {
+        "type": "tts_stop"
+      }
+    },
+    {
+      "dispatch": {
+        "query": "OR",
+        "type": "set_search_query"
+      }
+    },
+    {
+      "dispatch": {
+        "type": "submit_search"
+      }
+    },
+    {
+      "dispatch": {
+        "type": "clear_search"
+      }
+    },
+    {
+      "dispatch": {
+        "number": 27,
+        "type": "select_verse"
+      }
+    },
+    {
+      "dispatch": {
+        "type": "clear_selection"
+      }
+    },
+    {
+      "dispatch": {
+        "passage": {
+          "book": "John",
+          "chapter": 4,
+          "verse": null,
+          "version": "grc-rp2018"
+        },
+        "type": "navigate"
+      }
+    },
+    {
+      "dispatch": {
+        "number": 3,
+        "type": "select_verse"
+      }
+    },
+    {
+      "dispatch": {
+        "text": "qa-marker-255261867",
+        "type": "save_note"
+      }
+    },
+    {
+      "dispatch": {
+        "passage": {
+          "book": "2Maccabees",
+          "chapter": 6,
+          "verse": null,
+          "version": "eng-lxxe"
+        },
+        "type": "navigate"
+      }
+    },
+    {
+      "dispatch": {
+        "query": "\u0000",
+        "type": "set_search_query"
+      }
+    },
+    {
+      "dispatch": {
+        "type": "submit_search"
+      }
+    },
+    {
+      "dispatch": {
+        "panel": "interlinear",
+        "type": "toggle_panel"
+      }
+    },
+    {
+      "type": {
+        "label": "Go to",
+        "text": ""
+      }
+    },
+    {
+      "dispatch": {
+        "patch": {
+          "parallel_witness": "grc-rp2018"
+        },
+        "type": "update_settings"
+      }
+    },
+    {
+      "dispatch": {
+        "query": " ",
+        "type": "set_search_query"
+      }
+    },
+    {
+      "dispatch": {
+        "type": "submit_search"
+      }
+    },
+    {
+      "dispatch": {
+        "passage": {
+          "book": "Colossians",
+          "chapter": 4,
+          "verse": null,
+          "version": "greek-bible"
+        },
+        "type": "navigate"
+      }
+    },
+    {
+      "dispatch": {
+        "number": 21,
+        "type": "select_verse"
+      }
+    },
+    {
+      "dispatch": {
+        "text": "qa-marker-918382841",
+        "type": "save_note"
+      }
+    },
+    {
+      "type": {
+        "label": "Go to",
+        "text": "ΓΕΝΕΣΙΣ 1"
+      }
+    },
+    {
+      "dispatch": {
+        "passage": {
+          "book": "Daniel",
+          "chapter": 12,
+          "verse": 35,
+          "version": "eng-lxxe"
+        },
+        "type": "navigate"
+      }
+    },
+    {
+      "dispatch": {
+        "number": 13,
+        "type": "select_verse"
+      }
+    },
+    {
+      "dispatch": {
+        "type": "clear_selection"
+      }
+    },
+    {
+      "dispatch": {
+        "number": 38,
+        "type": "select_verse"
+      }
+    },
+    {
+      "dispatch": {
+        "delta": -1,
+        "type": "move_verse"
+      }
+    },
+    {
+      "dispatch": {
+        "query": "\"unterminated",
+        "type": "set_search_query"
+      }
+    },
+    {
+      "dispatch": {
+        "type": "submit_search"
+      }
+    },
+    {
+      "dispatch": {
+        "number": 21,
+        "type": "select_verse"
+      }
+    },
+    {
+      "dispatch": {
+        "type": "toggle_bookmark"
+      }
+    },
+    {
+      "dispatch": {
+        "type": "prefetch_neighbours"
+      }
+    },
+    {
+      "dispatch": {
+        "type": "tts_play"
+      }
+    },
+    {
+      "dispatch": {
+        "number": 39,
+        "type": "select_verse"
+      }
+    },
+    {
+      "dispatch": {
+        "color": "yellow",
+        "type": "highlight_verse"
+      }
+    },
+    {
+      "dispatch": {
+        "query": "שלום עולם",
+        "type": "set_search_query"
+      }
+    },
+    {
+      "dispatch": {
+        "type": "submit_search"
+      }
+    },
+    {
+      "dispatch": {
+        "type": "clear_search"
+      }
+    },
+    {
+      "dispatch": {
+        "patch": {
+          "primary_witness": "grc-rp2018"
+        },
+        "type": "update_settings"
+      }
+    },
+    {
+      "dispatch": {
+        "query": "\u0000",
+        "type": "set_search_query"
+      }
+    },
+    {
+      "dispatch": {
+        "type": "submit_search"
+      }
+    },
+    {
+      "dispatch": {
+        "type": "clear_search"
+      }
+    },
+    {
+      "dispatch": {
+        "passage": {
+          "book": "Jonah",
+          "chapter": 4,
+          "verse": null,
+          "version": "greek-bible"
+        },
+        "type": "navigate"
+      }
+    },
+    {
+      "dispatch": {
+        "type": "toggle_inspector"
+      }
+    },
+    {
+      "type": {
+        "label": "Go to",
+        "text": "::::"
+      }
+    },
+    {
+      "dispatch": {
+        "query": "שלום עולם",
+        "type": "set_search_query"
+      }
+    },
+    {
+      "dispatch": {
+        "type": "submit_search"
+      }
+    },
+    {
+      "dispatch": {
+        "patch": {
+          "parallel": true
+        },
+        "type": "update_settings"
+      }
+    },
+    {
+      "screenshot": "violation"
+    }
+  ],
+  "window": [
+    1280,
+    800
+  ]
+}

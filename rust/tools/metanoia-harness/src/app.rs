@@ -353,6 +353,12 @@ pub struct LaunchOpts {
     pub window: Option<String>,
     pub screens: Option<PathBuf>,
     pub socket: Option<PathBuf>,
+    /// `--data-dir` for the app (user.db, settings). Default: the app's own data dir.
+    pub data_dir: Option<PathBuf>,
+    /// `--content-dir` for the app (shard databases). Default: the app's own search.
+    pub content_dir: Option<PathBuf>,
+    /// Where the app's stdout and stderr go. Default: `target/mh/app.log`.
+    pub log: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -382,7 +388,7 @@ pub fn launch(rust_root: &Path, opts: &LaunchOpts) -> Result<LaunchInfo> {
         .socket
         .clone()
         .unwrap_or_else(|| rust_root.join(DEFAULT_SOCKET));
-    let log_path = rust_root.join(APP_LOG);
+    let log_path = opts.log.clone().unwrap_or_else(|| rust_root.join(APP_LOG));
     let io_err = |path: &Path| {
         let path = path.to_path_buf();
         move |source| HarnessError::Io { path, source }
@@ -400,6 +406,12 @@ pub fn launch(rust_root: &Path, opts: &LaunchOpts) -> Result<LaunchInfo> {
     }
     if let Some(screens) = &opts.screens {
         cmd.arg("--screens").arg(screens);
+    }
+    if let Some(data) = &opts.data_dir {
+        cmd.arg("--data-dir").arg(data);
+    }
+    if let Some(content) = &opts.content_dir {
+        cmd.arg("--content-dir").arg(content);
     }
     cmd.stdin(Stdio::null())
         .stdout(Stdio::from(log))

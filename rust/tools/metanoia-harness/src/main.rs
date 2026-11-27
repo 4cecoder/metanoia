@@ -80,6 +80,24 @@ enum Command {
     Doctor,
     /// Active ledger tasks with owners, plus running cargo, rustc and metanoia processes.
     Agents,
+    /// Adversarial headed QA: seeded sequences, invariant checks, shrunk regressions.
+    Qa {
+        /// Time budget in minutes.
+        #[arg(long, default_value_t = 3)]
+        minutes: u64,
+        /// Generator seed (default: the current unix time; printed so runs can be repeated).
+        #[arg(long)]
+        seed: Option<u64>,
+        /// Requested for locked screens. Not implemented: the run stays headed and the report says so.
+        #[arg(long)]
+        headless_fallback: bool,
+        /// Desktop app binary (default target/debug/metanoia).
+        #[arg(long)]
+        app: Option<PathBuf>,
+        /// Shard directory with witness-*.db files (default: $METANOIA_CONTENT_DIR).
+        #[arg(long)]
+        content_dir: Option<PathBuf>,
+    },
     /// test, then ui (skipped if the app is not built), then status.
     All {
         /// Desktop app binary (default target/debug/metanoia-desktop).
@@ -132,6 +150,20 @@ fn run() -> Result<bool> {
             }
         }
         Command::App { args } => cmd_app(&rust_root, &args),
+        Command::Qa {
+            minutes,
+            seed,
+            headless_fallback,
+            app,
+            content_dir,
+        } => cmd_qa(
+            &rust_root,
+            minutes,
+            seed,
+            headless_fallback,
+            app,
+            content_dir,
+        ),
         Command::Zig => {
             cmd_zig(&rust_root)?;
             Ok(true)
@@ -624,6 +656,71 @@ fn print_totals(ok: usize, failed: usize) {
     }
 }
 
+fn cmd_qa(
+    rust_root: &Path,
+    minutes: u64,
+    seed: Option<u64>,
+    headless_fallback: bool,
+    app: Option<PathBuf>,
+    content_dir: Option<PathBuf>,
+) -> Result<bool> {
+    use metanoia_harness::qa::gen::Corpus;
+    use metanoia_harness::qa::run::{self as qa_run, QaConfig, EPISODE_LEN, SHRINK_TRIES};
+    let seed = seed.unwrap_or_else(qa_run::now_unix);
+    let app = app.unwrap_or_else(|| rust_root.join(DEFAULT_APP));
+    if !app.is_file() {
+        return Err(HarnessError::Other(format!(
+            "desktop app not found at {} (build it or pass --app)",
+            app.display()
+        )));
+    }
+    let content_dir = content_dir
+        .or_else(|| std::env::var_os("METANOIA_CONTENT_DIR").map(PathBuf::from))
+        .ok_or_else(|| {
+            HarnessError::Other("pass --content-dir DIR (folder with witness-*.db shards)".into())
+        })?;
+    let corpus = Corpus::load(&content_dir).map_err(HarnessError::Other)?;
+    let run_id = qa_run::new_run_id(seed);
+    let run_dir = qa_run::run_dir(rust_root, &run_id);
+    let cfg = QaConfig {
+        rust_root: rust_root.to_path_buf(),
+        app,
+        content_dir,
+        run_dir: run_dir.clone(),
+        scenarios_dir: rust_root.join("scenarios/regressions"),
+        corpus,
+        episode_len: EPISODE_LEN,
+        shrink_tries: SHRINK_TRIES,
+    };
+    println!(
+        "{} seed {seed}, {minutes} min, output {}",
+        "mh qa".bold(),
+        run_dir.display()
+    );
+    if headless_fallback {
+        println!(
+            "{} --headless-fallback is not implemented (egui_kittest needs desktop internals); running headed",
+            "warning:".yellow().bold()
+        );
+    }
+    let mut progress = |line: String| println!("  {line}");
+    let report = qa_run::run_qa(&cfg, &run_id, minutes, seed, &mut progress)?;
+    metanoia_harness::qa::report::write_report(&run_dir, &report)?;
+    let line = format!(
+        "{} episode(s), {} step(s), {} violation(s)",
+        report.episodes,
+        report.steps,
+        report.violations.len()
+    );
+    if report.violations.is_empty() {
+        println!("{}", line.green().bold());
+    } else {
+        println!("{}", line.red().bold());
+    }
+    println!("report: {}", run_dir.join("report.md").display());
+    Ok(report.violations.is_empty())
+}
+
 fn cmd_app(rust_root: &Path, args: &AppArgs) -> Result<bool> {
     match &args.cmd {
         AppCmd::Launch {
@@ -640,6 +737,7 @@ fn cmd_app(rust_root: &Path, args: &AppArgs) -> Result<bool> {
                     window: window.clone(),
                     screens: screens.clone(),
                     socket: args.socket.clone(),
+                    ..LaunchOpts::default()
                 },
             )?;
             println!(
