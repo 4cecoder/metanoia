@@ -209,7 +209,8 @@ accept = "mh qa --headed --minutes 5 produces report + regressions/"
 id = "W6.qwen-talker"
 title = "KV cache + talker forward + decode; teacher-forced parity (>=98% code agreement)"
 wave = 6
-status = "done"
+status = "active"
+owner = "Qwen talker exactness bisect (sonnet)"
 deps = ["W4.qwen-bpe", "W4.qwen-oracle"]
 crate = "metanoia-qwen"
 
@@ -217,8 +218,7 @@ crate = "metanoia-qwen"
 id = "W6.qwen-codepred"
 title = "Code predictor MTP head"
 wave = 6
-status = "active"
-owner = "Qwen code predictor parity debug (sonnet)"
+status = "done"
 deps = ["W6.qwen-talker"]
 crate = "metanoia-qwen"
 
@@ -234,8 +234,7 @@ crate = "metanoia-qwen"
 id = "W7.qwen-codec"
 title = "Codec encode (SEANet+transformer+RVQ) and decode (RVQ+transformer+ConvNeXt+transconv+DAC)"
 wave = 7
-status = "active"
-owner = "Qwen streaming codec decoder (sonnet)"
+status = "done"
 deps = ["W4.qwen-oracle"]
 crate = "metanoia-qwen"
 
@@ -243,7 +242,8 @@ crate = "metanoia-qwen"
 id = "W7.qwen-pipeline"
 title = "TTS + clone pipeline, streaming, metanoia-tts worker binary"
 wave = 7
-status = "todo"
+status = "active"
+owner = "Qwen E2E pipeline + tts worker (sonnet)"
 deps = ["W6.qwen-codepred", "W6.qwen-speaker", "W7.qwen-codec", "W5.qwen-sampling"]
 crate = "metanoia-qwen"
 
@@ -542,8 +542,7 @@ note = "deferred until BASELINE ships (founder 2026-11-26)"
 id = "APP.v2-corpus"
 title = "App on shards: metanoia-db reads ShardSet (witness registry, parallel witnesses, canonical LXX keys), defaults Orthodox/LXXE+WEB+RP, NKJV/MT removed from UI, user-data key migration NKJV->LXX, search via index.db with Greek folding; desktop version picker = witness picker"
 wave = 8
-status = "active"
-owner = "APP v2 corpus switch"
+status = "done"
 
 [[task]]
 id = "PERF3.pack-size"
@@ -571,7 +570,8 @@ deps = ["APP.v2-corpus"]
 id = "READER.nav"
 title = "Smooth navigation: continuous scroll across chapters/books, quick-jump box (Gen 1, Jn 3:16, Greek abbreviations), book-grid popover, cmd-up/down books, position kept across Greek/English pane toggle; < 16 ms hops"
 wave = 8
-status = "todo"
+status = "active"
+owner = "READER smooth navigation"
 deps = ["APP.v2-corpus"]
 
 [[task]]
@@ -611,5 +611,11 @@ deps = ["ASR1.engine", "VOICE.capture"]
 [[task]]
 id = "XPLAT.parity"
 title = "Cross-platform parity: Mac is the local bench; same scenarios + state-snapshot equality on macOS, Linux (CI + beasty headed), Windows (CI), Android (mh app --target android); engine determinism tests (TTS codes, speaker embedding, ASR transcript, search hits) identical across platforms; CI matrix adds windows-latest; packaging .app/DMG, MSI, AppImage"
+wave = 9
+status = "todo"
+
+[[task]]
+id = "ANDROID.content-dir"
+title = "Kotlin bridge: NativeCore.nativeInit passes content dir (shards) instead of content.db; AssetPacks extracts layer packs (content-orthodox, lexicon) into files/content; update CoreState for witness ids/greek-bible"
 wave = 9
 status = "todo"
