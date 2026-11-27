@@ -24,6 +24,9 @@ use crate::gguf::GgufFile;
 use crate::nn::{f16_to_f32, f32_to_f16, ggml_expf, Linear};
 use crate::{Error, Result};
 
+mod stream;
+pub use stream::DecoderStream;
+
 /// Samples per code frame (12.5 Hz frames at 24 kHz).
 pub const HOP_LENGTH: usize = 1920;
 /// Output sample rate in Hz.
@@ -51,7 +54,7 @@ const DAC_CHANNELS: [usize; 5] = [1536, 768, 384, 192, 96];
 const DAC_DILATIONS: [usize; 3] = [1, 3, 9];
 
 /// Time-first activations `[t, c]` stored row-major.
-type Frames = Vec<f32>;
+pub(super) type Frames = Vec<f32>;
 
 /// Checks that `len` holds a `[t, c]` activation.
 fn dims_check(len: usize, t: usize, c: usize) -> Result<()> {
@@ -84,7 +87,7 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
 
 /// Loads a linear weight as a 2-D `[out, in]` matrix. The 1x1 conv projections are stored with a
 /// singleton kernel axis; it is dropped and the weight kept in F32 storage then.
-fn load_linear_2d(gguf: &GgufFile, name: &str) -> Result<Linear> {
+pub(super) fn load_linear_2d(gguf: &GgufFile, name: &str) -> Result<Linear> {
     let q = gguf.load_qtensor(name, &Device::Cpu)?;
     let dims = q.shape().dims().to_vec();
     match dims.as_slice() {
@@ -101,7 +104,7 @@ fn load_linear_2d(gguf: &GgufFile, name: &str) -> Result<Linear> {
 }
 
 /// Loads a tensor as f32 and checks its element count.
-fn f32_tensor(gguf: &GgufFile, name: &str, len: usize) -> Result<Vec<f32>> {
+pub(super) fn f32_tensor(gguf: &GgufFile, name: &str, len: usize) -> Result<Vec<f32>> {
     let t = gguf
         .load_qtensor(name, &Device::Cpu)?
         .dequantize(&Device::Cpu)?;
@@ -116,7 +119,7 @@ fn f32_tensor(gguf: &GgufFile, name: &str, len: usize) -> Result<Vec<f32>> {
 }
 
 /// `y = x W^T` for a `[t, in]` activation through a [`Linear`] (bias handled by the caller).
-fn linear(l: &Linear, x: &[f32], t: usize) -> Result<Frames> {
+pub(super) fn linear(l: &Linear, x: &[f32], t: usize) -> Result<Frames> {
     if t == 0 || x.len() % t != 0 {
         return Err(Error::Config(format!(
             "linear input of length {} is not [{t}, _]",
@@ -129,7 +132,7 @@ fn linear(l: &Linear, x: &[f32], t: usize) -> Result<Frames> {
 }
 
 /// Adds a per-channel bias to `[t, c]` activations in place.
-fn add_bias(x: &mut [f32], c: usize, bias: &[f32]) {
+pub(super) fn add_bias(x: &mut [f32], c: usize, bias: &[f32]) {
     for row in x.chunks_exact_mut(c) {
         for (v, b) in row.iter_mut().zip(bias) {
             *v += b;
@@ -151,7 +154,7 @@ fn rms_norm_rows(x: &[f32], c: usize, gain: &[f32], eps: f32) -> Frames {
 }
 
 /// LayerNorm over the channel axis of `[t, c]` with affine gain and bias (`ggml_norm` + mul + add).
-fn layer_norm_rows(x: &[f32], c: usize, gain: &[f32], bias: &[f32], eps: f32) -> Frames {
+pub(super) fn layer_norm_rows(x: &[f32], c: usize, gain: &[f32], bias: &[f32], eps: f32) -> Frames {
     let mut out = Vec::with_capacity(x.len());
     for row in x.chunks_exact(c) {
         let mean = (row.iter().map(|v| f64::from(*v)).sum::<f64>() / c as f64) as f32;
@@ -175,7 +178,7 @@ fn layer_norm_rows(x: &[f32], c: usize, gain: &[f32], bias: &[f32], eps: f32) ->
 
 /// Rounds an f32 to the nearest f16 (ties to even) and back, as the hardware `__fp16` cast.
 #[inline]
-fn round_f16(x: f32) -> f32 {
+pub(super) fn round_f16(x: f32) -> f32 {
     f16_to_f32(f32_to_f16(x))
 }
 
@@ -328,19 +331,19 @@ pub fn snake(x: &[f32], c: usize, a: &[f32], inv_b: &[f32]) -> Result<Frames> {
 const ROW_CHUNK: usize = 4096;
 
 /// Rounds every element to f16 precision (ggml's `im2col` writes F16 activations).
-fn round_f16_vec(x: &[f32]) -> Vec<f32> {
+pub(super) fn round_f16_vec(x: &[f32]) -> Vec<f32> {
     x.par_iter().map(|v| round_f16(*v)).collect()
 }
 
 /// `a [m, k] x w^T` with `w` stored `[n, k]`; returns `[m, n]` row-major (candle gemm, threaded).
-fn matmul_nt(a: Vec<f32>, m: usize, k: usize, w: &Tensor) -> Result<Frames> {
+pub(super) fn matmul_nt(a: Vec<f32>, m: usize, k: usize, w: &Tensor) -> Result<Frames> {
     let at = Tensor::from_vec(a, (m, k), &Device::Cpu)?;
     let y = at.matmul(&w.t()?)?;
     Ok(y.flatten_all()?.to_vec1::<f32>()?)
 }
 
 /// Adds a per-channel bias in parallel.
-fn add_bias_par(x: &mut [f32], c: usize, bias: &[f32]) {
+pub(super) fn add_bias_par(x: &mut [f32], c: usize, bias: &[f32]) {
     let rows = (8192 / c).max(1);
     x.par_chunks_mut(c * rows)
         .for_each(|blk| add_bias(blk, c, bias));
@@ -696,7 +699,7 @@ struct Transformer {
 /// NEOX rotary embedding applied in place to `[t, heads * head_dim]`, position = frame index.
 /// Same arithmetic as ggml `rope_cache_init` + `rotate_pairs`: the angle of pair `i` is the
 /// running f32 product `pos * theta_scale^i`, `cosf`/`sinf` of it, fused rotation.
-fn rope_neox(x: &mut [f32], t: usize, heads: usize, head_dim: usize, theta: f32) {
+pub(super) fn rope_neox(x: &mut [f32], t: usize, heads: usize, head_dim: usize, theta: f32) {
     let half = head_dim / 2;
     let d = heads * head_dim;
     let theta_scale = theta.powf(-2.0 / head_dim as f32);
@@ -726,7 +729,7 @@ fn rope_neox(x: &mut [f32], t: usize, heads: usize, head_dim: usize, theta: f32)
 /// sum is `mul_mat(V^T, softmax)` over all `t` keys, each a `ggml_vec_dot_f32`. The softmax
 /// follows `ggml_soft_max_ext`
 /// (`ggml_v_expf`, four-wide chunked f64 sum, multiply by the reciprocal).
-fn attention(
+pub(super) fn attention(
     q: &[f32],
     k: &[f32],
     v: &[f32],

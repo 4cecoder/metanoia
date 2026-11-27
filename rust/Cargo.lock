@@ -2972,6 +2972,7 @@ name = "metanoia-qwen"
 version = "0.1.0"
 dependencies = [
  "candle-core",
+ "libm",
  "memmap2",
  "rayon",
  "serde",

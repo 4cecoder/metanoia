@@ -12,23 +12,28 @@
 //! - [`Voice::Clone`] without `ref_text` (or with no reference codes, see below):
 //!   x-vector-only clone. The speaker x-vector fills the speaker slot of the plain prefill.
 //!
-//! The codec *encoder* (`codec::encode`) is not ported yet, so ICL needs the reference codes
-//! from the caller ([`Voice::Clone::ref_codes`]). When `ref_text` is set but no codes are
-//! given, the call degrades to x-vector-only and reports [`Mode::XVector`] in [`Stats::mode`].
+//! The codec encoder (`codec::encode`) turns the reference clip into codes itself when the
+//! caller gives none ([`Voice::Clone::ref_codes`] stays as an override), so any recorded or
+//! imported clip with a transcript runs in ICL mode. Without `ref_text` the call is
+//! x-vector-only ([`Mode::XVector`]).
 //!
-//! Reference voices are cached per `(wav, transcript)`: the x-vector and tokenized
-//! transcript are computed once.
+//! Reference voices are cached per `(wav, transcript)`: the x-vector, tokenized transcript,
+//! encoded codes and the codec decoder state primed with the reference tail are computed once.
+//!
+//! Audio is decoded by a stateful streaming decoder ([`DecoderStream`]): each new frame costs
+//! one incremental step, so the first chunk can leave after two frames.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use candle_core::{Device, Tensor};
 
 use crate::audio::read_mono;
 use crate::code_predictor::{CodePredictor, CodePredictorWeights, ACOUSTIC_GROUPS};
-use crate::codec::decode::{CodecDecoder, HOP_LENGTH, SAMPLE_RATE};
+use crate::codec::decode::{CodecDecoder, DecoderStream, SAMPLE_RATE};
+use crate::codec::encode::{CodecEncoder, Precision};
 use crate::generate::{c0_subseq, next_input_embedding, OverlayCtx, FRAME_CODES, SUPPRESS_TAIL};
 use crate::kv_cache::KvCache;
 use crate::prompt::{
@@ -81,7 +86,7 @@ pub enum Voice {
         ref_wav: PathBuf,
         /// Transcript of the reference. `None` selects x-vector-only cloning.
         ref_text: Option<String>,
-        /// Reference codec frames (needed for ICL until the codec encoder is ported).
+        /// Reference codec frames; `None` encodes them from `ref_wav` (cached per voice).
         ref_codes: Option<Vec<Frame>>,
         /// Precomputed speaker x-vector (the C++ `ref_spk_emb`); skips reading the wav.
         ref_speaker: Option<Vec<f32>>,
@@ -105,10 +110,10 @@ pub struct SynthParams {
     /// Frames before the first audio chunk is decoded and emitted.
     pub first_chunk_frames: usize,
     /// Frames in the second chunk; each later chunk doubles up to `max_chunk_frames`
-    /// (every flush re-decodes the left context, so larger chunks amortize it).
+    /// (the decoder is stateful, so chunk size only trades call overhead for latency).
     pub chunk_frames: usize,
     pub max_chunk_frames: usize,
-    /// Decoder left context in frames; `None` uses `2 * sliding_window`.
+    /// Decoder priming context in frames (ICL reference tail); `None` uses `2 * sliding_window`.
     pub left_context: Option<usize>,
 }
 
@@ -125,9 +130,9 @@ impl Default for SynthParams {
             sub_top_p: 1.0,
             max_new: 1500,
             language: "auto".into(),
-            first_chunk_frames: 4,
-            chunk_frames: 8,
-            max_chunk_frames: 64,
+            first_chunk_frames: 2,
+            chunk_frames: 4,
+            max_chunk_frames: 16,
             left_context: None,
         }
     }
@@ -159,8 +164,12 @@ pub struct Stats {
     pub chunks: usize,
     /// Every generated frame, for parity checks.
     pub codes: Vec<Frame>,
-    /// Reference preparation (x-vector), zero on a cache hit.
+    /// Reference preparation (x-vector, codec encode, decoder priming), zero on a cache hit.
     pub ref_ms: f64,
+    /// Of `ref_ms`: encoding the reference clip to codes (zero when cached or supplied).
+    pub encode_ms: f64,
+    /// Of `ref_ms`: priming the streaming decoder with the reference tail (zero when cached).
+    pub prime_ms: f64,
     pub prefill_ms: f64,
     /// Talker decode steps plus logits sampling.
     pub talker_ms: f64,
@@ -194,6 +203,10 @@ struct RefVoice {
     /// Group-major `[16, frames]`.
     codes: Option<(Vec<u32>, usize)>,
     frames: Vec<Frame>,
+    /// Streaming decoder state after the reference tail: `(priming frames, state)`.
+    primed: Mutex<Option<(usize, DecoderStream)>>,
+    /// Milliseconds the codec encoder took when this entry was built.
+    encode_ms: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -210,6 +223,9 @@ pub struct QwenTts {
     talker: Talker,
     predictor: CodePredictor,
     codec: CodecDecoder,
+    codec_gguf: GgufFile,
+    encoder: Option<CodecEncoder>,
+    encode_precision: Precision,
     tok: Tokenizer,
     speaker: Option<SpeakerEncoder>,
     codec_specials: CodecSpecials,
@@ -269,6 +285,9 @@ impl QwenTts {
             talker,
             predictor,
             codec,
+            codec_gguf,
+            encoder: None,
+            encode_precision: Precision::default(),
             tok,
             speaker,
             codec_specials,
@@ -282,6 +301,16 @@ impl QwenTts {
     /// Whether the model pack carries a speaker encoder (needed for clones).
     pub fn has_speaker_encoder(&self) -> bool {
         self.speaker.is_some()
+    }
+
+    /// Sets the convolution arithmetic of the codec encoder (drops a loaded encoder and the
+    /// cached references).
+    pub fn set_encode_precision(&mut self, p: Precision) {
+        if p != self.encode_precision {
+            self.encode_precision = p;
+            self.encoder = None;
+            self.refs.clear();
+        }
     }
 
     /// Drops every cached reference voice.
@@ -338,7 +367,25 @@ impl QwenTts {
             Some(t) => Some(ref_prompt_ids(&self.tok, t)?),
             None => None,
         };
-        let frames = ref_codes.clone().unwrap_or_default();
+        let mut encode_ms = 0.0;
+        let frames = match ref_codes {
+            Some(c) => c.clone(),
+            // ICL needs the reference frames: encode the clip (lazy-loads the encoder).
+            None if text.is_some() => {
+                let t_enc = Instant::now();
+                if self.encoder.is_none() {
+                    self.encoder = Some(CodecEncoder::load(&self.codec_gguf, self.encode_precision)?);
+                }
+                let audio = read_mono(ref_wav, SAMPLE_RATE)?;
+                let enc = self.encoder.as_ref().ok_or_else(|| {
+                    Error::Config("codec encoder failed to load".into())
+                })?;
+                let frames = enc.encode(&audio)?;
+                encode_ms = ms(t_enc);
+                frames
+            }
+            None => Vec::new(),
+        };
         let codes = if frames.is_empty() {
             None
         } else {
@@ -356,6 +403,8 @@ impl QwenTts {
             wrapped_ids,
             codes,
             frames,
+            primed: Mutex::new(None),
+            encode_ms,
         });
         self.refs.insert(key, Arc::clone(&r));
         Ok(Some((r, false)))
@@ -513,7 +562,33 @@ impl QwenTts {
         let sliding = self.codec.config().sliding_window as usize;
         let left_ctx = params.left_context.unwrap_or(2 * sliding);
         let seed_n = ref_tail.len().min(left_ctx);
-        let mut stream = StreamDecoder::new(&ref_tail[ref_tail.len() - seed_n..], left_ctx);
+        let t_prime = Instant::now();
+        let mut stream = self.codec.new_stream();
+        let mut primed_fresh = false;
+        if let Some((r, _)) = &reference {
+            if seed_n > 0 {
+                let mut slot = r
+                    .primed
+                    .lock()
+                    .map_err(|_| Error::Config("primed-state lock poisoned".into()))?;
+                match slot.as_ref() {
+                    Some((n, st)) if *n == seed_n => stream = st.clone(),
+                    _ => {
+                        self.codec
+                            .prime_stream(&mut stream, &ref_tail[ref_tail.len() - seed_n..])?;
+                        *slot = Some((seed_n, stream.clone()));
+                        primed_fresh = true;
+                    }
+                }
+            }
+        }
+        let prime_ms = if primed_fresh { ms(t_prime) } else { 0.0 };
+        let encode_ms = match &reference {
+            Some((r, false)) => r.encode_ms,
+            _ => 0.0,
+        };
+        let ref_ms = ref_ms + prime_ms;
+        let mut pending: Vec<Frame> = Vec::new();
 
         let mut stats = Stats {
             mode,
@@ -523,6 +598,8 @@ impl QwenTts {
             chunks: 0,
             codes: Vec::new(),
             ref_ms,
+            encode_ms,
+            prime_ms,
             prefill_ms,
             talker_ms: 0.0,
             predictor_ms: 0.0,
@@ -578,12 +655,13 @@ impl QwenTts {
             frame[1..].copy_from_slice(&acoustic);
             history.push(c0 as i32);
             stats.codes.push(frame);
-            stream.push(frame);
+            pending.push(frame);
             stats.frames += 1;
 
             if stats.frames >= next_flush {
                 let t_codec = Instant::now();
-                let wav = stream.flush(&self.codec)?;
+                let wav = self.codec.decode_step(&mut stream, &pending)?;
+                pending.clear();
                 stats.codec_ms += ms(t_codec);
                 next_flush = stats.frames + chunk_n;
                 chunk_n = (chunk_n * 2).min(params.max_chunk_frames.max(1));
@@ -596,9 +674,9 @@ impl QwenTts {
 
         if cancelled {
             stats.stop = Stop::Cancelled;
-        } else if stream.pending() > 0 {
+        } else if !pending.is_empty() {
             let t_codec = Instant::now();
-            let wav = stream.flush(&self.codec)?;
+            let wav = self.codec.decode_step(&mut stream, &pending)?;
             stats.codec_ms += ms(t_codec);
             if !self.emit(&mut sink, wav, &mut stats, t_call) {
                 stats.stop = Stop::Cancelled;
@@ -628,52 +706,6 @@ impl QwenTts {
             samples,
             sample_rate: SAMPLE_RATE,
         })
-    }
-}
-
-/// Incremental codec decoding: keeps a window of past frames as left context and decodes
-/// only the not-yet-emitted tail (the decoder is causal), after the ICL priming frames.
-#[derive(Debug)]
-struct StreamDecoder {
-    buf: Vec<Frame>,
-    done: usize,
-    left_ctx: usize,
-}
-
-impl StreamDecoder {
-    fn new(seed: &[Frame], left_ctx: usize) -> Self {
-        Self {
-            buf: seed.to_vec(),
-            done: seed.len(),
-            left_ctx,
-        }
-    }
-
-    fn push(&mut self, f: Frame) {
-        self.buf.push(f);
-    }
-
-    fn pending(&self) -> usize {
-        self.buf.len() - self.done
-    }
-
-    /// Decodes and returns the audio of every pending frame.
-    fn flush(&mut self, codec: &CodecDecoder) -> Result<Vec<f32>> {
-        if self.pending() == 0 {
-            return Ok(Vec::new());
-        }
-        let start = self.done.saturating_sub(self.left_ctx);
-        let mut audio = codec.decode_chunked(&self.buf[start..], 300, self.left_ctx)?;
-        audio.drain(..(self.done - start) * HOP_LENGTH);
-        self.done = self.buf.len();
-        // Keep only the context the next call can use.
-        let keep = self.left_ctx;
-        if self.buf.len() > keep * 2 + 1 {
-            let drop = self.buf.len() - keep;
-            self.buf.drain(..drop);
-            self.done -= drop;
-        }
-        Ok(audio)
     }
 }
 
@@ -731,6 +763,8 @@ mod tests {
             chunks: 0,
             codes: vec![],
             ref_ms: 0.0,
+            encode_ms: 0.0,
+            prime_ms: 0.0,
             prefill_ms: 0.0,
             talker_ms: 0.0,
             predictor_ms: 0.0,

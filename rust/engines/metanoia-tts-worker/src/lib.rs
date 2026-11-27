@@ -90,7 +90,8 @@ impl QwenEngine {
             }),
             Some(None) => Ok(QVoice::Default),
             Some(Some(spec)) => {
-                // Optional sidecar `<clip>.codes.bin` carries precomputed ICL reference codes.
+                // Optional override: a sidecar `<clip>.codes.bin` supplies precomputed ICL reference
+                // codes. Without it the pipeline encodes the clip itself (cached per voice).
                 let mut side = spec.wav.clone().into_os_string();
                 side.push(".codes.bin");
                 let ref_codes = read_ref_codes_bin(Path::new(&side)).ok();

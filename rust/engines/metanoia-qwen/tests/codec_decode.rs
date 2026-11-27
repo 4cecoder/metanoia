@@ -533,3 +533,64 @@ fn golden_upsample_compare() {
     }
     eprintln!("[upsample] rel_rms_err={:.3e}", (err / sig).sqrt());
 }
+
+fn snr_db(reference: &[f32], test: &[f32]) -> f64 {
+    assert_eq!(reference.len(), test.len(), "length mismatch");
+    let sig: f64 = reference.iter().map(|v| f64::from(*v).powi(2)).sum();
+    let err: f64 = reference
+        .iter()
+        .zip(test)
+        .map(|(a, b)| (f64::from(*a) - f64::from(*b)).powi(2))
+        .sum();
+    if err == 0.0 {
+        return f64::INFINITY;
+    }
+    10.0 * (sig / err).log10()
+}
+
+/// Stateful streaming decode (first chunk 2 frames, then 3-frame steps) against the one-shot
+/// chunked decode of the same codes: same length, SNR >= 40 dB.
+#[test]
+#[ignore = "needs the tokenizer GGUF (METANOIA_MODEL_DIR)"]
+fn golden_stream_matches_chunked() {
+    let Some(gguf_path) = codec_gguf_path() else {
+        eprintln!("SKIP: tokenizer GGUF not found");
+        return;
+    };
+    let dec = CodecDecoder::load(&GgufFile::open(gguf_path).unwrap()).unwrap();
+    // 32 generated frames, then the 187-frame reference (longer than the attention window).
+    let short = read_codes(&golden_dir("clone_jordan").join("codes-full.bin"));
+    let long = read_ref_codes(&golden_dir("clone_jordan").join("ref-codes.bin"));
+    for (label, codes) in [("32 frames", short), ("187 frames", long)] {
+    let t = Instant::now();
+    let want = dec.decode(&codes).unwrap();
+    println!("[{label}] one-shot chunked: {} frames in {:.2} s", codes.len(), t.elapsed().as_secs_f64());
+    for (name, first, step) in [("2+3", 2usize, 3usize), ("1-by-1", 1, 1)] {
+        let mut st = dec.new_stream();
+        let mut got = Vec::new();
+        let t = Instant::now();
+        let mut i = 0;
+        let mut first_ms = 0.0;
+        let mut n = first;
+        while i < codes.len() {
+            let e = (i + n).min(codes.len());
+            let t1 = Instant::now();
+            let a = dec.decode_step(&mut st, &codes[i..e]).unwrap();
+            assert_eq!(a.len(), (e - i) * HOP_LENGTH);
+            if i == 0 {
+                first_ms = t1.elapsed().as_secs_f64() * 1e3;
+            }
+            got.extend(a);
+            i = e;
+            n = step;
+        }
+        let snr = snr_db(&want, &got);
+        println!(
+            "stream {name}: {} samples, first chunk {first_ms:.0} ms, total {:.2} s, SNR {snr:.1} dB",
+            got.len(),
+            t.elapsed().as_secs_f64()
+        );
+        assert!(snr >= 40.0, "stream {name} SNR {snr}");
+    }
+    }
+}

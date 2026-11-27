@@ -94,9 +94,9 @@ fn run(
 
 fn report(tag: &str, s: &Stats) {
     eprintln!(
-        "[{tag}] mode={:?} stop={:?} frames={} audio={:.2}s chunks={} | first_audio={:.0}ms total={:.0}ms RTF={:.2} | ref={:.0} prefill={:.0} talker={:.0} predictor={:.0} codec={:.0} ms",
+        "[{tag}] mode={:?} stop={:?} frames={} audio={:.2}s chunks={} | first_audio={:.0}ms total={:.0}ms RTF={:.2} | ref={:.0} (encode {:.0}, prime {:.0}) prefill={:.0} talker={:.0} predictor={:.0} codec={:.0} ms",
         s.mode, s.stop, s.frames, s.audio_secs(), s.chunks, s.first_audio_ms, s.total_ms,
-        s.rtf(), s.ref_ms, s.prefill_ms, s.talker_ms, s.predictor_ms, s.codec_ms
+        s.rtf(), s.ref_ms, s.encode_ms, s.prime_ms, s.prefill_ms, s.talker_ms, s.predictor_ms, s.codec_ms
     );
     let per = |ms: f64| {
         if s.frames > 0 {
@@ -252,4 +252,63 @@ fn e2e_pipeline() {
         .unwrap();
     assert_eq!(sc.stop, metanoia_qwen::pipeline::Stop::Cancelled);
     eprintln!("[cancel] stopped after {} frames, {n} chunk", sc.frames);
+}
+
+/// ICL from a clip nobody pre-encoded: the pipeline runs the codec encoder itself (cached per
+/// voice), reports `Mode::Icl`, and first audio leaves after two frames. Also the latency/RTF
+/// measurement for plain and ICL psalm (release build, real models).
+#[test]
+#[ignore = "needs the real GGUF models"]
+fn e2e_icl_self_encoded() {
+    use metanoia_qwen::codec::encode::Precision;
+    use metanoia_qwen::pipeline::Mode;
+    let mut tts = QwenTts::load(&model_dir(), &LoadOptions::default()).unwrap();
+    if std::env::var("QWEN_ENC_EXACT").is_ok() {
+        tts.set_encode_precision(Precision::Exact);
+    }
+    let mut p = params();
+    p.max_new = 400;
+    // Plain psalm.
+    let (s, audio, sizes) = run(&mut tts, PSALM, &Voice::Default, &p);
+    report("plain psalm", &s);
+    eprintln!("[plain psalm] chunk sizes {sizes:?}");
+    write_wav("e2e_psalm_plain.wav", &audio);
+    assert!(s.first_audio_ms > 0.0);
+    // ICL, no codes given.
+    let icl = Voice::Clone {
+        ref_wav: jordan_wav(),
+        ref_text: Some(REF_TEXT.into()),
+        ref_codes: None,
+        ref_speaker: None,
+    };
+    let (s1, a1, sizes) = run(&mut tts, PSALM, &icl, &p);
+    report("icl psalm cold (encode+prime)", &s1);
+    eprintln!("[icl psalm] first chunk samples {:?}", sizes.first());
+    assert_eq!(s1.mode, Mode::Icl);
+    assert!(s1.encode_ms > 0.0);
+    write_wav("e2e_psalm_icl_selfenc.wav", &a1);
+    let (s2, _, _) = run(&mut tts, PSALM, &icl, &p);
+    report("icl psalm warm (cached codes + primed state)", &s2);
+    assert_eq!(s1.codes, s2.codes, "same seed must reproduce");
+    assert_eq!(s2.ref_ms, 0.0);
+    assert_eq!(sizes.first().copied(), Some(2 * 1920), "first chunk is two frames");
+    // Same clone, codes from the oracle: how far do the self-encoded codes move the output?
+    let g = GgufFile::open(model_dir().join("qwen-talker-0.6b-base-Q8_0.gguf")).unwrap();
+    let enc = SpeakerEncoder::load(&g).unwrap().unwrap();
+    let ref_emb = embed(&enc, &read_mono(jordan_wav(), SPEAKER_SAMPLE_RATE).unwrap());
+    eprintln!(
+        "[icl psalm] speaker cosine (self-encoded) vs ref: {:.4}",
+        cosine(&embed(&enc, &a1), &ref_emb)
+    );
+    let oracle = Voice::Clone {
+        ref_wav: jordan_wav(),
+        ref_text: Some(REF_TEXT.into()),
+        ref_codes: Some(read_ref_codes_bin(&golden("clone_jordan").join("ref-codes.bin")).unwrap()),
+        ref_speaker: None,
+    };
+    let (_, a2, _) = run(&mut tts, PSALM, &oracle, &p);
+    eprintln!(
+        "[icl psalm] speaker cosine (oracle codes) vs ref: {:.4}",
+        cosine(&embed(&enc, &a2), &ref_emb)
+    );
 }
