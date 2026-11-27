@@ -111,6 +111,7 @@ fn main() -> ExitCode {
         Box::new(move |cc| {
             let mut app = DesktopApp::new(runtime, catalog, &cc.egui_ctx);
             app.attach_voice(voices, audio_sink);
+            app.set_voice_data_dir(&data_dir);
             app.attach_render_state(cc.wgpu_render_state.clone());
             #[cfg(unix)]
             if let Some(server) = control_server {

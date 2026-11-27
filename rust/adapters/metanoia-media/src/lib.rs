@@ -5,14 +5,25 @@
 //! - Serializable [`ClipHandoff`] payload for desktop and Android JNI callers
 //! - Clean [`MediaError`] mapping with stable error codes and retryability flags
 
+pub mod clip;
+
 use std::path::{Path, PathBuf};
 
-use mediagrab::audio::{decode_and_clip, ClipRange, TARGET_SAMPLE_RATE};
-use mediagrab::download::HttpClient;
+pub use clip::{
+    media_kind_from_extension, read_clip_samples, suggest_clip, trim_and_write_wav, waveform_peaks,
+};
+pub use mediagrab::audio::{
+    decode_and_clip, resample_mono, trim_samples, AudioClip, ClipRange, TARGET_SAMPLE_RATE,
+};
+pub use mediagrab::download::HttpClient;
+#[cfg(feature = "net")]
+pub use mediagrab::download::ReqwestHttpClient;
+pub use mediagrab::url::MediaKind;
+pub use mediagrab::GrabRequest;
+
 use mediagrab::error::GrabError;
 use mediagrab::js_eval::{JsEvaluator, MiniJsEvaluator};
-use mediagrab::url::MediaKind;
-use mediagrab::{GrabRequest, MediaGrabber};
+use mediagrab::MediaGrabber;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -212,11 +223,45 @@ impl MediaCache {
     }
 }
 
+/// Offline no-op [`HttpClient`] for callers that only use [`MediaService::import_bytes`].
+#[derive(Debug, Default, Clone, Copy)]
+pub struct OfflineHttp;
+
+impl HttpClient for OfflineHttp {
+    fn get(
+        &self,
+        url: &str,
+        _headers: &[(String, String)],
+    ) -> mediagrab::error::Result<mediagrab::download::HttpResponse> {
+        Err(GrabError::Network(format!(
+            "offline client cannot fetch {url}"
+        )))
+    }
+
+    fn post_json(
+        &self,
+        url: &str,
+        _headers: &[(String, String)],
+        _body: &str,
+    ) -> mediagrab::error::Result<String> {
+        Err(GrabError::Network(format!(
+            "offline client cannot post {url}"
+        )))
+    }
+}
+
 /// High-level media service wrapping `mediagrab` and [`MediaCache`].
 #[derive(Debug)]
 pub struct MediaService<H: HttpClient, J: JsEvaluator = MiniJsEvaluator> {
     grabber: MediaGrabber<H, J>,
     cache: MediaCache,
+}
+
+impl MediaService<OfflineHttp, MiniJsEvaluator> {
+    /// Create a local-only media service suitable for file imports without network access.
+    pub fn offline(cache_root: impl Into<PathBuf>) -> Self {
+        Self::new(OfflineHttp, cache_root)
+    }
 }
 
 impl<H: HttpClient> MediaService<H, MiniJsEvaluator> {

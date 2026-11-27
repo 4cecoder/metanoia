@@ -578,7 +578,7 @@ deps = ["APP.v2-corpus"]
 id = "VOICE.capture"
 title = "Voice capture & clip: in-app Grab-from-URL using metanoia-media (desktop + Android), share-sheet/file/direct-URL import, symphonia decode, mic recorder, waveform clip editor + Rust suggest_clip, optional transcript, consent checkbox, narrator library"
 wave = 9
-status = "todo"
+status = "done"
 deps = ["W7.qwen-pipeline"]
 
 [[task]]

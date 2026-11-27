@@ -3057,6 +3057,7 @@ dependencies = [
  "metanoia-core",
  "metanoia-db",
  "metanoia-glass",
+ "metanoia-media",
  "metanoia-protocol",
  "metanoia-runtime",
  "metanoia-state",

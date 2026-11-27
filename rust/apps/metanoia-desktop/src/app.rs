@@ -18,6 +18,7 @@ use crate::theme;
 use crate::tts::{DesktopAudioSink, VoiceCatalog};
 use crate::ui_registry::{self, UiNode};
 use crate::views::{self, TABS};
+use crate::voice_capture::VoiceCaptureState;
 
 /// Seconds between `Tick` actions (read-time clock and stats refresh).
 const TICK: Duration = Duration::from_secs(1);
@@ -26,6 +27,7 @@ pub struct DesktopApp {
     runtime: Runtime,
     catalog: Catalog,
     voices: VoiceCatalog,
+    voice_capture: VoiceCaptureState,
     audio_sink: Option<Arc<DesktopAudioSink>>,
     /// wgpu state from eframe. `None` when the renderer is not wgpu; the UI then paints frosted fallbacks.
     render_state: Option<eframe::egui_wgpu::RenderState>,
@@ -73,6 +75,7 @@ impl DesktopApp {
             runtime,
             catalog,
             voices: VoiceCatalog::default(),
+            voice_capture: VoiceCaptureState::new(&crate::paths::default_data_dir()),
             audio_sink: None,
             render_state: None,
             glass: None,
@@ -108,9 +111,30 @@ impl DesktopApp {
         self.audio_sink = Some(sink);
     }
 
+    /// Configures the directory where voice capture caches clips and saves cloned WAVs.
+    pub fn set_voice_data_dir(&mut self, data_dir: &std::path::Path) {
+        self.voice_capture.set_data_dir(data_dir);
+    }
+
+    /// Accesses the voice catalog (built-in narrators + user clones).
+    pub fn voices(&self) -> &VoiceCatalog {
+        &self.voices
+    }
+
+    /// Mutable access to voice capture state (waveform clip editor, import/grab, mic).
+    pub fn voice_capture_mut(&mut self) -> &mut VoiceCaptureState {
+        &mut self.voice_capture
+    }
+
+    /// Read-only access to voice capture state.
+    pub fn voice_capture(&self) -> &VoiceCaptureState {
+        &self.voice_capture
+    }
+
     /// Applies completed background results and sends the clock tick. Runs once per frame before `show`.
     pub fn logic(&mut self) {
         self.runtime.poll();
+        self.voice_capture.poll();
         self.prefetch_when_idle();
         let state = self.runtime.state();
         if !state.reading.recorded && matches!(state.chapter, Job::Ready(_)) {
@@ -254,6 +278,7 @@ impl DesktopApp {
                 state,
                 &self.catalog,
                 &mut self.voices,
+                &mut self.voice_capture,
                 self.audio_sink.as_deref(),
                 self.runtime.last_error(),
                 &mut sink,
@@ -382,6 +407,7 @@ fn central(
     state: &State,
     catalog: &Catalog,
     voices: &mut VoiceCatalog,
+    voice_capture: &mut VoiceCaptureState,
     audio_sink: Option<&DesktopAudioSink>,
     last_error: Option<&str>,
     sink: &mut GlassPanels<'_>,
@@ -405,7 +431,14 @@ fn central(
                 Tab::Study => views::study::content(ui, state, actions),
                 Tab::Notes => views::notes::content(ui, state, actions),
                 Tab::Library => views::library::content(ui, state, actions),
-                Tab::Voice => views::voice::content(ui, state, voices, audio_sink, actions),
+                Tab::Voice => views::voice::content(
+                    ui,
+                    state,
+                    voices,
+                    voice_capture,
+                    audio_sink,
+                    actions,
+                ),
                 Tab::Stats => views::stats::content(ui, state, actions),
                 Tab::Settings => {
                     views::settings::content(ui, state, catalog, actions);

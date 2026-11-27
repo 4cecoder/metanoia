@@ -12,5 +12,6 @@ pub mod theme;
 pub mod tts;
 pub mod ui_registry;
 pub mod views;
+pub mod voice_capture;
 
 pub use app::DesktopApp;
