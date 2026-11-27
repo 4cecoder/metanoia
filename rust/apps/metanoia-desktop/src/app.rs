@@ -5,7 +5,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use egui::{CentralPanel, Context, Frame, Key, LayerId, Modifiers, Rect, Ui};
 use metanoia_glass::{Glass, GlassConfig, Quality};
 use metanoia_runtime::Runtime;
-use metanoia_state::{Action, GlassQuality, State, Tab};
+use metanoia_state::{Action, GlassQuality, Job, Passage, State, Tab};
 use metanoia_ui::tokens::{radius, space};
 use metanoia_ui::{glass_panel_at, Depth};
 
@@ -198,7 +198,7 @@ impl DesktopApp {
         let mut actions: Vec<Action> = Vec::new();
         {
             let state = self.runtime.state();
-            keyboard(&ctx, state, &mut actions);
+            keyboard(&ctx, state, &self.catalog, &mut actions);
             let mut sink = GlassPanels {
                 glass: self.glass.as_mut(),
             };
@@ -216,6 +216,7 @@ impl DesktopApp {
                 &mut actions,
             );
             views::top_bar::source_card(&ctx, state, &self.catalog);
+            views::top_bar::books_popover(&ctx, state, &self.catalog, &mut actions);
         }
         self.ui_nodes = ui_registry::end_frame();
         for action in actions {
@@ -235,9 +236,12 @@ impl DesktopApp {
 }
 
 /// Reader keyboard shortcuts. Typing in a field suppresses the plain-key ones.
-fn keyboard(ctx: &Context, state: &State, actions: &mut Vec<Action>) {
+fn keyboard(ctx: &Context, state: &State, catalog: &Catalog, actions: &mut Vec<Action>) {
     if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::K)) {
         ctx.memory_mut(|m| m.request_focus(views::top_bar::search_id()));
+    }
+    if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::L)) {
+        ctx.memory_mut(|m| m.request_focus(views::top_bar::go_to_id()));
     }
     let number_keys = [
         Key::Num1,
@@ -255,19 +259,75 @@ fn keyboard(ctx: &Context, state: &State, actions: &mut Vec<Action>) {
         }
     }
     if !ctx.egui_wants_keyboard_input() {
-        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowLeft)) {
-            actions.push(Action::PrevChapter);
-        }
-        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowRight)) {
-            actions.push(Action::NextChapter);
-        }
+        reader_keys(ctx, state, catalog, actions);
     }
     if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
-        if state.inspector_open {
+        if views::top_bar::books_open(ctx) {
+            views::top_bar::close_books(ctx);
+        } else if state.inspector_open {
             actions.push(Action::ToggleInspector);
         } else if state.search_open {
             actions.push(Action::CloseSearch);
         }
+    }
+}
+
+/// Chapter, book and verse keys, active when no text field has focus.
+///
+/// `←`/`→` previous/next chapter, `Cmd/Ctrl+↑`/`↓` previous/next book, `J`/`K` next/previous
+/// verse, `Home`/`End` first/last verse, and `/` focuses the "Go to" box.
+fn reader_keys(ctx: &Context, state: &State, catalog: &Catalog, actions: &mut Vec<Action>) {
+    if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowLeft)) {
+        actions.push(Action::PrevChapter);
+    }
+    if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowRight)) {
+        actions.push(Action::NextChapter);
+    }
+    if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::ArrowUp)) {
+        push_neighbour_book(state, catalog, -1, actions);
+    }
+    if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::ArrowDown)) {
+        push_neighbour_book(state, catalog, 1, actions);
+    }
+    if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::J)) {
+        actions.push(Action::MoveVerse { delta: 1 });
+    }
+    if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::K)) {
+        actions.push(Action::MoveVerse { delta: -1 });
+    }
+    let edge = if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Home)) {
+        Some(false)
+    } else if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::End)) {
+        Some(true)
+    } else {
+        None
+    };
+    if let (Some(last), Job::Ready(verses)) = (edge, &state.chapter) {
+        let verse = if last { verses.last() } else { verses.first() };
+        if let Some(verse) = verse {
+            actions.push(Action::OpenVerse {
+                passage: Passage::new(
+                    &state.passage.version,
+                    &state.passage.book,
+                    state.passage.chapter,
+                    Some(verse.number),
+                ),
+                verse: verse.number,
+            });
+        }
+    }
+    if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Slash)) {
+        ctx.memory_mut(|m| m.request_focus(views::top_bar::go_to_id()));
+    }
+}
+
+/// Navigates to the first chapter of the book `delta` places away in Orthodox order.
+fn push_neighbour_book(state: &State, catalog: &Catalog, delta: i32, actions: &mut Vec<Action>) {
+    let order = catalog.book_names();
+    if let Some(book) = crate::navigation::neighbour_book(&order, &state.passage.book, delta) {
+        actions.push(Action::Navigate {
+            passage: Passage::new(&state.passage.version, &book, 1, None),
+        });
     }
 }
 

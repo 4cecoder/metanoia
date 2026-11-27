@@ -20,6 +20,11 @@ pub enum Action {
     SelectVerse {
         number: u16,
     },
+    /// Moves the single verse selection by one verse (`+1` next, `-1` previous). With no
+    /// selection, `+1` selects the first verse and `-1` the last. Stops at the chapter ends.
+    MoveVerse {
+        delta: i32,
+    },
     ClearSelection,
     SetSearchQuery {
         query: String,

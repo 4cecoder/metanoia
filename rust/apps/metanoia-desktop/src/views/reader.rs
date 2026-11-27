@@ -117,6 +117,19 @@ fn parallel_chapter(
         });
 }
 
+/// Scrolls the reader to a verse once it becomes the selection, so J/K and Home/End keep
+/// the selected verse on screen. Scrolls again after the verse is deselected and reselected.
+fn follow_selection(ui: &Ui, row: &egui::Response, number: u16, selected: bool) {
+    let id = egui::Id::unique("metanoia.reader.followed_verse");
+    let followed: Option<u16> = ui.data(|d| d.get_temp(id));
+    if selected && followed != Some(number) {
+        row.scroll_to_me(Some(egui::Align::Center));
+        ui.data_mut(|d| d.insert_temp(id, number));
+    } else if !selected && followed == Some(number) {
+        ui.data_mut(|d| d.remove::<u16>(id));
+    }
+}
+
 /// Width of the verse-number column (matches `metanoia_ui`'s verse rows).
 const NUMBER_INDENT: f32 = 28.0;
 
@@ -170,6 +183,7 @@ fn verse_row(
         bookmarked,
     );
     record_verse(&r, n, &verse.text);
+    follow_selection(ui, &r.row, n, selected);
     if r.row.clicked() {
         actions.push(Action::SelectVerse { number: n });
     }

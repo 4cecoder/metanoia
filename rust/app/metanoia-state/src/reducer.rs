@@ -30,6 +30,7 @@ pub fn reduce(state: &mut State, action: Action, canon: &dyn Canon) -> Vec<Effec
             None => vec![],
         },
         Action::SelectVerse { number } => select_verse(state, number),
+        Action::MoveVerse { delta } => move_verse(state, delta),
         Action::ClearSelection => {
             state.selection.clear();
             state.study = Job::Idle;
@@ -461,6 +462,40 @@ fn select_verse(state: &mut State, number: u16) -> Vec<Effect> {
         return load_study(state, number);
     }
     vec![]
+}
+
+/// Selects the verse `delta` steps from the current selection (see `Action::MoveVerse`).
+fn move_verse(state: &mut State, delta: i32) -> Vec<Effect> {
+    let Job::Ready(verses) = &state.chapter else {
+        return vec![];
+    };
+    let numbers: Vec<u16> = verses.iter().map(|v| v.number).collect();
+    let (Some(&first), Some(&last)) = (numbers.first(), numbers.last()) else {
+        return vec![];
+    };
+    let forward = delta >= 0;
+    let current = if forward {
+        state.selection.iter().next_back().copied()
+    } else {
+        state.selection.iter().next().copied()
+    };
+    let target = match current.and_then(|cur| numbers.iter().position(|n| *n == cur)) {
+        Some(i) if forward => numbers.get(i + 1).copied().unwrap_or(last),
+        Some(i) => numbers.get(i.saturating_sub(1)).copied().unwrap_or(first),
+        None if forward => first,
+        None => last,
+    };
+    if state.selection.len() == 1 && state.selection.contains(&target) {
+        return vec![];
+    }
+    state.selection.clear();
+    state.selection.insert(target);
+    if study_wanted(state) {
+        load_study(state, target)
+    } else {
+        state.study = Job::Idle;
+        vec![]
+    }
 }
 
 fn study_wanted(state: &State) -> bool {
