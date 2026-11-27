@@ -487,7 +487,8 @@ status = "done"
 id = "CONTENT.swete-ocr"
 title = "Swete LXX OCR v2: margin-strip re-OCR for verse/chapter numerals, running-head anchoring, lacuna flags; full 3-volume OCR run; AI-assisted proofreading (vision model compares flagged words to page image, human confirms uncertain); per-book release gate (verse counts = Brenton, 0 validator hits, all proofread)"
 wave = 8
-status = "todo"
+status = "active"
+owner = "Swete OCR v2: margins + full run (sonnet)"
 
 [[task]]
 id = "DSS.engine"
