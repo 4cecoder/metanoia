@@ -12,14 +12,17 @@
 //! channel, which is the im2col order used by the C++ `spk_conv1d_same`.
 //!
 //! Arithmetic follows the C++ graph op by op (reflect pad, bias after matmul,
-//! ggml-style mean as sum times 1/n, softmax as exp times 1/sum). Matmul partial
-//! sums use [`crate::mel::dot`], not ggml's SIMD reduction order.
+//! `ggml_vec_dot_f16` for F16 conv weights and `ggml_vec_dot_f32` for F32,
+//! ggml-style f64-summed mean divided by `T`, and NEON `ggml_vec_soft_max_f32`).
 
+use candle_core::quantized::GgmlDType;
 use candle_core::Device;
+use rayon::prelude::*;
 
 use crate::audio::WavAudio;
 use crate::gguf::GgufFile;
 use crate::mel::{reflect_pad_1d, MelConstants, SPEAKER_MEL};
+use crate::nn::{dot_f32_ggml, f16_to_f32, f32_to_f16, ggml_expf};
 use crate::{Error, Result};
 
 /// Mel bins fed to the encoder.
@@ -60,33 +63,133 @@ struct Conv1d {
     k: usize,
     ic: usize,
     oc: usize,
+    /// True when the GGUF weight tensor is stored as F16 (ggml converts
+    /// activations to F16 and accumulates in binary16 via `tinyBLAS` / `ggml_vec_dot_f16`).
+    is_f16: bool,
 }
 
 fn cfg_err(msg: impl Into<String>) -> Error {
     Error::Config(format!("speaker encoder: {}", msg.into()))
 }
 
-fn load_f32(g: &GgufFile, name: &str) -> Result<(Vec<usize>, Vec<f32>)> {
-    let t = g
-        .load_qtensor(name, &Device::Cpu)?
-        .dequantize(&Device::Cpu)?;
+fn load_tensor(g: &GgufFile, name: &str) -> Result<(GgmlDType, Vec<usize>, Vec<f32>)> {
+    let q = g.load_qtensor(name, &Device::Cpu)?;
+    let dtype = q.dtype();
+    let t = q.dequantize(&Device::Cpu)?;
     let dims = t.dims().to_vec();
     let v = t.flatten_all()?.to_vec1::<f32>()?;
-    Ok((dims, v))
+    Ok((dtype, dims, v))
+}
+
+/// Exact IEEE 754 `f64` to binary16 bits (round to nearest, ties to even).
+#[inline]
+fn f64_to_f16(x: f64) -> u16 {
+    let b = x.to_bits();
+    let sign = ((b >> 48) & 0x8000) as u16;
+    let exp = ((b >> 52) & 0x7ff) as i32;
+    let mant = b & 0x000f_ffff_ffff_ffff;
+    if exp == 0x7ff {
+        return sign | 0x7c00 | if mant != 0 { 0x200 } else { 0 };
+    }
+    if exp == 0 {
+        return sign;
+    }
+    let e = exp - 1008; // biased fp16 exponent when normal (1023 - 15)
+    if e <= 0 {
+        let shift = (1051 - exp) as u32;
+        if shift > 53 {
+            return sign;
+        }
+        let full = mant | (1u64 << 52);
+        let mut q = full >> shift;
+        let rem = full & ((1u64 << shift) - 1);
+        let half = 1u64 << (shift - 1);
+        if rem > half || (rem == half && (q & 1) == 1) {
+            q += 1;
+        }
+        return sign | q as u16;
+    }
+    let mut m = mant >> 42;
+    let rem = mant & ((1u64 << 42) - 1);
+    let half = 1u64 << 41;
+    let mut e = e as u32;
+    if rem > half || (rem == half && (m & 1) == 1) {
+        m += 1;
+        if m == 0x400 {
+            m = 0;
+            e += 1;
+        }
+    }
+    if e >= 31 {
+        return sign | 0x7c00;
+    }
+    sign | ((e as u16) << 10) | m as u16
+}
+
+/// Rounds an `f64` to binary16 and returns its exact `f64` value.
+#[inline]
+fn f16_round_f64(x: f64) -> f64 {
+    f64::from(f16_to_f32(f64_to_f16(x)))
+}
+
+/// IEEE 754 binary16 fused multiply-add `fma_f16(a, b, c)` for exact binary16
+/// operands represented in `f64` (matches ARM `vfmaq_f16` bit-for-bit).
+#[inline]
+fn f16_fma(a: f64, b: f64, c: f64) -> f64 {
+    f16_round_f64(a.mul_add(b, c))
+}
+
+/// `ggml_vec_dot_f16` (ARM NEON FP16, `GGML_F16_STEP = 32`, `GGML_F16_ARR = 4`).
+fn dot_f16_ggml(w: &[f32], x: &[f32]) -> f32 {
+    let n = w.len();
+    let np = n & !31;
+    let mut sum = [[0.0f64; 8]; 4];
+    for i in (0..np).step_by(32) {
+        for (j, acc) in sum.iter_mut().enumerate() {
+            for (q, a) in acc.iter_mut().enumerate() {
+                let idx = i + 8 * j + q;
+                *a = f16_fma(f64::from(w[idx]), f64::from(x[idx]), *a);
+            }
+        }
+    }
+    let mut s0 = [0.0f64; 8];
+    for q in 0..8 {
+        let a = f16_round_f64(sum[0][q] + sum[2][q]);
+        let b = f16_round_f64(sum[1][q] + sum[3][q]);
+        s0[q] = f16_round_f64(a + b);
+    }
+    let t = [
+        s0[0] as f32 + s0[4] as f32,
+        s0[1] as f32 + s0[5] as f32,
+        s0[2] as f32 + s0[6] as f32,
+        s0[3] as f32 + s0[7] as f32,
+    ];
+    let mut sumf = f64::from((t[0] + t[1]) + (t[2] + t[3]));
+    for i in np..n {
+        sumf += f64::from(w[i] * x[i]);
+    }
+    sumf as f32
 }
 
 impl Conv1d {
     /// Loads `{prefix}.weight` (candle dims `[oc, ic, k]`) and `{prefix}.bias`.
     fn load(g: &GgufFile, prefix: &str) -> Result<Self> {
-        let (wd, w) = load_f32(g, &format!("{prefix}.weight"))?;
-        let (bd, b) = load_f32(g, &format!("{prefix}.bias"))?;
+        let (wdt, wd, w) = load_tensor(g, &format!("{prefix}.weight"))?;
+        let (_bdt, bd, b) = load_tensor(g, &format!("{prefix}.bias"))?;
         let [oc, ic, k] = wd[..] else {
             return Err(cfg_err(format!("{prefix}.weight is not 3-D")));
         };
         if bd != [oc] {
             return Err(cfg_err(format!("{prefix}.bias shape {bd:?} != [{oc}]")));
         }
-        Ok(Self { w, b, k, ic, oc })
+        Ok(Self {
+            w,
+            b,
+            k,
+            ic,
+            oc,
+            is_f16: wdt == GgmlDType::F16,
+        })
     }
 
     /// `y[t][o] = sum_j w[o][j] * col[t][j] + b[o]` with `col` the reflect-padded
@@ -118,13 +221,27 @@ impl Conv1d {
                 }
             }
         }
-        let mut out = vec![0f32; t_len * oc];
-        for t in 0..t_len {
-            let row = &col[t * kic..(t + 1) * kic];
-            for o in 0..oc {
-                out[t * oc + o] = crate::mel::dot(&self.w[o * kic..(o + 1) * kic], row) + self.b[o];
+        if self.is_f16 {
+            for v in &mut col {
+                *v = f16_to_f32(f32_to_f16(*v));
             }
         }
+        let mut out = vec![0f32; t_len * oc];
+        let is_f16 = self.is_f16;
+        let w = &self.w;
+        let b = &self.b;
+        out.par_chunks_mut(oc).enumerate().for_each(|(t, out_row)| {
+            let row = &col[t * kic..(t + 1) * kic];
+            for o in 0..oc {
+                let wrow = &w[o * kic..(o + 1) * kic];
+                let d = if is_f16 {
+                    dot_f16_ggml(wrow, row)
+                } else {
+                    dot_f32_ggml(wrow, row)
+                };
+                out_row[o] = d + b[o];
+            }
+        });
         Ok(out)
     }
 }
@@ -246,19 +363,17 @@ impl Block {
     }
 }
 
-/// Per-channel mean over time, as ggml computes it: sum, then times `1/T`.
+/// Per-channel mean over time, as ggml computes it (`ggml_vec_sum_f32` in f64,
+/// cast to f32, then divided by `T` in f32).
 fn mean_over_time(x: &[f32], t_len: usize, c: usize) -> Vec<f32> {
-    let inv = 1.0f32 / t_len as f32;
-    let mut sum = vec![0f32; c];
+    let mut sum = vec![0.0f64; c];
     for t in 0..t_len {
         for (s, &v) in sum.iter_mut().zip(&x[t * c..(t + 1) * c]) {
-            *s += v;
+            *s += f64::from(v);
         }
     }
-    for s in &mut sum {
-        *s *= inv;
-    }
-    sum
+    let denom = t_len as f32;
+    sum.into_iter().map(|s| (s as f32) / denom).collect()
 }
 
 /// Speaker encoder weights and forward pass. Build once with [`SpeakerEncoder::load`].
@@ -374,16 +489,19 @@ impl SpeakerEncoder {
     /// softmax over time per channel; the output statistics are weighted.
     fn attentive_pooling(&self, x: &[f32], t_len: usize) -> Result<Vec<f32>> {
         let c = x.len() / t_len;
-        let inv_t = 1.0f32 / t_len as f32;
+        let scale_t = t_len as f32;
         let mean = mean_over_time(x, t_len, c);
-        let mut var = vec![0f32; c];
+        let mut var = vec![0.0f64; c];
         for t in 0..t_len {
             for ch in 0..c {
                 let d = x[t * c + ch] - mean[ch];
-                var[ch] += d * d;
+                var[ch] += f64::from(d * d);
             }
         }
-        let std: Vec<f32> = var.iter().map(|&v| (v * inv_t + 1e-12).sqrt()).collect();
+        let std: Vec<f32> = var
+            .iter()
+            .map(|&v| ((v as f32) / scale_t + 1e-12).sqrt())
+            .collect();
 
         let mut cat = vec![0f32; t_len * 3 * c];
         for t in 0..t_len {
@@ -398,46 +516,64 @@ impl SpeakerEncoder {
         }
         let mut a = self.asp_conv.same(&a, t_len, 1)?;
 
-        // Softmax over time for each channel: exp(v - max) * (1 / sum).
+        // Softmax over time for each channel, matching `ggml_compute_forward_soft_max_f32`
+        // (`ggml_vec_soft_max_f32` NEON: 4-wide `ggml_expf` + `vaddvq_f32` into f64 sum,
+        // scalar `expf` tail, then `inv = (f32)(1.0 / sum)`).
         let a_c = self.asp_conv.oc;
+        let t_vec = t_len & !3;
         for ch in 0..a_c {
             let max = (0..t_len)
                 .map(|t| a[t * a_c + ch])
                 .fold(f32::NEG_INFINITY, f32::max);
-            let mut sum = 0f32;
-            for t in 0..t_len {
+            let mut sum = 0.0f64;
+            for t in (0..t_vec).step_by(4) {
+                let v0 = ggml_expf(a[t * a_c + ch] - max);
+                let v1 = ggml_expf(a[(t + 1) * a_c + ch] - max);
+                let v2 = ggml_expf(a[(t + 2) * a_c + ch] - max);
+                let v3 = ggml_expf(a[(t + 3) * a_c + ch] - max);
+                a[t * a_c + ch] = v0;
+                a[(t + 1) * a_c + ch] = v1;
+                a[(t + 2) * a_c + ch] = v2;
+                a[(t + 3) * a_c + ch] = v3;
+                sum += f64::from((v0 + v1) + (v2 + v3));
+            }
+            for t in t_vec..t_len {
                 let e = (a[t * a_c + ch] - max).exp();
                 a[t * a_c + ch] = e;
-                sum += e;
+                sum += f64::from(e);
             }
-            let inv = 1.0f32 / sum;
+            let inv = (1.0f64 / sum) as f32;
             for t in 0..t_len {
                 a[t * a_c + ch] *= inv;
             }
         }
         let w = a;
 
-        // Weighted mean and std, using the same sum * (1/T) * T chain as ggml.
-        let scale_t = t_len as f32;
-        let mut wmean = vec![0f32; c];
+        // Weighted mean and std, matching `ggml_mean` + `ggml_scale(T)`.
+        let mut wmean_sum = vec![0.0f64; c];
         for t in 0..t_len {
             for ch in 0..c {
-                wmean[ch] += w[t * c + ch] * x[t * c + ch];
+                wmean_sum[ch] += f64::from(w[t * c + ch] * x[t * c + ch]);
             }
         }
-        for m in &mut wmean {
-            *m = (*m * inv_t) * scale_t;
-        }
-        let mut wvar = vec![0f32; c];
+        let wmean: Vec<f32> = wmean_sum
+            .into_iter()
+            .map(|s| ((s as f32) / scale_t) * scale_t)
+            .collect();
+        let mut wvar_sum = vec![0.0f64; c];
         for t in 0..t_len {
             for ch in 0..c {
                 let d = x[t * c + ch] - wmean[ch];
-                wvar[ch] += w[t * c + ch] * (d * d);
+                wvar_sum[ch] += f64::from(w[t * c + ch] * (d * d));
             }
         }
         let mut out = Vec::with_capacity(2 * c);
         out.extend_from_slice(&wmean);
-        out.extend(wvar.iter().map(|&v| ((v * inv_t) * scale_t + 1e-12).sqrt()));
+        out.extend(
+            wvar_sum
+                .iter()
+                .map(|&v| ((((v as f32) / scale_t) * scale_t) + 1e-12).sqrt()),
+        );
         Ok(out)
     }
 }
@@ -446,4 +582,43 @@ impl SpeakerEncoder {
 /// (resampled to 24 kHz and downmixed as in the C++ reference).
 pub fn embed_wav(enc: &SpeakerEncoder, wav: &WavAudio) -> Result<Vec<f32>> {
     enc.embed(&crate::audio::to_mono_at(wav, SPEAKER_SAMPLE_RATE)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn f64_to_f16_matches_f32_to_f16_and_handles_edges() {
+        assert_eq!(f64_to_f16(0.0), 0x0000);
+        assert_eq!(f64_to_f16(-0.0), 0x8000);
+        assert_eq!(f64_to_f16(1.0), 0x3c00);
+        assert_eq!(f64_to_f16(-2.0), 0xc000);
+        // Ties to even at 1 + 2^-11 and 1 + 3*2^-11.
+        assert_eq!(f64_to_f16(1.0 + 2f64.powi(-11)), 0x3c00);
+        assert_eq!(f64_to_f16(1.0 + 3.0 * 2f64.powi(-11)), 0x3c02);
+        // Subnormal boundary: 2^-24 is smallest positive subnormal, 2^-25 ties to 0.
+        assert_eq!(f64_to_f16(2f64.powi(-24)), 0x0001);
+        assert_eq!(f64_to_f16(2f64.powi(-25)), 0x0000);
+        assert_eq!(f64_to_f16(2f64.powi(-25) * 1.5), 0x0001);
+        // Overflow to +inf.
+        assert_eq!(f64_to_f16(70000.0), 0x7c00);
+        // Exact agreement with f32_to_f16 on normal values.
+        for v in [-12.5f32, -0.05, 0.001, 0.3333, 42.75, 1024.5] {
+            assert_eq!(f64_to_f16(f64::from(v)), f32_to_f16(v));
+        }
+    }
+
+    #[test]
+    fn dot_f16_ggml_matches_exact_small_vectors() {
+        // 32 elements: all 1.0 * 0.5 = 16.0.
+        let w = vec![1.0f32; 32];
+        let x = vec![0.5f32; 32];
+        assert_eq!(dot_f16_ggml(&w, &x), 16.0);
+        // Tail elements (35 total): 16.0 + 3 * 0.25 = 16.75.
+        let w2 = vec![1.0f32; 35];
+        let mut x2 = vec![0.5f32; 32];
+        x2.extend([0.25f32; 3]);
+        assert_eq!(dot_f16_ggml(&w2, &x2), 16.75);
+    }
 }

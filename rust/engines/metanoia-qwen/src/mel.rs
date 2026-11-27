@@ -139,25 +139,6 @@ pub fn mel_filterbank(cfg: &MelConfig) -> Vec<f32> {
     basis
 }
 
-/// Dot product with eight independent partial sums (auto-vectorizes; the
-/// summation order differs from ggml's SIMD kernels, which is within float noise).
-pub(crate) fn dot(a: &[f32], b: &[f32]) -> f32 {
-    let n = a.len().min(b.len());
-    let (a, b) = (&a[..n], &b[..n]);
-    let mut acc = [0f32; 8];
-    let chunks = n / 8;
-    for c in 0..chunks {
-        for l in 0..8 {
-            acc[l] += a[c * 8 + l] * b[c * 8 + l];
-        }
-    }
-    let mut sum = ((acc[0] + acc[4]) + (acc[1] + acc[5])) + ((acc[2] + acc[6]) + (acc[3] + acc[7]));
-    for i in chunks * 8..n {
-        sum += a[i] * b[i];
-    }
-    sum
-}
-
 /// Reflect-pads a 1-D signal by `pad` samples on each side, without repeating
 /// the edge sample (PyTorch `mode="reflect"`).
 pub fn reflect_pad_1d(x: &[f32], pad: usize) -> Result<Vec<f32>> {
@@ -221,14 +202,14 @@ impl MelConstants {
                 *f = x * h;
             }
             for k in 0..n_freq {
-                let re = dot(&self.dft_real[k * n_fft..(k + 1) * n_fft], &frame);
-                let im = dot(&self.dft_imag[k * n_fft..(k + 1) * n_fft], &frame);
+                let re = crate::nn::dot_f32_ggml(&self.dft_real[k * n_fft..(k + 1) * n_fft], &frame);
+                let im = crate::nn::dot_f32_ggml(&self.dft_imag[k * n_fft..(k + 1) * n_fft], &frame);
                 // ggml: sqrt(scale_bias(re^2 + im^2, 1.0, 1e-9))
                 let power = (re * re + im * im) * 1.0 + 1e-9;
                 mag[k] = power.sqrt();
             }
             for m in 0..n_mels {
-                let v = dot(&self.mel_basis[m * n_freq..(m + 1) * n_freq], &mag);
+                let v = crate::nn::dot_f32_ggml(&self.mel_basis[m * n_freq..(m + 1) * n_freq], &mag);
                 out[t * n_mels + m] = v.max(1e-5).ln();
             }
         }

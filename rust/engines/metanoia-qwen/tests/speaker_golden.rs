@@ -275,8 +275,8 @@ fn speaker_forward_matches_oracle_goldens() {
     let mel_err = max_abs_err(&trace.mel[..8], &json_f64s(&v, "mel-spk"));
     let mel_rel = (l2(&trace.mel) - json_l2(&v, "mel-spk")).abs() / json_l2(&v, "mel-spk");
     println!("mel-spk: first8 max_abs_err {mel_err:.3e}, l2 relative err {mel_rel:.3e}");
-    assert!(mel_err < 1e-4, "mel first8 err {mel_err}");
-    assert!(mel_rel < 1e-4, "mel l2 relative err {mel_rel}");
+    assert!(mel_err < 1e-6, "mel first8 err {mel_err}");
+    assert!(mel_rel < 1e-6, "mel l2 relative err {mel_rel}");
 
     // Bisection checkpoints: frontend, block3, mfa (first8 and l2).
     for (key, data) in [
@@ -287,6 +287,8 @@ fn speaker_forward_matches_oracle_goldens() {
         let rel = (l2(data) - json_l2(&v, key)).abs() / json_l2(&v, key);
         let err = max_abs_err(&data[..8], &json_f64s(&v, key));
         println!("{key}: first8 max_abs_err {err:.3e}, l2 relative err {rel:.3e}");
+        assert!(err < 1e-6, "{key} first8 err {err}");
+        assert!(rel < 1e-6, "{key} l2 relative err {rel}");
     }
 
     // Attentive statistics pooling against the golden dump.
@@ -303,7 +305,61 @@ fn speaker_forward_matches_oracle_goldens() {
     println!(
         "spk-emb: max_abs_err {emb_err:.3e}, cosine {cos:.9}; load {load_ms} ms, forward {fwd_ms} ms"
     );
-    assert!(cos > 0.9999, "embedding cosine {cos}");
-    assert!(emb_err < 1e-3, "embedding max_abs_err {emb_err}");
-    assert!(asp_err < 1e-3, "asp max_abs_err {asp_err}");
+    assert!(cos > 0.999_999_99, "embedding cosine {cos}");
+    assert!(emb_err < 1e-6, "embedding max_abs_err {emb_err}");
+    assert!(asp_err < 1e-6, "asp max_abs_err {asp_err}");
+}
+
+#[test]
+#[ignore = "needs the real GGUF models (METANOIA_MODEL_DIR)"]
+fn clone_codes_match_oracle_with_rust_speaker_encoder() {
+    use metanoia_qwen::pipeline::{
+        read_ref_codes_bin, Frame, LoadOptions, QwenTts, SynthParams, Voice,
+    };
+
+    const TEXT: &str = "In the beginning God created the heavens and the earth.";
+    const REF_TEXT: &str = "Look around and see what bugs you in your room.  Do I like this room?  No, it bugs me.  Why?  It's dusty there and the carpet's dirty  and that corner's kind of ugly  and the light there isn't very good.";
+
+    let mut tts = QwenTts::load(&model_dir(), &LoadOptions::default()).expect("load QwenTts");
+    let ref_codes = read_ref_codes_bin(&golden("ref-codes.bin")).expect("read ref-codes");
+    let voice = Voice::Clone {
+        ref_wav: jordan_wav(),
+        ref_text: Some(REF_TEXT.into()),
+        ref_codes: Some(ref_codes),
+        ref_speaker: None,
+    };
+    let params = SynthParams {
+        max_new: 512,
+        language: "English".into(),
+        ..SynthParams::default()
+    };
+    let stats = tts
+        .synthesize(TEXT, &voice, &params, |_| true)
+        .expect("clone synthesize");
+
+    let (_, raw_codes) = read_bin(&golden("codes-full.bin"));
+    let want: Vec<Frame> = raw_codes
+        .chunks_exact(16)
+        .map(|c| {
+            let mut f = [0u32; 16];
+            for (dst, &v) in f.iter_mut().zip(c) {
+                *dst = v as u32;
+            }
+            f
+        })
+        .collect();
+
+    let prefix = stats
+        .codes
+        .iter()
+        .zip(&want)
+        .take_while(|(a, b)| a == b)
+        .count();
+    println!(
+        "clone codes: rust {} frames vs oracle {} frames, identical leading frames {prefix}/{}",
+        stats.codes.len(),
+        want.len(),
+        want.len()
+    );
+    assert_eq!(stats.codes, want, "clone codes drifted from oracle");
 }
