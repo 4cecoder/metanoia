@@ -15,10 +15,12 @@ use serde::Serialize;
 
 use crate::error::{io_err, Result};
 use crate::swete::{
-    cer, fold_letters, post_process, usfm_verse_sets, verse_counts_from_usfm,
+    cer, fold_letters, post_process_with, usfm_verse_sets, verse_counts_from_usfm,
     write_corpus_db_multi, write_outputs, DbEntry, LayoutOptions, OcrPage, PostOptions, PostOutput,
 };
-use crate::swete_books::{assign_books, read_head, BookSpan, BOOKS};
+use crate::swete_books::{
+    assign_books_ordered, read_head_info, volume_book_order, BookSpan, BOOKS,
+};
 use crate::swete_margin::parse_readings_tsv;
 use crate::swete_run::{leaf_stem, volume_id, VOLUMES};
 
@@ -204,10 +206,37 @@ pub fn volume_spans(cfg: &AssembleConfig, vol: u32) -> Vec<BookSpan> {
     let mut reads = Vec::new();
     for leaf in 1..=count {
         if let Some(page) = load_page(&cfg.work_dir, scan_id, leaf) {
-            reads.push((leaf, read_head(&page)));
+            reads.push((leaf, read_head_info(&page)));
         }
     }
-    assign_books(&reads)
+    if std::env::var_os("SWETE_DEBUG_HEADS").is_some() {
+        for (leaf, h) in &reads {
+            eprintln!("head {leaf} {h:?}");
+        }
+    }
+    assign_books_ordered(&reads, &volume_book_order(vol))
+}
+
+/// Second structural prior: verse counts per chapter of the private Rahlfs-style reference (counts only,
+/// never text). Swete's versification agrees with it where it differs from Brenton's (Exodus 40: 32).
+fn alt_counts(cfg: &AssembleConfig, canon: &str, ezra_split: bool) -> BTreeMap<u32, u32> {
+    let Some(dir) = &cfg.ref_dir else {
+        return BTreeMap::new();
+    };
+    let counts = |c: &str| -> BTreeMap<u32, u32> {
+        file_code(c)
+            .and_then(|code| read(&dir.join(format!("{code}grclxx.usfm"))))
+            .map(|t| verse_counts_from_usfm(&t))
+            .unwrap_or_default()
+    };
+    let mut out = counts(canon);
+    if ezra_split {
+        let ezra_chapters = out.keys().max().copied().unwrap_or(10);
+        for (c, n) in counts("Nehemiah") {
+            out.insert(ezra_chapters + c, n);
+        }
+    }
+    out
 }
 
 /// Run the whole assembly. Returns one report per (canon) book, in volume order.
@@ -263,7 +292,8 @@ pub fn assemble(cfg: &AssembleConfig) -> Result<Vec<BookReport>> {
                 layout: LayoutOptions::default(),
                 verse_counts: prior.clone(),
             };
-            let out = post_process(&pages, &opts);
+            let alt = alt_counts(cfg, def.canon, ezra_split);
+            let out = post_process_with(&pages, &opts, &alt);
             let parts: Vec<(String, String, PostOutput)> = if ezra_split {
                 let at = prior
                     .keys()

@@ -58,6 +58,7 @@ pub mod split;
 pub mod strongs;
 pub mod summary;
 pub mod swete;
+pub mod swete_align;
 pub mod swete_assemble;
 pub mod swete_books;
 pub mod swete_margin;

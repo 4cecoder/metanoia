@@ -396,3 +396,393 @@ pub fn assign_books(reads: &[(u32, HeadRead)]) -> Vec<BookSpan> {
     }
     out
 }
+
+// ---------------------------------------------------------------- ordered assignment (monotone book order)
+
+/// Books printed in each volume, in Swete's order (canon ids; see `docs/SWETE_OCR.md` section 13).
+pub fn volume_book_order(vol: u32) -> Vec<usize> {
+    let canons: &[&str] = match vol {
+        1 => &[
+            "Genesis",
+            "Exodus",
+            "Leviticus",
+            "Numbers",
+            "Deuteronomy",
+            "Joshua",
+            "Judges",
+            "Ruth",
+            "1Samuel",
+            "2Samuel",
+            "1Kings",
+            "2Kings",
+        ],
+        2 => &[
+            "1Chronicles",
+            "2Chronicles",
+            "1Esdras",
+            "Ezra",
+            "Esther",
+            "Judith",
+            "Tobit",
+            "Psalms",
+            "Odes",
+            "Proverbs",
+            "Ecclesiastes",
+            "SongofSolomon",
+            "Job",
+            "Wisdom",
+            "Sirach",
+            "PsalmsofSolomon",
+        ],
+        _ => &[
+            "Hosea",
+            "Amos",
+            "Micah",
+            "Joel",
+            "Obadiah",
+            "Jonah",
+            "Nahum",
+            "Habakkuk",
+            "Zephaniah",
+            "Haggai",
+            "Zechariah",
+            "Malachi",
+            "Isaiah",
+            "Jeremiah",
+            "Baruch",
+            "Lamentations",
+            "LetterofJeremiah",
+            "Ezekiel",
+            "Daniel",
+            "Susanna",
+            "Bel",
+            "1Maccabees",
+            "2Maccabees",
+            "3Maccabees",
+            "4Maccabees",
+        ],
+    };
+    canons
+        .iter()
+        .filter_map(|c| BOOKS.iter().position(|b| b.canon == *c))
+        .collect()
+}
+
+/// What a leaf's head says, without committing to one book: the name group (all numbered books share one
+/// name) plus the letter candidates and the appendix marker (`[ΑΡΡ.`, the apparatus appendix at the back).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HeadInfo {
+    /// Printed Greek name matched (`BOOKS[i].head`), if any.
+    pub name: Option<&'static str>,
+    /// Edit distance of the name match.
+    pub dist: usize,
+    /// Letter candidates read after the name (`Α`..`Δ`; `Τ'` and similar count as Γ).
+    pub letters: Vec<char>,
+    /// The head carries the appendix marker.
+    pub appendix: bool,
+    /// The name came from a large title line.
+    pub from_title: bool,
+}
+
+fn letter_candidates(tok: &str) -> Vec<char> {
+    let mut v = Vec::new();
+    for c in tok.chars() {
+        let m = match c {
+            'Α' | 'Λ' => Some('Α'),
+            'Β' => Some('Β'),
+            'Γ' | 'Τ' | 'Π' => Some('Γ'),
+            'Δ' => Some('Δ'),
+            _ => None,
+        };
+        if let Some(m) = m {
+            if !v.contains(&m) {
+                v.push(m);
+            }
+        }
+    }
+    v
+}
+
+/// Words of the top band grouped into rows (by vertical position), top row first, each left to right.
+fn band_rows(page: &OcrPage, max_top_frac: f32) -> Vec<Vec<String>> {
+    let limit = (page.height as f32 * max_top_frac) as i32;
+    let mut ws: Vec<(i32, i32, String)> = page
+        .words
+        .iter()
+        .filter(|w| w.top < limit)
+        .map(|w| (w.top + w.height / 2, w.left, norm_head(&w.text)))
+        .filter(|(_, _, n)| !n.is_empty())
+        .collect();
+    ws.sort_by_key(|w| w.0);
+    let mut rows: Vec<Vec<(i32, i32, String)>> = Vec::new();
+    for w in ws {
+        match rows.last_mut() {
+            Some(r) if w.0 - r.last().map_or(0, |x| x.0) <= 30 => r.push(w),
+            _ => rows.push(vec![w]),
+        }
+    }
+    rows.into_iter()
+        .map(|mut r| {
+            r.sort_by_key(|w| w.1);
+            r.into_iter().map(|w| w.2).collect()
+        })
+        .collect()
+}
+
+/// Read the head of a page as a [`HeadInfo`].
+pub fn read_head_info(page: &OcrPage) -> HeadInfo {
+    let rows = band_rows(page, 0.075);
+    let words: Vec<String> = rows.iter().flatten().cloned().collect();
+    let appendix = words
+        .iter()
+        .any(|w| w.chars().count() == 3 && edit_distance(w, "ΑΡΡ") <= 1);
+    // Best name over single or joined word pairs, tolerant like `match_name`.
+    let mut best: Option<(usize, &'static str, usize)> = None; // (word index after name, name, dist)
+    let mut best_row: &[String] = &[];
+    for row in rows.iter().take(3) {
+        for start in 0..row.len().min(5) {
+            for take in 1..=2usize {
+                if start + take > row.len() {
+                    continue;
+                }
+                let joined: String = row[start..start + take].concat();
+                if joined.chars().count() < 3 {
+                    continue;
+                }
+                for def in BOOKS {
+                    if def.head.chars().count() > joined.chars().count() + 4 {
+                        continue;
+                    }
+                    let d = edit_distance(&joined, def.head);
+                    if d > allowed_distance(def.head.chars().count()) {
+                        continue;
+                    }
+                    if best.is_none_or(|(_, _, bd)| d < bd) {
+                        best = Some((start + take, def.head, d));
+                        best_row = row;
+                    }
+                }
+            }
+        }
+        if best.is_some() {
+            break;
+        }
+    }
+    if let Some((after, name, dist)) = best {
+        // Letter candidates: the next two words only when they are short (a name never follows).
+        let mut letters = Vec::new();
+        for w in best_row.iter().skip(after).take(3) {
+            if w.chars().count() <= 2 {
+                for c in letter_candidates(w) {
+                    if !letters.contains(&c) {
+                        letters.push(c);
+                    }
+                }
+            }
+            if !letters.is_empty() {
+                break;
+            }
+        }
+        return HeadInfo {
+            name: Some(name),
+            dist,
+            letters,
+            appendix,
+            from_title: false,
+        };
+    }
+    let r = read_head(page);
+    HeadInfo {
+        name: r.book.map(|i| BOOKS[i].head),
+        dist: if r.book.is_some() { r.dist } else { 0 },
+        letters: r
+            .book
+            .and_then(|i| BOOKS[i].letter)
+            .into_iter()
+            .collect::<Vec<_>>(),
+        appendix,
+        from_title: r.from_title,
+    }
+}
+
+const NEW_SPAN: f64 = 4.0;
+const SKIP_BOOK: f64 = 1.5;
+const BACKWARD: f64 = 14.0;
+
+/// Cost of labelling a leaf as `book` given its head.
+fn leaf_cost(h: &HeadInfo, book: usize) -> f64 {
+    let def = &BOOKS[book];
+    let Some(name) = h.name else {
+        return 0.3;
+    };
+    let name_cost = if name == def.head {
+        h.dist as f64 * 0.5
+    } else {
+        3.0
+    };
+    let letter_cost = match def.letter {
+        Some(l) if name == def.head => {
+            if h.letters.is_empty() {
+                0.6
+            } else if h.letters.contains(&l) {
+                0.0
+            } else {
+                2.0
+            }
+        }
+        _ => 0.0,
+    };
+    name_cost + letter_cost
+}
+
+/// Assign leaves to the books of one volume with a Viterbi pass over the book order: labels are
+/// monotone (a small cost allows skipping a book, a large one going back), letters of numbered
+/// books are weak evidence that the whole span outvotes, and leaves after the appendix marker are
+/// back matter. `reads` are `(leaf, head)` in leaf order, `order` the volume's book indices.
+pub fn assign_books_ordered(reads: &[(u32, HeadInfo)], order: &[usize]) -> Vec<BookSpan> {
+    let n = reads.len();
+    let m = order.len();
+    if n == 0 || m == 0 {
+        return Vec::new();
+    }
+    // States 0..m = books, m = front matter, m+1 = back matter (absorbing).
+    let front = m;
+    let back = m + 1;
+    let s = m + 2;
+    let mut cost = vec![vec![f64::INFINITY; s]; n];
+    let mut from = vec![vec![usize::MAX; s]; n];
+    let obs = |h: &HeadInfo, st: usize| -> f64 {
+        if st == front {
+            if h.name.is_some() && h.dist <= 1 {
+                4.0
+            } else {
+                0.2
+            }
+        } else if st == back {
+            if h.appendix {
+                0.0
+            } else if h.name.is_some() {
+                3.0
+            } else {
+                0.4
+            }
+        } else if h.appendix {
+            2.5
+        } else {
+            leaf_cost(h, order[st])
+        }
+    };
+    for st in 0..s {
+        if st == front || st < m {
+            let start = if st == front { 0.0 } else { 6.0 };
+            cost[0][st] = start + obs(&reads[0].1, st);
+        }
+    }
+    for i in 1..n {
+        for st in 0..s {
+            let o = obs(&reads[i].1, st);
+            for pst in 0..s {
+                let c0 = cost[i - 1][pst];
+                if !c0.is_finite() {
+                    continue;
+                }
+                let t = if pst == st {
+                    0.0
+                } else if pst == back {
+                    continue;
+                } else if st == front {
+                    continue;
+                } else if st == back {
+                    NEW_SPAN
+                } else if pst == front {
+                    NEW_SPAN
+                } else if st > pst {
+                    NEW_SPAN + SKIP_BOOK * (st - pst - 1) as f64
+                } else {
+                    BACKWARD
+                };
+                let c = c0 + t + o;
+                if c < cost[i][st] {
+                    cost[i][st] = c;
+                    from[i][st] = pst;
+                }
+            }
+        }
+    }
+    let mut st = (0..s)
+        .min_by(|a, b| cost[n - 1][*a].total_cmp(&cost[n - 1][*b]))
+        .unwrap_or(0);
+    let mut labels = vec![front; n];
+    for i in (0..n).rev() {
+        labels[i] = st;
+        if i > 0 {
+            st = from[i][st];
+        }
+    }
+    let mut spans: Vec<BookSpan> = Vec::new();
+    for (i, &lab) in labels.iter().enumerate() {
+        if lab >= m {
+            continue;
+        }
+        let leaf = reads[i].0;
+        let hit = reads[i]
+            .1
+            .name
+            .is_some_and(|nm| nm == BOOKS[order[lab]].head) as usize;
+        match spans.last_mut() {
+            Some(sp) if sp.book == order[lab] && labels[i - 1] == lab => {
+                sp.last_leaf = leaf;
+                sp.head_hits += hit;
+            }
+            _ => spans.push(BookSpan {
+                book: order[lab],
+                first_leaf: leaf,
+                last_leaf: leaf,
+                head_hits: hit,
+            }),
+        }
+    }
+    // The title leaves (headless, just before a book's first head) belong to the new book; trailing
+    // headless leaves after the last head of the final span (indices, blanks) are cut off.
+    for k in 0..spans.len() {
+        let first = spans[k].first_leaf;
+        let mut start = first;
+        let idx = reads.iter().position(|r| r.0 == first).unwrap_or(0);
+        let lower = if k == 0 { 0 } else { spans[k - 1].last_leaf };
+        let mut j = idx;
+        while j > 0 && idx - j < 2 {
+            let (leaf, h) = (&reads[j - 1].0, &reads[j - 1].1);
+            if *leaf <= lower || h.name.is_some() || h.appendix {
+                break;
+            }
+            start = *leaf;
+            j -= 1;
+        }
+        if k > 0 && start <= spans[k - 1].last_leaf {
+            start = spans[k - 1].last_leaf + 1;
+        }
+        spans[k].first_leaf = start;
+        if k > 0 {
+            spans[k - 1].last_leaf = spans[k - 1].last_leaf.min(start.saturating_sub(1));
+        }
+    }
+    // Extend each span up to the next one's start (headless leaves between), cut the final tail.
+    for k in 0..spans.len() {
+        if k + 1 < spans.len() {
+            spans[k].last_leaf = spans[k + 1].first_leaf - 1;
+        } else {
+            let last_hit = reads
+                .iter()
+                .filter(|r| {
+                    r.0 >= spans[k].first_leaf
+                        && !r.1.appendix
+                        && r.1.name.is_some_and(|nm| nm == BOOKS[spans[k].book].head)
+                })
+                .map(|r| r.0)
+                .max()
+                .unwrap_or(spans[k].last_leaf);
+            spans[k].last_leaf = (last_hit + 1).min(spans[k].last_leaf);
+        }
+    }
+    spans
+}

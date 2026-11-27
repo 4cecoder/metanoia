@@ -22,6 +22,7 @@ use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{io_err, ContentError, Result};
+use crate::swete_align::{align, Alignment, Costs, LineObs, PageAnchor};
 
 /// Witness id of the transcription.
 pub const WITNESS_ID: &str = "grc-swete";
@@ -1428,6 +1429,16 @@ fn boundary(
 
 /// Parse a scan run into verses. Pages must be given in book order.
 pub fn post_process(pages: &[OcrPage], opts: &PostOptions) -> PostOutput {
+    post_process_with(pages, opts, &BTreeMap::new())
+}
+
+/// [`post_process`] with a second structural prior (verse counts of another versification, counts only):
+/// a chapter may end at either count without penalty. Swete's chapter division follows neither exactly.
+pub fn post_process_with(
+    pages: &[OcrPage],
+    opts: &PostOptions,
+    alt_counts: &BTreeMap<u32, u32>,
+) -> PostOutput {
     let layouts: Vec<PageLayout> = pages.iter().map(|p| layout_page(p, &opts.layout)).collect();
     let mut lines: Vec<TextLine> = Vec::new();
     let mut apparatus = Vec::new();
@@ -1503,10 +1514,92 @@ pub fn post_process(pages: &[OcrPage], opts: &PostOptions) -> PostOutput {
     let mut anchored_page: Option<usize> = None;
     let mut anchors: Vec<String> = Vec::new();
 
-    for line in &lines {
+    // Whole-book alignment (when a structural prior exists): plan the verse starts of every line.
+    let plan: Option<Alignment> = (!opts.verse_counts.is_empty()).then(|| {
+        let obs: Vec<LineObs> = lines
+            .iter()
+            .enumerate()
+            .map(|(i, l)| LineObs {
+                page: l.page,
+                after_stop: i == 0
+                    || lines[i - 1]
+                        .toks
+                        .last()
+                        .is_none_or(|t| ends_sentence(&t.text)),
+                nums: l.margins.verse_numbers.clone(),
+                weak: l.margins.weak.clone(),
+                roman: l.margins.chapter_roman,
+                roman_alt: l.margins.roman_alt,
+                heading_before: l.heading_before,
+                ncand: l
+                    .toks
+                    .iter()
+                    .filter(|t| t.digit_prefix.is_some() || t.junk_prefix || t.fused)
+                    .count(),
+            })
+            .collect();
+        let anchors: Vec<Option<PageAnchor>> = layouts
+            .iter()
+            .map(|l| {
+                l.head
+                    .as_ref()
+                    .filter(|h| h.verse >= 1)
+                    .map(|h| PageAnchor {
+                        chapter: h.chapter,
+                        verse: h.verse,
+                        first: h.left,
+                    })
+            })
+            .collect();
+        let al = align(
+            &obs,
+            &anchors,
+            &opts.verse_counts,
+            alt_counts,
+            (chapter, verse),
+            &Costs::default(),
+        );
+        if std::env::var_os("SWETE_DEBUG_ALIGN").is_some() {
+            let tag = |p: usize| {
+                layouts[p]
+                    .label
+                    .rsplit('_')
+                    .next()
+                    .unwrap_or("")
+                    .to_string()
+            };
+            for (i, (o, st)) in obs.iter().zip(&al.starts).enumerate() {
+                let text: Vec<&str> = lines[i]
+                    .toks
+                    .iter()
+                    .take(4)
+                    .map(|t| t.text.as_str())
+                    .collect();
+                eprintln!(
+                    "L{i} {} nums={:?} weak={:?} rom={:?}/{:?} hd={} cand={} -> {:?} | {}",
+                    tag(o.page),
+                    o.nums,
+                    o.weak,
+                    o.roman,
+                    o.roman_alt,
+                    o.heading_before,
+                    o.ncand,
+                    st,
+                    text.join(" ")
+                );
+            }
+            for (p, a) in anchors.iter().enumerate() {
+                eprintln!("HEAD {} {:?}", tag(p), a);
+            }
+        }
+        al
+    });
+
+    for (li, line) in lines.iter().enumerate() {
+        let mut first_at_line_start = false;
         // Running-head anchor: a verso head names the first verse that starts on the page. When our count lags
         // behind it (numerals lost on the previous page), jump forward so the numerals here are accepted.
-        if anchored_page != Some(line.page) {
+        if plan.is_none() && anchored_page != Some(line.page) {
             anchored_page = Some(line.page);
             if let Some(h) = layouts[line.page]
                 .head
@@ -1538,167 +1631,238 @@ pub fn post_process(pages: &[OcrPage], opts: &PostOptions) -> PostOutput {
                 }
             }
         }
-        // Chapter changes.
-        let mut forced_start_at_line = None;
-        if line.heading_before {
-            chapter += 1;
-            verse = 0;
-            b.open(chapter, 0, Some("chapter-from-heading"));
-            first_open = false;
-            seen_per_page
-                .entry(line.page)
-                .or_default()
-                .push((chapter, 0));
-        } else if let Some(r) = line.margins.chapter_roman {
-            // With a structural prior a roman numeral only opens a chapter near the end of the current one;
-            // earlier it is a verse numeral printed in capitals (`II` = 11).
-            let plausible = opts
-                .verse_counts
-                .get(&chapter)
-                .is_none_or(|n| verse + 2 >= *n);
-            if r == chapter + 1 && plausible {
-                chapter = r;
-                verse = 1;
-                b.open(chapter, 1, None);
+        let mut starts: Vec<(usize, u32, u32, Option<&'static str>)> = Vec::new();
+        if let Some(plan) = &plan {
+            // Planned by the alignment: heading starts and roman chapter starts open at the line start,
+            // the other starts are placed on tokens (numeral match, inline marker, sentence end).
+            let before_chapter = chapter;
+            let mut rest: Vec<(u32, u32)> = Vec::new();
+            for &(c, v) in &plan.starts[li] {
+                if v == 0 {
+                    chapter = c;
+                    verse = 0;
+                    b.close();
+                    b.open(c, 0, Some("chapter-from-heading"));
+                    first_open = false;
+                    seen_per_page.entry(line.page).or_default().push((c, 0));
+                } else {
+                    rest.push((c, v));
+                }
+            }
+            if let Some(&(c, 1)) = rest.first() {
+                if c != before_chapter && line.margins.chapter_roman == Some(c) {
+                    chapter = c;
+                    verse = 1;
+                    b.open(c, 1, None);
+                    first_open = false;
+                    seen_per_page.entry(line.page).or_default().push((c, 1));
+                    rest.remove(0);
+                    first_at_line_start = true;
+                }
+            }
+            let cands: Vec<usize> = line
+                .toks
+                .iter()
+                .enumerate()
+                .filter(|(i, t)| {
+                    (t.digit_prefix.is_some() || t.junk_prefix || t.fused)
+                        && !(*i == 0 && first_at_line_start)
+                })
+                .map(|(i, _)| i)
+                .collect();
+            let lead = rest.len().saturating_sub(cands.len());
+            let mut used = 0usize;
+            let mut last_idx: Option<usize> = if first_at_line_start { Some(0) } else { None };
+            let mut cur_chapter = chapter;
+            for (k, (c, n)) in rest.iter().copied().enumerate() {
+                let (idx, mut flag) = if k < lead {
+                    boundary(line, n, last_idx.map_or(0, |i| i + 1), prev_end.as_deref())
+                } else {
+                    let i = cands[used];
+                    used += 1;
+                    (i, None)
+                };
+                let has_numeral =
+                    line.margins.verse_numbers.contains(&n) || line.margins.roman_alt == Some(n);
+                if flag.is_none() && !has_numeral && k < lead {
+                    flag = Some("verse-inferred");
+                }
+                if c != cur_chapter {
+                    flag = flag.or(Some("chapter-inferred"));
+                    cur_chapter = c;
+                }
+                starts.push((idx.max(last_idx.map_or(0, |i| i + 1)), c, n, flag));
+                last_idx = Some(idx.max(last_idx.map_or(0, |i| i + 1)));
+            }
+        } else {
+            // Chapter changes.
+            let mut forced_start_at_line = None;
+            if line.heading_before {
+                chapter += 1;
+                verse = 0;
+                b.open(chapter, 0, Some("chapter-from-heading"));
                 first_open = false;
-                forced_start_at_line = Some(1);
                 seen_per_page
                     .entry(line.page)
                     .or_default()
-                    .push((chapter, 1));
+                    .push((chapter, 0));
+            } else if let Some(r) = line.margins.chapter_roman {
+                // With a structural prior a roman numeral only opens a chapter near the end of the current one;
+                // earlier it is a verse numeral printed in capitals (`II` = 11).
+                let plausible = opts
+                    .verse_counts
+                    .get(&chapter)
+                    .is_none_or(|n| verse + 2 >= *n);
+                if r == chapter + 1 && plausible {
+                    chapter = r;
+                    verse = 1;
+                    b.open(chapter, 1, None);
+                    first_open = false;
+                    forced_start_at_line = Some(1);
+                    seen_per_page
+                        .entry(line.page)
+                        .or_default()
+                        .push((chapter, 1));
+                }
             }
-        }
-        // A margin numeral 1 deep inside a chapter can only be a chapter start whose roman numeral the
-        // OCR missed. With a structural prior the chapter must also have reached its expected length
-        // (spurious `1` readings from strips are common); without one, any numeral 1 after verse 3 counts.
-        let chapter_len = opts.verse_counts.get(&chapter).copied();
-        let at_chapter_end = chapter_len.is_some_and(|n| verse + 1 >= n);
-        let one_means_chapter = match chapter_len {
-            Some(_) => at_chapter_end,
-            None => verse >= 3,
-        };
-        let numeral_one = line.margins.verse_numbers.contains(&1)
-            || (chapter_len.is_some() && line.margins.roman_alt == Some(1));
-        // Verse 1 of the next chapter lost: the next numerals are 2 or 3 right after the chapter end.
-        let lost_one = at_chapter_end
-            && verse >= chapter_len.unwrap_or(u32::MAX)
-            && line
+            // A margin numeral 1 deep inside a chapter can only be a chapter start whose roman numeral the
+            // OCR missed. With a structural prior the chapter must also have reached its expected length
+            // (spurious `1` readings from strips are common); without one, any numeral 1 after verse 3 counts.
+            let chapter_len = opts.verse_counts.get(&chapter).copied();
+            let at_chapter_end = chapter_len.is_some_and(|n| verse + 1 >= n);
+            let one_means_chapter = match chapter_len {
+                Some(_) => at_chapter_end,
+                None => verse >= 3,
+            };
+            let numeral_one = line.margins.verse_numbers.contains(&1)
+                || (chapter_len.is_some() && line.margins.roman_alt == Some(1));
+            // Verse 1 of the next chapter lost: the next numerals are 2 or 3 right after the chapter end.
+            let lost_one = at_chapter_end
+                && verse >= chapter_len.unwrap_or(u32::MAX)
+                && line
+                    .margins
+                    .verse_numbers
+                    .iter()
+                    .any(|n| (2..=3).contains(n))
+                && !line.margins.verse_numbers.iter().any(|n| *n > verse);
+            if forced_start_at_line.is_none() && one_means_chapter && (numeral_one || lost_one) {
+                chapter += 1;
+                verse = if lost_one && !numeral_one { 1 } else { 0 };
+                b.close();
+                chapter_without_roman = true;
+            }
+            // Verse boundaries on this line, in order.
+            let mut starts_old: Vec<(usize, u32, Option<&'static str>)> = Vec::new();
+            let mut tmp_verse = verse;
+            // Inline marker candidates: superscript numerals read as digits, junk or a letter fused to the word.
+            let cands: Vec<usize> = line
+                .toks
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| t.digit_prefix.is_some() || t.junk_prefix || t.fused)
+                .map(|(i, _)| i)
+                .collect();
+            let mut numerals: Vec<u32> = line
                 .margins
                 .verse_numbers
                 .iter()
-                .any(|n| (2..=3).contains(n))
-            && !line.margins.verse_numbers.iter().any(|n| *n > verse);
-        if forced_start_at_line.is_none() && one_means_chapter && (numeral_one || lost_one) {
-            chapter += 1;
-            verse = if lost_one && !numeral_one { 1 } else { 0 };
-            b.close();
-            chapter_without_roman = true;
-        }
-        // Verse boundaries on this line, in order.
-        let mut starts: Vec<(usize, u32, Option<&'static str>)> = Vec::new();
-        let mut tmp_verse = verse;
-        // Inline marker candidates: superscript numerals read as digits, junk or a letter fused to the word.
-        let cands: Vec<usize> = line
-            .toks
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| t.digit_prefix.is_some() || t.junk_prefix || t.fused)
-            .map(|(i, _)| i)
-            .collect();
-        let mut numerals: Vec<u32> = line
-            .margins
-            .verse_numbers
-            .iter()
-            .copied()
-            .filter(|n| *n > 0 && forced_start_at_line != Some(*n))
-            .collect();
-        if numerals.is_empty() {
-            // Unreadable numerals only count when the line has no readable one.
-            numerals.extend(
-                line.margins
-                    .verse_numbers
-                    .iter()
-                    .filter(|n| **n == 0)
-                    .take(1),
-            );
-        }
-        // A roman token that is not the next chapter is a verse numeral printed in capitals (II = 11).
-        if let (Some(_), Some(alt)) = (line.margins.chapter_roman, line.margins.roman_alt) {
-            if forced_start_at_line.is_none() || alt != 1 {
-                numerals.push(alt);
-                numerals.sort_unstable();
+                .copied()
+                .filter(|n| *n > 0 && forced_start_at_line != Some(*n))
+                .collect();
+            if numerals.is_empty() {
+                // Unreadable numerals only count when the line has no readable one.
+                numerals.extend(
+                    line.margins
+                        .verse_numbers
+                        .iter()
+                        .filter(|n| **n == 0)
+                        .take(1),
+                );
             }
-        }
-        let cap = opts.verse_counts.get(&chapter).copied().unwrap_or(u32::MAX);
-        // Numerals the sequence can accept (forward, small step, within the chapter's expected length).
-        let mut accepted: Vec<u32> = Vec::new();
-        let try_accept = |n: u32, tmp: u32| n > tmp && n <= tmp + 3 && n <= cap.max(tmp + 1);
-        for &n in &numerals {
-            let n = if n == 0 { tmp_verse + 1 } else { n };
-            if try_accept(n, tmp_verse) {
-                accepted.push(n);
-                tmp_verse = n;
-            }
-        }
-        if accepted.is_empty() {
-            // A leading digit lost to a bracket or a speck (15 read as 5): repair against the sequence.
-            for &n in numerals.iter().filter(|n| **n > 0) {
-                let suffix = n.to_string();
-                if let Some(m) = (tmp_verse + 1..=tmp_verse + 3)
-                    .find(|m| m.to_string().ends_with(&suffix) && try_accept(*m, tmp_verse))
-                {
-                    accepted.push(m);
-                    break;
+            // A roman token that is not the next chapter is a verse numeral printed in capitals (II = 11).
+            if let (Some(_), Some(alt)) = (line.margins.chapter_roman, line.margins.roman_alt) {
+                if forced_start_at_line.is_none() || alt != 1 {
+                    numerals.push(alt);
+                    numerals.sort_unstable();
                 }
             }
-        }
-        tmp_verse = verse;
-        // Surplus numerals (more numerals than inline markers) begin at the line start.
-        let lead = accepted.len().saturating_sub(cands.len());
-        let mut used = 0usize;
-        let mut last_idx: Option<usize> = None;
-        for (k, n) in accepted.iter().copied().enumerate() {
-            let (idx, mut flag) = if k < lead {
-                boundary(line, n, last_idx.map_or(0, |i| i + 1), prev_end.as_deref())
-            } else {
-                let i = cands[used];
-                used += 1;
-                (i, None)
-            };
-            if n != tmp_verse + 1 {
-                flag = flag.or(Some("verse-gap"));
+            let cap = opts.verse_counts.get(&chapter).copied().unwrap_or(u32::MAX);
+            // Numerals the sequence can accept (forward, small step, within the chapter's expected length).
+            let mut accepted: Vec<u32> = Vec::new();
+            let try_accept = |n: u32, tmp: u32| n > tmp && n <= tmp + 3 && n <= cap.max(tmp + 1);
+            for &n in &numerals {
+                let n = if n == 0 { tmp_verse + 1 } else { n };
+                if try_accept(n, tmp_verse) {
+                    accepted.push(n);
+                    tmp_verse = n;
+                }
             }
-            starts.push((idx, n, flag));
-            last_idx = Some(idx);
-            tmp_verse = n;
-        }
-        // Remaining inline markers without a margin numeral: accept the likely ones as the next verse.
-        for &i in &cands[used..] {
-            let t = &line.toks[i];
-            let after_stop = if i == 0 {
-                prev_end.as_deref().is_none_or(ends_sentence)
-            } else {
-                ends_sentence(&line.toks[i - 1].text)
-            };
-            let strong =
-                t.fused || t.digit_prefix == Some(tmp_verse + 1) || (t.junk_prefix && after_stop);
-            if strong
-                && last_idx.is_none_or(|l| i > l)
-                && !(i == 0 && forced_start_at_line.is_some())
-            {
-                tmp_verse += 1;
-                starts.push((i, tmp_verse, Some("verse-inferred")));
-                last_idx = Some(i);
+            if accepted.is_empty() {
+                // A leading digit lost to a bracket or a speck (15 read as 5): repair against the sequence.
+                for &n in numerals.iter().filter(|n| **n > 0) {
+                    let suffix = n.to_string();
+                    if let Some(m) = (tmp_verse + 1..=tmp_verse + 3)
+                        .find(|m| m.to_string().ends_with(&suffix) && try_accept(*m, tmp_verse))
+                    {
+                        accepted.push(m);
+                        break;
+                    }
+                }
             }
+            tmp_verse = verse;
+            // Surplus numerals (more numerals than inline markers) begin at the line start.
+            let lead = accepted.len().saturating_sub(cands.len());
+            let mut used = 0usize;
+            let mut last_idx: Option<usize> = None;
+            for (k, n) in accepted.iter().copied().enumerate() {
+                let (idx, mut flag) = if k < lead {
+                    boundary(line, n, last_idx.map_or(0, |i| i + 1), prev_end.as_deref())
+                } else {
+                    let i = cands[used];
+                    used += 1;
+                    (i, None)
+                };
+                if n != tmp_verse + 1 {
+                    flag = flag.or(Some("verse-gap"));
+                }
+                starts_old.push((idx, n, flag));
+                last_idx = Some(idx);
+                tmp_verse = n;
+            }
+            // Remaining inline markers without a margin numeral: accept the likely ones as the next verse.
+            for &i in &cands[used..] {
+                let t = &line.toks[i];
+                let after_stop = if i == 0 {
+                    prev_end.as_deref().is_none_or(ends_sentence)
+                } else {
+                    ends_sentence(&line.toks[i - 1].text)
+                };
+                let strong = t.fused
+                    || t.digit_prefix == Some(tmp_verse + 1)
+                    || (t.junk_prefix && after_stop);
+                if strong
+                    && last_idx.is_none_or(|l| i > l)
+                    && !(i == 0 && forced_start_at_line.is_some())
+                {
+                    tmp_verse += 1;
+                    starts_old.push((i, tmp_verse, Some("verse-inferred")));
+                    last_idx = Some(i);
+                }
+            }
+            starts = starts_old
+                .into_iter()
+                .map(|(i, n, f)| (i, chapter, n, f))
+                .collect();
         }
         starts.sort_by_key(|s| s.0);
         for (i, tok) in line.toks.iter().enumerate() {
-            while let Some((idx, n, flag)) = starts.first().copied() {
+            while let Some((idx, ch, n, flag)) = starts.first().copied() {
                 if idx != i {
                     break;
                 }
                 starts.remove(0);
                 verse = n;
+                chapter = ch;
                 let flag = if n == 1 && chapter_without_roman {
                     chapter_without_roman = false;
                     Some("chapter-inferred")
@@ -1727,8 +1891,9 @@ pub fn post_process(pages: &[OcrPage], opts: &PostOptions) -> PostOutput {
                 leading_cur.push_str(&tok.text);
             }
         }
-        for (_, n, flag) in starts {
+        for (_, ch, n, flag) in starts {
             verse = n;
+            chapter = ch;
             b.open(chapter, n, flag.or(Some("boundary-forced")));
             seen_per_page
                 .entry(line.page)
