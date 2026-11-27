@@ -635,5 +635,6 @@ status = "todo"
 id = "DESKTOP.voice-tab"
 title = "Desktop narration: Play/Pause/Stop via metanoia-tts worker process (split binary), cpal streaming playback, verse-follow highlighting, voice picker (narrator library + clones); AudioSink in runtime"
 wave = 9
-status = "todo"
+status = "active"
+owner = "Desktop narration + QA follow-ups (sonnet)"
 deps = ["W7.qwen-pipeline"]
