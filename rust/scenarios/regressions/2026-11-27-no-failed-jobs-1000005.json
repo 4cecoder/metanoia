@@ -1,0 +1,171 @@
+{
+  "name": "regressions_no_failed_jobs_1000005",
+  "qa": {
+    "detail": "job `chapter` failed: \"no verses for Matthew 1 in eng-lxxe\"",
+    "episode": "ep002",
+    "invariant": "no-failed-jobs",
+    "reproduced": true,
+    "seed": 1000005
+  },
+  "step_delay_ms": 150,
+  "steps": [
+    {
+      "dispatch": {
+        "passage": {
+          "book": "Sirach",
+          "chapter": 34,
+          "verse": null,
+          "version": "eng-lxxe"
+        },
+        "type": "navigate"
+      }
+    },
+    {
+      "click": {
+        "label": "Next chapter"
+      }
+    },
+    {
+      "click": {
+        "label": "Next chapter"
+      }
+    },
+    {
+      "click": {
+        "label": "Next chapter"
+      }
+    },
+    {
+      "click": {
+        "label": "Next chapter"
+      }
+    },
+    {
+      "click": {
+        "label": "Next chapter"
+      }
+    },
+    {
+      "click": {
+        "label": "Next chapter"
+      }
+    },
+    {
+      "click": {
+        "label": "Next chapter"
+      }
+    },
+    {
+      "click": {
+        "label": "Next chapter"
+      }
+    },
+    {
+      "click": {
+        "label": "Next chapter"
+      }
+    },
+    {
+      "click": {
+        "label": "Next chapter"
+      }
+    },
+    {
+      "click": {
+        "label": "Next chapter"
+      }
+    },
+    {
+      "click": {
+        "label": "Next chapter"
+      }
+    },
+    {
+      "click": {
+        "label": "Next chapter"
+      }
+    },
+    {
+      "click": {
+        "label": "Next chapter"
+      }
+    },
+    {
+      "click": {
+        "label": "Next chapter"
+      }
+    },
+    {
+      "click": {
+        "label": "Next chapter"
+      }
+    },
+    {
+      "click": {
+        "label": "Next chapter"
+      }
+    },
+    {
+      "click": {
+        "label": "Next chapter"
+      }
+    },
+    {
+      "click": {
+        "label": "Next chapter"
+      }
+    },
+    {
+      "click": {
+        "label": "Next chapter"
+      }
+    },
+    {
+      "click": {
+        "label": "Next chapter"
+      }
+    },
+    {
+      "click": {
+        "label": "Next chapter"
+      }
+    },
+    {
+      "click": {
+        "label": "Next chapter"
+      }
+    },
+    {
+      "click": {
+        "label": "Next chapter"
+      }
+    },
+    {
+      "click": {
+        "label": "Next chapter"
+      }
+    },
+    {
+      "click": {
+        "label": "Next chapter"
+      }
+    },
+    {
+      "click": {
+        "label": "Next chapter"
+      }
+    },
+    {
+      "click": {
+        "label": "Next chapter"
+      }
+    },
+    {
+      "screenshot": "violation"
+    }
+  ],
+  "window": [
+    1280,
+    800
+  ]
+}
