@@ -432,8 +432,8 @@ deps = ["W6.control-wiring"]
 id = "QA1.gap-hunt-loop"
 title = "Recurring: run all scenarios + mh qa adversarial runs via mh app; every failure/gap -> regression scenario + TDD fix task; parity rows promoted to 'verified' only with passing headed scenario"
 wave = 7
-status = "active"
-owner = "Fix QA findings (TDD)"
+status = "blocked"
+note = "PARKED 2026-11-26 - resume per docs/HANDOFF-2026-11-26.md"
 deps = ["W6.control-wiring", "W6.qa-adversarial"]
 accept = "mh all green; mh status: 0 parity rows below 'ported' for in-scope features"
 
@@ -486,8 +486,8 @@ status = "done"
 id = "CONTENT.swete-ocr"
 title = "Swete LXX OCR v2: margin-strip re-OCR for verse/chapter numerals, running-head anchoring, lacuna flags; full 3-volume OCR run; AI-assisted proofreading (vision model compares flagged words to page image, human confirms uncertain); per-book release gate (verse counts = Brenton, 0 validator hits, all proofread)"
 wave = 8
-status = "active"
-owner = "Swete OCR v2: margins + full run (sonnet)"
+status = "blocked"
+note = "PARKED 2026-11-26 - resume per docs/HANDOFF-2026-11-26.md"
 
 [[task]]
 id = "DSS.engine"
@@ -622,8 +622,8 @@ status = "todo"
 id = "QWEN.encoder-stream"
 title = "Codec encoder (WAV -> RVQ codes, == ref-codes.bin) for ICL from fresh clips + stateful streaming decoder (no re-decode per flush); first audio <= 2 frames"
 wave = 9
-status = "active"
-owner = "Qwen codec encoder + streaming dec (sonnet)"
+status = "blocked"
+note = "PARKED 2026-11-26 - resume per docs/HANDOFF-2026-11-26.md"
 
 [[task]]
 id = "QWEN.speaker-exact"
@@ -635,6 +635,6 @@ status = "todo"
 id = "DESKTOP.voice-tab"
 title = "Desktop narration: Play/Pause/Stop via metanoia-tts worker process (split binary), cpal streaming playback, verse-follow highlighting, voice picker (narrator library + clones); AudioSink in runtime"
 wave = 9
-status = "active"
-owner = "Desktop narration + QA follow-ups (sonnet)"
+status = "blocked"
+note = "PARKED 2026-11-26 - resume per docs/HANDOFF-2026-11-26.md"
 deps = ["W7.qwen-pipeline"]
