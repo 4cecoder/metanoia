@@ -418,7 +418,7 @@ accept = "./gradlew testDebugUnitTest assembleDebug (JDK 21)"
 id = "PERF1.engine"
 title = "Qwen speed: NEON/SIMD q8 kernel (safe std::arch via portable path), Metal backend for talker/codec, streaming decode; target RTF < 0.3 on M-series CPU"
 wave = 8
-status = "todo"
+status = "done"
 deps = ["W7.qwen-pipeline"]
 
 [[task]]

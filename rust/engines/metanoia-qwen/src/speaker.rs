@@ -81,94 +81,141 @@ fn load_tensor(g: &GgufFile, name: &str) -> Result<(GgmlDType, Vec<usize>, Vec<f
     Ok((dtype, dims, v))
 }
 
-/// Exact IEEE 754 `f64` to binary16 bits (round to nearest, ties to even).
-#[inline]
-fn f64_to_f16(x: f64) -> u16 {
+/// Branchless IEEE 754 `f64` -> binary16 rounding (round to nearest, ties to even),
+/// returned as an exact `f64`. Exact for all finite binary16 values (`|x| < 65520`)
+/// including subnormals, and mathematically bit-exact with ARM `vfmaq_f16` when paired
+/// with `f64::mul_add` (zero double-rounding). Compiles to branchless 2-wide NEON SIMD.
+#[inline(always)]
+fn round_f16_branchless_f64(x: f64) -> f64 {
     let b = x.to_bits();
-    let sign = ((b >> 48) & 0x8000) as u16;
-    let exp = ((b >> 52) & 0x7ff) as i32;
-    let mant = b & 0x000f_ffff_ffff_ffff;
-    if exp == 0x7ff {
-        return sign | 0x7c00 | if mant != 0 { 0x200 } else { 0 };
+    let abs = b & 0x7fff_ffff_ffff_ffff;
+    // Normal path (|x| >= 2^-14): round 52-bit f64 mantissa to 10-bit f16 mantissa (ties to even).
+    let norm = f64::from_bits(
+        (b.wrapping_add(0x0000_01ff_ffff_ffff)
+            .wrapping_add((b >> 42) & 1))
+            & !0x0000_03ff_ffff_ffff,
+    );
+    // Subnormal path (|x| < 2^-14): ULP of [2^28, 2^29) in f64 is 2^-24 (f16 subnormal step).
+    // 2^28 in f64 is biased exponent 1023 + 28 = 1051 = 0x41b.
+    let magic = f64::from_bits((b & 0x8000_0000_0000_0000) | 0x41b0_0000_0000_0000);
+    let sub = (x + magic) - magic;
+    if abs < 0x3f10_0000_0000_0000 {
+        sub
+    } else {
+        norm
     }
-    if exp == 0 {
-        return sign;
-    }
-    let e = exp - 1008; // biased fp16 exponent when normal (1023 - 15)
-    if e <= 0 {
-        let shift = (1051 - exp) as u32;
-        if shift > 53 {
-            return sign;
-        }
-        let full = mant | (1u64 << 52);
-        let mut q = full >> shift;
-        let rem = full & ((1u64 << shift) - 1);
-        let half = 1u64 << (shift - 1);
-        if rem > half || (rem == half && (q & 1) == 1) {
-            q += 1;
-        }
-        return sign | q as u16;
-    }
-    let mut m = mant >> 42;
-    let rem = mant & ((1u64 << 42) - 1);
-    let half = 1u64 << 41;
-    let mut e = e as u32;
-    if rem > half || (rem == half && (m & 1) == 1) {
-        m += 1;
-        if m == 0x400 {
-            m = 0;
-            e += 1;
-        }
-    }
-    if e >= 31 {
-        return sign | 0x7c00;
-    }
-    sign | ((e as u16) << 10) | m as u16
 }
 
-/// Rounds an `f64` to binary16 and returns its exact `f64` value.
-#[inline]
-fn f16_round_f64(x: f64) -> f64 {
-    f64::from(f16_to_f32(f64_to_f16(x)))
-}
-
-/// IEEE 754 binary16 fused multiply-add `fma_f16(a, b, c)` for exact binary16
-/// operands represented in `f64` (matches ARM `vfmaq_f16` bit-for-bit).
-#[inline]
-fn f16_fma(a: f64, b: f64, c: f64) -> f64 {
-    f16_round_f64(a.mul_add(b, c))
+/// Fast exact IEEE 754 `f32` to binary16 rounding (returned as exact `f32`).
+#[inline(always)]
+fn round_f16_exact_f32(x: f32) -> f32 {
+    let b = x.to_bits();
+    let abs = b & 0x7fff_ffff;
+    if (0x3880_0000..0x4780_0000).contains(&abs) {
+        let r = (b + 0x0fff + ((b >> 13) & 1)) & !0x1fff;
+        f32::from_bits(r)
+    } else if abs == 0 {
+        x
+    } else {
+        f16_to_f32(f32_to_f16(x))
+    }
 }
 
 /// `ggml_vec_dot_f16` (ARM NEON FP16, `GGML_F16_STEP = 32`, `GGML_F16_ARR = 4`).
+/// Both `w` and `x` hold exact binary16 values in `f32`.
 fn dot_f16_ggml(w: &[f32], x: &[f32]) -> f32 {
-    let n = w.len();
+    let n = w.len().min(x.len());
     let np = n & !31;
-    let mut sum = [[0.0f64; 8]; 4];
-    for i in (0..np).step_by(32) {
-        for (j, acc) in sum.iter_mut().enumerate() {
-            for (q, a) in acc.iter_mut().enumerate() {
-                let idx = i + 8 * j + q;
-                *a = f16_fma(f64::from(w[idx]), f64::from(x[idx]), *a);
-            }
+    let mut s0 = [0.0f64; 8];
+    let mut s1 = [0.0f64; 8];
+    let mut s2 = [0.0f64; 8];
+    let mut s3 = [0.0f64; 8];
+    for (wc, xc) in w[..np].chunks_exact(32).zip(x[..np].chunks_exact(32)) {
+        for q in 0..8 {
+            s0[q] = round_f16_branchless_f64(f64::from(wc[q]).mul_add(f64::from(xc[q]), s0[q]));
+            s1[q] =
+                round_f16_branchless_f64(f64::from(wc[8 + q]).mul_add(f64::from(xc[8 + q]), s1[q]));
+            s2[q] = round_f16_branchless_f64(
+                f64::from(wc[16 + q]).mul_add(f64::from(xc[16 + q]), s2[q]),
+            );
+            s3[q] = round_f16_branchless_f64(
+                f64::from(wc[24 + q]).mul_add(f64::from(xc[24 + q]), s3[q]),
+            );
         }
     }
-    let mut s0 = [0.0f64; 8];
+    let mut acc = [0.0f32; 8];
     for q in 0..8 {
-        let a = f16_round_f64(sum[0][q] + sum[2][q]);
-        let b = f16_round_f64(sum[1][q] + sum[3][q]);
-        s0[q] = f16_round_f64(a + b);
+        let a = round_f16_branchless_f64(s0[q] + s2[q]);
+        let b = round_f16_branchless_f64(s1[q] + s3[q]);
+        acc[q] = round_f16_branchless_f64(a + b) as f32;
     }
     let t = [
-        s0[0] as f32 + s0[4] as f32,
-        s0[1] as f32 + s0[5] as f32,
-        s0[2] as f32 + s0[6] as f32,
-        s0[3] as f32 + s0[7] as f32,
+        acc[0] + acc[4],
+        acc[1] + acc[5],
+        acc[2] + acc[6],
+        acc[3] + acc[7],
     ];
     let mut sumf = f64::from((t[0] + t[1]) + (t[2] + t[3]));
-    for i in np..n {
-        sumf += f64::from(w[i] * x[i]);
+    for (&wi, &xi) in w[np..n].iter().zip(&x[np..n]) {
+        sumf += f64::from(wi * xi);
     }
     sumf as f32
+}
+
+/// Computes `dot_f16_ggml(w, x0)` and `dot_f16_ggml(w, x1)` in a single pass over `w`,
+/// halving weight bandwidth while preserving bit-exact `vfmaq_f16` accumulation.
+#[inline]
+fn dot_f16_ggml_x2(w: &[f32], x0: &[f32], x1: &[f32]) -> (f32, f32) {
+    let n = w.len().min(x0.len()).min(x1.len());
+    let np = n & !31;
+    let mut a0 = [0.0f64; 8];
+    let mut a1 = [0.0f64; 8];
+    let mut a2 = [0.0f64; 8];
+    let mut a3 = [0.0f64; 8];
+    let mut b0 = [0.0f64; 8];
+    let mut b1 = [0.0f64; 8];
+    let mut b2 = [0.0f64; 8];
+    let mut b3 = [0.0f64; 8];
+    for ((wc, c0), c1) in w[..np]
+        .chunks_exact(32)
+        .zip(x0[..np].chunks_exact(32))
+        .zip(x1[..np].chunks_exact(32))
+    {
+        for q in 0..8 {
+            let w0 = f64::from(wc[q]);
+            let w1 = f64::from(wc[8 + q]);
+            let w2 = f64::from(wc[16 + q]);
+            let w3 = f64::from(wc[24 + q]);
+            a0[q] = round_f16_branchless_f64(w0.mul_add(f64::from(c0[q]), a0[q]));
+            b0[q] = round_f16_branchless_f64(w0.mul_add(f64::from(c1[q]), b0[q]));
+            a1[q] = round_f16_branchless_f64(w1.mul_add(f64::from(c0[8 + q]), a1[q]));
+            b1[q] = round_f16_branchless_f64(w1.mul_add(f64::from(c1[8 + q]), b1[q]));
+            a2[q] = round_f16_branchless_f64(w2.mul_add(f64::from(c0[16 + q]), a2[q]));
+            b2[q] = round_f16_branchless_f64(w2.mul_add(f64::from(c1[16 + q]), b2[q]));
+            a3[q] = round_f16_branchless_f64(w3.mul_add(f64::from(c0[24 + q]), a3[q]));
+            b3[q] = round_f16_branchless_f64(w3.mul_add(f64::from(c1[24 + q]), b3[q]));
+        }
+    }
+    let reduce = |s0: [f64; 8], s1: [f64; 8], s2: [f64; 8], s3: [f64; 8], x: &[f32]| -> f32 {
+        let mut acc = [0.0f32; 8];
+        for q in 0..8 {
+            let u = round_f16_branchless_f64(s0[q] + s2[q]);
+            let v = round_f16_branchless_f64(s1[q] + s3[q]);
+            acc[q] = round_f16_branchless_f64(u + v) as f32;
+        }
+        let t = [
+            acc[0] + acc[4],
+            acc[1] + acc[5],
+            acc[2] + acc[6],
+            acc[3] + acc[7],
+        ];
+        let mut sumf = f64::from((t[0] + t[1]) + (t[2] + t[3]));
+        for (&wi, &xi) in w[np..n].iter().zip(&x[np..n]) {
+            sumf += f64::from(wi * xi);
+        }
+        sumf as f32
+    };
+    (reduce(a0, a1, a2, a3, x0), reduce(b0, b1, b2, b3, x1))
 }
 
 impl Conv1d {
@@ -210,38 +257,73 @@ impl Conv1d {
                 "reflect pad {pad} needs more than {t_len} frames"
             )));
         }
-        let mut col = vec![0f32; t_len * kic];
-        for t in 0..t_len {
-            for kk in 0..k {
-                let s = reflect_index(t + kk * dil, pad, t_len);
-                let src = &x[s * ic..(s + 1) * ic];
-                let dst = &mut col[t * kic..(t + 1) * kic];
-                for (c, &v) in src.iter().enumerate() {
-                    dst[kk + k * c] = v;
+        let col_owned: Vec<f32>;
+        let col: &[f32] = if k == 1 {
+            if self.is_f16 {
+                col_owned = x.par_iter().map(|&v| round_f16_exact_f32(v)).collect();
+                &col_owned
+            } else {
+                x
+            }
+        } else {
+            let mut buf = vec![0f32; t_len * kic];
+            let is_f16 = self.is_f16;
+            buf.par_chunks_mut(kic).enumerate().for_each(|(t, dst)| {
+                for kk in 0..k {
+                    let s = reflect_index(t + kk * dil, pad, t_len);
+                    let src = &x[s * ic..(s + 1) * ic];
+                    if is_f16 {
+                        for (c, &v) in src.iter().enumerate() {
+                            dst[kk + k * c] = round_f16_exact_f32(v);
+                        }
+                    } else {
+                        for (c, &v) in src.iter().enumerate() {
+                            dst[kk + k * c] = v;
+                        }
+                    }
                 }
-            }
-        }
-        if self.is_f16 {
-            for v in &mut col {
-                *v = f16_to_f32(f32_to_f16(*v));
-            }
-        }
+            });
+            col_owned = buf;
+            &col_owned
+        };
         let mut out = vec![0f32; t_len * oc];
         let is_f16 = self.is_f16;
         let w = &self.w;
         let b = &self.b;
-        out.par_chunks_mut(oc).enumerate().for_each(|(t, out_row)| {
-            let row = &col[t * kic..(t + 1) * kic];
-            for o in 0..oc {
-                let wrow = &w[o * kic..(o + 1) * kic];
-                let d = if is_f16 {
-                    dot_f16_ggml(wrow, row)
-                } else {
-                    dot_f32_ggml(wrow, row)
-                };
-                out_row[o] = d + b[o];
-            }
-        });
+        if is_f16 {
+            // Process 2 frames per task chunk so each weight row is read once for 2 frames.
+            out.par_chunks_mut(2 * oc)
+                .enumerate()
+                .for_each(|(pair_idx, out_pair)| {
+                    let t0 = pair_idx * 2;
+                    if out_pair.len() == 2 * oc {
+                        let (out0, out1) = out_pair.split_at_mut(oc);
+                        let row0 = &col[t0 * kic..(t0 + 1) * kic];
+                        let row1 = &col[(t0 + 1) * kic..(t0 + 2) * kic];
+                        for o in 0..oc {
+                            let wrow = &w[o * kic..(o + 1) * kic];
+                            let (d0, d1) = dot_f16_ggml_x2(wrow, row0, row1);
+                            let bo = b[o];
+                            out0[o] = d0 + bo;
+                            out1[o] = d1 + bo;
+                        }
+                    } else {
+                        let row0 = &col[t0 * kic..(t0 + 1) * kic];
+                        for o in 0..oc {
+                            let wrow = &w[o * kic..(o + 1) * kic];
+                            out_pair[o] = dot_f16_ggml(wrow, row0) + b[o];
+                        }
+                    }
+                });
+        } else {
+            out.par_chunks_mut(oc).enumerate().for_each(|(t, out_row)| {
+                let row = &col[t * kic..(t + 1) * kic];
+                for o in 0..oc {
+                    let wrow = &w[o * kic..(o + 1) * kic];
+                    out_row[o] = dot_f32_ggml(wrow, row) + b[o];
+                }
+            });
+        }
         Ok(out)
     }
 }
@@ -589,23 +671,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn f64_to_f16_matches_f32_to_f16_and_handles_edges() {
-        assert_eq!(f64_to_f16(0.0), 0x0000);
-        assert_eq!(f64_to_f16(-0.0), 0x8000);
-        assert_eq!(f64_to_f16(1.0), 0x3c00);
-        assert_eq!(f64_to_f16(-2.0), 0xc000);
+    fn round_f16_fast_matches_exact_f16_on_normals_and_edges() {
+        assert_eq!(round_f16_exact_f32(0.0), 0.0);
+        assert_eq!(round_f16_exact_f32(-0.0).to_bits(), (-0.0f32).to_bits());
+        assert_eq!(round_f16_exact_f32(1.0), 1.0);
+        assert_eq!(round_f16_exact_f32(-2.0), -2.0);
         // Ties to even at 1 + 2^-11 and 1 + 3*2^-11.
-        assert_eq!(f64_to_f16(1.0 + 2f64.powi(-11)), 0x3c00);
-        assert_eq!(f64_to_f16(1.0 + 3.0 * 2f64.powi(-11)), 0x3c02);
+        assert_eq!(round_f16_exact_f32(1.0 + 2f32.powi(-11)), 1.0);
+        assert_eq!(
+            round_f16_exact_f32(1.0 + 3.0 * 2f32.powi(-11)),
+            1.0 + 2f32.powi(-9)
+        );
+        assert_eq!(round_f16_branchless_f64(1.0 + 2f64.powi(-11)), 1.0);
+        assert_eq!(
+            round_f16_branchless_f64(1.0 + 3.0 * 2f64.powi(-11)),
+            1.0 + 2f64.powi(-9)
+        );
         // Subnormal boundary: 2^-24 is smallest positive subnormal, 2^-25 ties to 0.
-        assert_eq!(f64_to_f16(2f64.powi(-24)), 0x0001);
-        assert_eq!(f64_to_f16(2f64.powi(-25)), 0x0000);
-        assert_eq!(f64_to_f16(2f64.powi(-25) * 1.5), 0x0001);
+        assert_eq!(round_f16_exact_f32(2f32.powi(-24)), 2f32.powi(-24));
+        assert_eq!(round_f16_exact_f32(2f32.powi(-25)), 0.0);
+        assert_eq!(round_f16_branchless_f64(2f64.powi(-24)), 2f64.powi(-24));
+        assert_eq!(round_f16_branchless_f64(2f64.powi(-25)), 0.0);
         // Overflow to +inf.
-        assert_eq!(f64_to_f16(70000.0), 0x7c00);
-        // Exact agreement with f32_to_f16 on normal values.
+        assert_eq!(round_f16_exact_f32(70000.0), f32::INFINITY);
+        // Exact agreement with f16_to_f32(f32_to_f16(v)) on normal values.
         for v in [-12.5f32, -0.05, 0.001, 0.3333, 42.75, 1024.5] {
-            assert_eq!(f64_to_f16(f64::from(v)), f32_to_f16(v));
+            let want = f16_to_f32(f32_to_f16(v));
+            assert_eq!(round_f16_exact_f32(v), want);
+            assert_eq!(round_f16_branchless_f64(f64::from(v)), f64::from(want));
         }
     }
 

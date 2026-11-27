@@ -9,13 +9,12 @@
 use rayon::prelude::*;
 
 use super::{
-    add_bias, add_bias_par, gelu, layer_norm_rows, linear, matmul_nt,
-    rms_norm_rows, round_f16_vec, silu, snake_inplace, CodecDecoder, ConvF16, ConvNext, Frames,
-    TConv, Transformer, CONVNEXT_EPS, CONVNEXT_KERNEL, HOP_LENGTH, NUM_CODEBOOKS,
-    UPSAMPLE_RATIO,
+    add_bias, add_bias_par, gelu, layer_norm_rows, linear, matmul_nt, matmul_nt_slice,
+    rms_norm_rows, round_f16, silu, snake_inplace, CodecDecoder, ConvF16, ConvNext, Frames, TConv,
+    Transformer, CONVNEXT_EPS, CONVNEXT_KERNEL, HOP_LENGTH, NUM_CODEBOOKS, UPSAMPLE_RATIO,
 };
 use crate::codec::exact::{dot_generic_f32, matmul_f16_nt, matmul_f32_nt};
-use crate::nn::ggml_expf;
+use crate::nn::{ggml_expf, quantize_rows_q8_0};
 use crate::{Error, Result};
 
 /// Left-context state of the whole decoder. Cloneable, so a primed state can be cached.
@@ -56,7 +55,7 @@ impl ConvF16 {
         }
         let mut ext = Vec::with_capacity((pad + t) * ic);
         ext.extend_from_slice(state);
-        ext.extend_from_slice(&round_f16_vec(x));
+        ext.extend(x.iter().map(|&v| round_f16(v)));
         state.clear();
         state.extend_from_slice(&ext[t * ic..]);
         let exact = self.w_flat.is_some();
@@ -65,27 +64,32 @@ impl ConvF16 {
         for n0 in (0..t).step_by(chunk) {
             let n1 = (n0 + chunk).min(t);
             let rows = n1 - n0;
-            let mut col = vec![0f32; rows * k * ic];
-            if k == 1 {
-                col.copy_from_slice(&ext[n0 * ic..n1 * ic]);
+            let mut y = if k == 1 && !exact {
+                matmul_nt_slice(&ext[n0 * ic..n1 * ic], rows, ic, &self.w)?
             } else {
-                col.par_chunks_mut(k * ic).enumerate().for_each(|(r, row)| {
-                    let n = n0 + r;
-                    for j in 0..k {
-                        let s = n + j * d;
-                        if exact {
-                            for i in 0..ic {
-                                row[i * k + j] = ext[s * ic + i];
+                let mut col = vec![0f32; rows * k * ic];
+                if k == 1 {
+                    col.copy_from_slice(&ext[n0 * ic..n1 * ic]);
+                } else {
+                    col.par_chunks_mut(k * ic).enumerate().for_each(|(r, row)| {
+                        let n = n0 + r;
+                        for j in 0..k {
+                            let s = n + j * d;
+                            if exact {
+                                for i in 0..ic {
+                                    row[i * k + j] = ext[s * ic + i];
+                                }
+                            } else {
+                                row[j * ic..(j + 1) * ic]
+                                    .copy_from_slice(&ext[s * ic..(s + 1) * ic]);
                             }
-                        } else {
-                            row[j * ic..(j + 1) * ic].copy_from_slice(&ext[s * ic..(s + 1) * ic]);
                         }
-                    }
-                });
-            }
-            let mut y = match &self.w_flat {
-                Some(wf) => matmul_f16_nt(&col, rows, k * ic, wf, self.oc),
-                None => matmul_nt(col, rows, k * ic, &self.w)?,
+                    });
+                }
+                match &self.w_flat {
+                    Some(wf) => matmul_f16_nt(&col, rows, k * ic, wf, self.oc),
+                    None => matmul_nt(col, rows, k * ic, &self.w)?,
+                }
             };
             add_bias_par(&mut y, self.oc, &self.bias);
             out.extend_from_slice(&y);
@@ -104,7 +108,7 @@ impl TConv {
         let emit = t * stride;
         let col = match &self.w_flat {
             Some(wf) => matmul_f32_nt(x, t, ic, wf, k * oc),
-            None => matmul_nt(x.to_vec(), t, ic, &self.w)?,
+            None => matmul_nt_slice(x, t, ic, &self.w)?,
         };
         let mut raw = vec![0f32; raw_rows * oc];
         if carry.len() == tail * oc {
@@ -137,7 +141,7 @@ impl ConvNext {
         }
         let mut ext = Vec::with_capacity((pad + t) * c);
         ext.extend_from_slice(state);
-        ext.extend_from_slice(&round_f16_vec(x));
+        ext.extend(x.iter().map(|&v| round_f16(v)));
         state.clear();
         state.extend_from_slice(&ext[t * c..]);
         let mut y = vec![0f32; t * c];
@@ -262,9 +266,23 @@ impl Transformer {
         add_bias(&mut h, hid, &self.input_bias);
         for (layer, (kh, vh)) in self.layers.iter().zip(kv.iter_mut()) {
             let ln1 = rms_norm_rows(&h, hid, &layer.input_norm, self.eps);
-            let mut q = linear(&layer.q, &ln1, t)?;
-            let mut k = linear(&layer.k, &ln1, t)?;
-            let v = linear(&layer.v, &ln1, t)?;
+            let (mut q, mut k, v) = if layer.q.is_cpu_q8()
+                && layer.k.is_cpu_q8()
+                && layer.v.is_cpu_q8()
+            {
+                let xq = quantize_rows_q8_0(&ln1, hid)?;
+                (
+                    layer.q.forward_q8_slice(&xq, &ln1, t)?,
+                    layer.k.forward_q8_slice(&xq, &ln1, t)?,
+                    layer.v.forward_q8_slice(&xq, &ln1, t)?,
+                )
+            } else {
+                (
+                    linear(&layer.q, &ln1, t)?,
+                    linear(&layer.k, &ln1, t)?,
+                    linear(&layer.v, &ln1, t)?,
+                )
+            };
             rope_at(&mut q, t, pos0, self.heads, self.head_dim, self.theta);
             rope_at(&mut k, t, pos0, self.heads, self.head_dim, self.theta);
             let kd = self.heads * self.head_dim;
@@ -289,8 +307,15 @@ impl Transformer {
                 *hv += ov;
             }
             let ln2 = rms_norm_rows(&h, hid, &layer.post_norm, self.eps);
-            let g = linear(&layer.gate, &ln2, t)?;
-            let u = linear(&layer.up, &ln2, t)?;
+            let (g, u) = if layer.gate.is_cpu_q8() && layer.up.is_cpu_q8() {
+                let xq = quantize_rows_q8_0(&ln2, hid)?;
+                (
+                    layer.gate.forward_q8_slice(&xq, &ln2, t)?,
+                    layer.up.forward_q8_slice(&xq, &ln2, t)?,
+                )
+            } else {
+                (linear(&layer.gate, &ln2, t)?, linear(&layer.up, &ln2, t)?)
+            };
             let act: Frames = g.iter().zip(&u).map(|(a, b)| silu(*a) * b).collect();
             let mut m = linear(&layer.down, &act, t)?;
             for row in m.chunks_exact_mut(hid) {

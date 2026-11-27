@@ -19,32 +19,40 @@ use rayon::prelude::*;
 /// Output columns per parallel task.
 const COL_BLOCK: usize = 16;
 
+/// Branchless IEEE 754 `f64` -> binary16 rounding (round to nearest, ties to even),
+/// returned as an exact `f64`. Exact for all finite binary16 values (`|x| < 65520`)
+/// including subnormals, and compiles to branchless 2-wide NEON SIMD without `fdiv`.
+#[inline(always)]
+fn round_f16_branchless_f64(x: f64) -> f64 {
+    let b = x.to_bits();
+    let abs = b & 0x7fff_ffff_ffff_ffff;
+    let norm = f64::from_bits(
+        (b.wrapping_add(0x0000_01ff_ffff_ffff)
+            .wrapping_add((b >> 42) & 1))
+            & !0x0000_03ff_ffff_ffff,
+    );
+    let magic = f64::from_bits((b & 0x8000_0000_0000_0000) | 0x41b0_0000_0000_0000);
+    let sub = (x + magic) - magic;
+    if abs < 0x3f10_0000_0000_0000 {
+        sub
+    } else {
+        norm
+    }
+}
+
 /// Rounds an f64 to the nearest f16 value (ties to even), returned as f32.
 #[inline(always)]
+#[cfg(test)]
 fn round_f16_f64(x: f64) -> f32 {
     if x == 0.0 || !x.is_finite() {
         return x as f32;
     }
-    let e = (((x.to_bits() >> 52) & 0x7ff) as i32 - 1023).max(-14);
-    let ulp = f64::from_bits(((e - 10 + 1023) as u64) << 52);
-    let r = (x / ulp).round_ties_even() * ulp;
+    let r = round_f16_branchless_f64(x);
     if r.abs() > 65504.0 {
         f32::INFINITY.copysign(x as f32)
     } else {
         r as f32
     }
-}
-
-/// f16 fused multiply-add accumulate: `round_f16(acc + a * b)`, single rounding.
-#[inline(always)]
-fn fma16(a: f32, b: f32, acc: f32) -> f32 {
-    round_f16_f64(f64::from(a) * f64::from(b) + f64::from(acc))
-}
-
-/// f16 add: `round_f16(a + b)`.
-#[inline(always)]
-fn add16(a: f32, b: f32) -> f32 {
-    round_f16_f64(f64::from(a) + f64::from(b))
 }
 
 /// `vaddvq_f32` of four lanes: `(l0 + l1) + (l2 + l3)`.
@@ -119,22 +127,33 @@ pub fn matmul_f32_nt(a: &[f32], t: usize, k: usize, w: &[f32], m: usize) -> Vec<
 fn dot_generic_f16(a: &[f32], b: &[f32]) -> f32 {
     let n = a.len();
     let np = n & !31;
-    let mut sum = [[0f32; 8]; 4];
+    let mut s0 = [0f64; 8];
+    let mut s1 = [0f64; 8];
+    let mut s2 = [0f64; 8];
+    let mut s3 = [0f64; 8];
     for (ca, cb) in a[..np].chunks_exact(32).zip(b[..np].chunks_exact(32)) {
-        for j in 0..4 {
-            for l in 0..8 {
-                sum[j][l] = fma16(ca[8 * j + l], cb[8 * j + l], sum[j][l]);
-            }
+        for l in 0..8 {
+            s0[l] = round_f16_branchless_f64(f64::from(ca[l]).mul_add(f64::from(cb[l]), s0[l]));
+            s1[l] = round_f16_branchless_f64(
+                f64::from(ca[8 + l]).mul_add(f64::from(cb[8 + l]), s1[l]),
+            );
+            s2[l] = round_f16_branchless_f64(
+                f64::from(ca[16 + l]).mul_add(f64::from(cb[16 + l]), s2[l]),
+            );
+            s3[l] = round_f16_branchless_f64(
+                f64::from(ca[24 + l]).mul_add(f64::from(cb[24 + l]), s3[l]),
+            );
         }
     }
     let mut s = 0f64;
     if np > 0 {
+        let mut acc = [0f32; 8];
         for l in 0..8 {
-            sum[0][l] = add16(sum[0][l], sum[2][l]);
-            sum[1][l] = add16(sum[1][l], sum[3][l]);
-            sum[0][l] = add16(sum[0][l], sum[1][l]);
+            let u = round_f16_branchless_f64(s0[l] + s2[l]);
+            let v = round_f16_branchless_f64(s1[l] + s3[l]);
+            acc[l] = round_f16_branchless_f64(u + v) as f32;
         }
-        s = f64::from(hsum8(&sum[0]));
+        s = f64::from(hsum8(&acc));
     }
     for (p, q) in a[np..].iter().zip(&b[np..]) {
         s += f64::from(p * q);

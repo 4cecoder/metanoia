@@ -11,6 +11,7 @@
 
 use candle_core::quantized::{GgmlDType, QMatMul, QTensor};
 use candle_core::{Device, Module, Tensor};
+use rayon::prelude::*;
 
 use crate::gguf::GgufFile;
 use crate::{Error, Result};
@@ -120,123 +121,224 @@ pub fn quantize_row_q8_0(x: &[f32]) -> Result<Vec<Q8Block>> {
         .collect())
 }
 
+/// Pre-unpacked Q8_0 weight matrix `[out, in]` for fast CPU inference:
+/// scales are decoded from fp16 to f32 once at load time, and int8 blocks are stored
+/// contiguously as `[i8; 32]` so the inner dot loop has zero unaligned reads, zero
+/// fp16 conversions, and zero bounds checks.
+struct Q8Matrix {
+    out: usize,
+    inn: usize,
+    nb: usize,
+    scales: Vec<f32>,
+    qs: Vec<[i8; QK8_0]>,
+}
+
+impl Q8Matrix {
+    fn from_qtensor(w: &QTensor) -> Result<Self> {
+        if w.dtype() != GgmlDType::Q8_0 {
+            return Err(Error::Config(format!(
+                "q8_matmul needs Q8_0, got {:?}",
+                w.dtype()
+            )));
+        }
+        let (out, inn) = w.shape().dims2()?;
+        if inn % QK8_0 != 0 {
+            return Err(Error::Config(format!(
+                "q8_0 width {inn} is not a multiple of {QK8_0}"
+            )));
+        }
+        let nb = inn / QK8_0;
+        let data = w.data()?;
+        let total_blocks = out * nb;
+        let mut scales = Vec::with_capacity(total_blocks);
+        let mut qs = Vec::with_capacity(total_blocks);
+        for blk in data.chunks_exact(Q8_0_BLOCK_BYTES).take(total_blocks) {
+            scales.push(f16_to_f32(u16::from_le_bytes([blk[0], blk[1]])));
+            let mut q = [0i8; QK8_0];
+            for (dst, &src) in q.iter_mut().zip(&blk[2..2 + QK8_0]) {
+                *dst = src as i8;
+            }
+            qs.push(q);
+        }
+        Ok(Self {
+            out,
+            inn,
+            nb,
+            scales,
+            qs,
+        })
+    }
+
+    /// Computes `y = x W^T` from pre-quantized activation rows `xq` (`[rows][nb]`).
+    /// Returns `[rows * out]` row-major.
+    fn matmul_quantized(&self, xq: &[Vec<Q8Block>]) -> Vec<f32> {
+        let rows = xq.len();
+        let out = self.out;
+        let nb = self.nb;
+        if rows == 0 || out == 0 {
+            return Vec::new();
+        }
+        let scales = &self.scales;
+        let qs = &self.qs;
+        if rows == 1 {
+            // Decode fast path: no temporary transpose buffer needed.
+            let x0 = &xq[0];
+            let mut y = vec![0f32; out];
+            let chunk = out
+                .div_ceil(rayon::current_num_threads().max(1) * 4)
+                .max(32);
+            y.par_chunks_mut(chunk)
+                .enumerate()
+                .for_each(|(ci, y_chunk)| {
+                    let r0 = ci * chunk;
+                    for (ri, dst) in y_chunk.iter_mut().enumerate() {
+                        let base = (r0 + ri) * nb;
+                        *dst = vec_dot_q8_0_unpacked(
+                            &scales[base..base + nb],
+                            &qs[base..base + nb],
+                            x0,
+                        );
+                    }
+                });
+            return y;
+        }
+        // Multi-row path (prefill / codec batches): read each weight row once across all rows.
+        let mut yt = vec![0f32; out * rows];
+        let chunk_rows = out
+            .div_ceil(rayon::current_num_threads().max(1) * 2)
+            .max(16);
+        yt.par_chunks_mut(chunk_rows * rows)
+            .enumerate()
+            .for_each(|(ci, chunk)| {
+                let r0 = ci * chunk_rows;
+                for (ri, row_out) in chunk.chunks_mut(rows).enumerate() {
+                    let base = (r0 + ri) * nb;
+                    let ws = &scales[base..base + nb];
+                    let wq = &qs[base..base + nb];
+                    for (c, dst) in row_out.iter_mut().enumerate() {
+                        *dst = vec_dot_q8_0_unpacked(ws, wq, &xq[c]);
+                    }
+                }
+            });
+        let mut y = vec![0f32; rows * out];
+        for r in 0..out {
+            for c in 0..rows {
+                y[c * out + r] = yt[r * rows + c];
+            }
+        }
+        y
+    }
+}
+
+/// Quantizes `[rows, inn]` row-major f32 activations into Q8_0 blocks.
+pub fn quantize_rows_q8_0(x: &[f32], inn: usize) -> Result<Vec<Vec<Q8Block>>> {
+    if inn == 0 || x.len() % inn != 0 {
+        return Err(Error::Config(format!(
+            "quantize_rows_q8_0: len {} not divisible by {inn}",
+            x.len()
+        )));
+    }
+    x.chunks_exact(inn).map(quantize_row_q8_0).collect()
+}
+
+/// Four-lane int8 dot product for one 32-element Q8_0 block (exact NEON dotprod lane layout).
+#[inline(always)]
+fn lane_sums_i8(wq: &[i8; QK8_0], xq: &[i8; QK8_0]) -> [i32; 4] {
+    let mut p = [0i32; 4];
+    for (j, pj) in p.iter_mut().enumerate() {
+        let a = 4 * j;
+        let b = 16 + 4 * j;
+        *pj = i32::from(wq[a]) * i32::from(xq[a])
+            + i32::from(wq[a + 1]) * i32::from(xq[a + 1])
+            + i32::from(wq[a + 2]) * i32::from(xq[a + 2])
+            + i32::from(wq[a + 3]) * i32::from(xq[a + 3])
+            + i32::from(wq[b]) * i32::from(xq[b])
+            + i32::from(wq[b + 1]) * i32::from(xq[b + 1])
+            + i32::from(wq[b + 2]) * i32::from(xq[b + 2])
+            + i32::from(wq[b + 3]) * i32::from(xq[b + 3]);
+    }
+    p
+}
+
+/// Bit-exact `ggml_vec_dot_q8_0_q8_0` (NEON dotprod branch) on pre-unpacked weight blocks.
+#[inline]
+fn vec_dot_q8_0_unpacked(w_scales: &[f32], w_qs: &[[i8; QK8_0]], x: &[Q8Block]) -> f32 {
+    let nb = x.len();
+    let pairs = nb / 2;
+    let mut sum_even = [0f32; 4];
+    let mut sum_odd = [0f32; 4];
+    for p in 0..pairs {
+        let i0 = 2 * p;
+        let i1 = i0 + 1;
+        let s0 = w_scales[i0] * x[i0].d;
+        let l0 = lane_sums_i8(&w_qs[i0], &x[i0].qs);
+        sum_even[0] = (l0[0] as f32).mul_add(s0, sum_even[0]);
+        sum_even[1] = (l0[1] as f32).mul_add(s0, sum_even[1]);
+        sum_even[2] = (l0[2] as f32).mul_add(s0, sum_even[2]);
+        sum_even[3] = (l0[3] as f32).mul_add(s0, sum_even[3]);
+
+        let s1 = w_scales[i1] * x[i1].d;
+        let l1 = lane_sums_i8(&w_qs[i1], &x[i1].qs);
+        sum_odd[0] = (l1[0] as f32).mul_add(s1, sum_odd[0]);
+        sum_odd[1] = (l1[1] as f32).mul_add(s1, sum_odd[1]);
+        sum_odd[2] = (l1[2] as f32).mul_add(s1, sum_odd[2]);
+        sum_odd[3] = (l1[3] as f32).mul_add(s1, sum_odd[3]);
+    }
+    let hsum = |v: [f32; 4]| (v[0] + v[1]) + (v[2] + v[3]);
+    let mut sumf = hsum(sum_even) + hsum(sum_odd);
+    if nb & 1 == 1 {
+        let ib = nb - 1;
+        let wq = &w_qs[ib];
+        let xq = &x[ib].qs;
+        let mut isum = 0i32;
+        for k in 0..QK8_0 {
+            isum += i32::from(wq[k]) * i32::from(xq[k]);
+        }
+        sumf = (isum as f32).mul_add(w_scales[ib] * x[ib].d, sumf);
+    }
+    sumf
+}
+
 /// Dot product of one stored weight row (34-byte blocks) with one quantized
 /// activation row, in the exact accumulation order of `ggml_vec_dot_q8_0_q8_0`
 /// (NEON dotprod branch).
+#[cfg(test)]
 fn vec_dot_q8_0(w_row: &[u8], x: &[Q8Block]) -> f32 {
     let nb = x.len();
-    let block_scale = |ib: usize| -> f32 {
-        let o = ib * Q8_0_BLOCK_BYTES;
-        f16_to_f32(u16::from_le_bytes([w_row[o], w_row[o + 1]]))
-    };
-    let qs = |ib: usize| -> &[u8] {
-        let o = ib * Q8_0_BLOCK_BYTES + 2;
-        &w_row[o..o + QK8_0]
-    };
-    // Lane j of a block is the int sum of elements {4j..4j+3} and {16+4j..16+4j+3}.
-    let lane_sums = |wq: &[u8], xq: &[i8; QK8_0]| -> [i32; 4] {
-        let mut p = [0i32; 4];
-        for (j, pj) in p.iter_mut().enumerate() {
-            for k in 0..4 {
-                let a = 4 * j + k;
-                let b = 16 + 4 * j + k;
-                *pj += i32::from(wq[a] as i8) * i32::from(xq[a])
-                    + i32::from(wq[b] as i8) * i32::from(xq[b]);
-            }
+    let mut scales = Vec::with_capacity(nb);
+    let mut qs = Vec::with_capacity(nb);
+    for blk in w_row.chunks_exact(Q8_0_BLOCK_BYTES).take(nb) {
+        scales.push(f16_to_f32(u16::from_le_bytes([blk[0], blk[1]])));
+        let mut q = [0i8; QK8_0];
+        for (dst, &src) in q.iter_mut().zip(&blk[2..2 + QK8_0]) {
+            *dst = src as i8;
         }
-        p
-    };
-    let mut sum_even = [0f32; 4];
-    let mut sum_odd = [0f32; 4];
-    let pairs = nb / 2 * 2;
-    for (ib, xb) in x.iter().enumerate().take(pairs) {
-        let scale = block_scale(ib) * xb.d;
-        let acc = if ib % 2 == 0 {
-            &mut sum_even
-        } else {
-            &mut sum_odd
-        };
-        for (a, p) in acc.iter_mut().zip(lane_sums(qs(ib), &xb.qs)) {
-            *a = (p as f32).mul_add(scale, *a);
-        }
+        qs.push(q);
     }
-    // vaddvq_f32 on each accumulator: (v0 + v1) + (v2 + v3).
-    let hsum = |v: [f32; 4]| (v[0] + v[1]) + (v[2] + v[3]);
-    let mut sumf = hsum(sum_even) + hsum(sum_odd);
-    // Scalar tail for an odd block count (ggml's trailing loop).
-    for (ib, xb) in x.iter().enumerate().skip(pairs) {
-        let isum: i32 = qs(ib)
-            .iter()
-            .zip(&xb.qs)
-            .map(|(a, b)| i32::from(*a as i8) * i32::from(*b))
-            .sum();
-        sumf = (isum as f32).mul_add(block_scale(ib) * xb.d, sumf);
-    }
-    sumf
+    vec_dot_q8_0_unpacked(&scales, &qs, x)
 }
 
 /// `y = x W^T` for a Q8_0 weight `[out, in]` and activations `x` `[rows, in]`, both
 /// quantized as ggml does. Returns `[rows, out]` F32 on `x`'s device.
 pub fn q8_matmul(w: &QTensor, x: &Tensor) -> Result<Tensor> {
-    if w.dtype() != GgmlDType::Q8_0 {
-        return Err(Error::Config(format!(
-            "q8_matmul needs Q8_0, got {:?}",
-            w.dtype()
-        )));
-    }
-    let (out, inn) = w.shape().dims2()?;
+    let mat = Q8Matrix::from_qtensor(w)?;
     let (rows, xin) = x.dims2()?;
-    if xin != inn || inn % QK8_0 != 0 {
+    if xin != mat.inn {
         return Err(Error::Config(format!(
-            "q8_matmul shape mismatch: weight [{out}, {inn}] vs activations [{rows}, {xin}]"
+            "q8_matmul shape mismatch: weight [{}, {}] vs activations [{rows}, {xin}]",
+            mat.out, mat.inn
         )));
     }
-    let data = w.data()?;
-    let row_bytes = inn / QK8_0 * Q8_0_BLOCK_BYTES;
-    let xv = x
-        .to_device(&Device::Cpu)?
-        .to_dtype(candle_core::DType::F32)?
-        .flatten_all()?
-        .to_vec1::<f32>()?;
-    let xq: Vec<Vec<Q8Block>> = xv
-        .chunks_exact(inn)
-        .map(quantize_row_q8_0)
-        .collect::<Result<_>>()?;
-    // Output rows are split across threads; each output element is independent.
-    let threads = std::thread::available_parallelism()
-        .map_or(1, |n| n.get())
-        .clamp(1, 8);
-    let per = out.div_ceil(threads).max(1);
-    // Layout while computing: [out, rows]; transposed to [rows, out] at the end.
-    let mut yt = vec![0f32; out * rows];
-    let data_ref: &[u8] = &data;
-    let xq_ref = &xq;
-    std::thread::scope(|scope| {
-        for (ci, chunk) in yt.chunks_mut(per * rows).enumerate() {
-            scope.spawn(move || {
-                for (ri, row_out) in chunk.chunks_mut(rows).enumerate() {
-                    let r = ci * per + ri;
-                    let wrow = &data_ref[r * row_bytes..(r + 1) * row_bytes];
-                    for (c, dst) in row_out.iter_mut().enumerate() {
-                        *dst = vec_dot_q8_0(wrow, &xq_ref[c]);
-                    }
-                }
-            });
-        }
-    });
-    let mut y = vec![0f32; rows * out];
-    for r in 0..out {
-        for c in 0..rows {
-            y[c * out + r] = yt[r * rows + c];
-        }
-    }
-    Ok(Tensor::from_vec(y, (rows, out), &Device::Cpu)?.to_device(x.device())?)
+    let xv = host_f32(x)?;
+    let xq = quantize_rows_q8_0(&xv, mat.inn)?;
+    let y = mat.matmul_quantized(&xq);
+    Ok(Tensor::from_vec(y, (rows, mat.out), &Device::Cpu)?.to_device(x.device())?)
 }
 
 enum Weight {
-    /// Q8_0 storage, computed with [`q8_matmul`].
-    Q8(Box<QTensor>),
-    /// Any other storage type, computed by candle's quantized matmul.
+    /// Pre-unpacked CPU Q8_0 storage, computed with [`Q8Matrix::matmul_quantized`].
+    Q8(Box<Q8Matrix>),
+    /// Any other storage type (or GPU/Metal Q8_0), computed by candle's quantized matmul.
     Other(QMatMul),
 }
 
@@ -244,12 +346,13 @@ enum Weight {
 pub struct Linear {
     weight: Weight,
     bias: Option<Tensor>,
+    bias_f32: Option<Vec<f32>>,
 }
 
 impl std::fmt::Debug for Linear {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let kind = match &self.weight {
-            Weight::Q8(q) => format!("Q8_0 {:?}", q.shape().dims()),
+            Weight::Q8(q) => format!("Q8_0 [{}, {}]", q.out, q.inn),
             Weight::Other(_) => "other".to_string(),
         };
         f.debug_struct("Linear")
@@ -261,23 +364,146 @@ impl std::fmt::Debug for Linear {
 
 impl Linear {
     pub fn new(weight: QTensor, bias: Option<Tensor>) -> Result<Self> {
-        let weight = if weight.dtype() == GgmlDType::Q8_0 {
-            Weight::Q8(Box::new(weight))
+        let bias_f32 = match &bias {
+            Some(b) if b.device().is_cpu() => Some(host_f32(b)?),
+            _ => None,
+        };
+        let weight = if weight.dtype() == GgmlDType::Q8_0 && weight.device().is_cpu() {
+            Weight::Q8(Box::new(Q8Matrix::from_qtensor(&weight)?))
         } else {
             Weight::Other(QMatMul::from_qtensor(weight)?)
         };
-        Ok(Self { weight, bias })
+        Ok(Self {
+            weight,
+            bias,
+            bias_f32,
+        })
+    }
+
+    /// True when this linear uses the pre-unpacked CPU Q8_0 path.
+    pub fn is_cpu_q8(&self) -> bool {
+        matches!(self.weight, Weight::Q8(_))
     }
 
     /// `x` is `[rows, in]`; the result is `[rows, out]`.
     pub fn forward(&self, x: &Tensor) -> Result<Tensor> {
         let y = match &self.weight {
-            Weight::Q8(q) => q8_matmul(q, x)?,
+            Weight::Q8(m) => {
+                let (rows, xin) = x.dims2()?;
+                if xin != m.inn {
+                    return Err(Error::Config(format!(
+                        "q8_matmul shape mismatch: weight [{}, {}] vs activations [{rows}, {xin}]",
+                        m.out, m.inn
+                    )));
+                }
+                let xv = host_f32(x)?;
+                let xq = quantize_rows_q8_0(&xv, m.inn)?;
+                let mut yv = m.matmul_quantized(&xq);
+                if let Some(bf) = &self.bias_f32 {
+                    for row in yv.chunks_exact_mut(m.out) {
+                        for (v, b) in row.iter_mut().zip(bf) {
+                            *v += b;
+                        }
+                    }
+                    return Ok(
+                        Tensor::from_vec(yv, (rows, m.out), &Device::Cpu)?.to_device(x.device())?
+                    );
+                }
+                Tensor::from_vec(yv, (rows, m.out), &Device::Cpu)?.to_device(x.device())?
+            }
             Weight::Other(m) => m.forward(x)?,
         };
         match &self.bias {
             Some(b) => Ok(y.broadcast_add(b)?),
             None => Ok(y),
+        }
+    }
+
+    /// Forward reusing pre-quantized Q8_0 activation rows `xq` (avoids re-quantizing
+    /// shared inputs across `q/k/v` or `gate/up`). Falls back to `self.forward(x)` for
+    /// non-Q8 or non-CPU weights.
+    pub fn forward_q8(&self, xq: &[Vec<Q8Block>], x: &Tensor) -> Result<Tensor> {
+        match &self.weight {
+            Weight::Q8(m) => {
+                let rows = xq.len();
+                let mut yv = m.matmul_quantized(xq);
+                if let Some(bf) = &self.bias_f32 {
+                    for row in yv.chunks_exact_mut(m.out) {
+                        for (v, b) in row.iter_mut().zip(bf) {
+                            *v += b;
+                        }
+                    }
+                    return Ok(
+                        Tensor::from_vec(yv, (rows, m.out), &Device::Cpu)?.to_device(x.device())?
+                    );
+                }
+                let y =
+                    Tensor::from_vec(yv, (rows, m.out), &Device::Cpu)?.to_device(x.device())?;
+                match &self.bias {
+                    Some(b) => Ok(y.broadcast_add(b)?),
+                    None => Ok(y),
+                }
+            }
+            Weight::Other(_) => self.forward(x),
+        }
+    }
+
+    /// Direct host-slice forward for `[rows, in]` f32 input (avoids `Tensor` round-trips
+    /// on CPU Q8_0 weights).
+    pub fn forward_slice(&self, x: &[f32], rows: usize) -> Result<Vec<f32>> {
+        if rows == 0 || x.len() % rows != 0 {
+            return Err(Error::Config(format!(
+                "linear input of length {} is not [{rows}, _]",
+                x.len()
+            )));
+        }
+        let in_dim = x.len() / rows;
+        match &self.weight {
+            Weight::Q8(m) => {
+                if in_dim != m.inn {
+                    return Err(Error::Config(format!(
+                        "q8_matmul shape mismatch: weight [{}, {}] vs activations [{rows}, {in_dim}]",
+                        m.out, m.inn
+                    )));
+                }
+                let xq = quantize_rows_q8_0(x, m.inn)?;
+                let mut yv = m.matmul_quantized(&xq);
+                if let Some(bf) = &self.bias_f32 {
+                    for row in yv.chunks_exact_mut(m.out) {
+                        for (v, b) in row.iter_mut().zip(bf) {
+                            *v += b;
+                        }
+                    }
+                }
+                Ok(yv)
+            }
+            Weight::Other(_) => {
+                let xt = Tensor::from_slice(x, (rows, in_dim), &Device::Cpu)?;
+                Ok(self.forward(&xt)?.flatten_all()?.to_vec1::<f32>()?)
+            }
+        }
+    }
+
+    /// Direct host-slice forward reusing pre-quantized Q8_0 activation rows.
+    pub fn forward_q8_slice(
+        &self,
+        xq: &[Vec<Q8Block>],
+        x_fallback: &[f32],
+        rows: usize,
+    ) -> Result<Vec<f32>> {
+        match &self.weight {
+            Weight::Q8(m) => {
+                let mut yv = m.matmul_quantized(xq);
+                if let Some(bf) = &self.bias_f32 {
+                    for row in yv.chunks_exact_mut(m.out) {
+                        for (v, b) in row.iter_mut().zip(bf) {
+                            *v += b;
+                        }
+                    }
+                }
+                Ok(yv)
+            }
+            Weight::Other(_) => self.forward_slice(x_fallback, rows),
         }
     }
 }
@@ -302,39 +528,36 @@ pub fn load_dense(gguf: &GgufFile, name: &str, device: &Device) -> Result<Tensor
     Ok(gguf.load_qtensor(name, device)?.dequantize(device)?)
 }
 
-/// RMSNorm over the last axis, same arithmetic as ggml `rms_norm` followed by `mul`:
-/// `sum` of `x*x` (each product in f32, accumulated in f64 like `ggml_float`),
-/// `mean = (f32)(sum / n)`, `scale = 1 / sqrtf(mean + eps)` in f32, then
-/// `(x * scale) * weight` in f32.
-pub fn rms_norm(x: &Tensor, weight: &Tensor, eps: f32) -> Result<Tensor> {
+/// RMSNorm over the last axis of a host `f32` slice with pre-extracted gain slice `wv`.
+pub fn rms_norm_with_gain(x: &Tensor, wv: &[f32], eps: f32) -> Result<Tensor> {
     let dims = x.dims().to_vec();
     let n = *dims
         .last()
         .ok_or_else(|| Error::Config("rms_norm on a scalar".into()))?;
-    let xv = x
-        .to_device(&Device::Cpu)?
-        .to_dtype(candle_core::DType::F32)?
-        .flatten_all()?
-        .to_vec1::<f32>()?;
-    let wv = weight
-        .to_device(&Device::Cpu)?
-        .to_dtype(candle_core::DType::F32)?
-        .flatten_all()?
-        .to_vec1::<f32>()?;
     if wv.len() != n || n == 0 {
         return Err(Error::Config(format!(
             "rms_norm gain {} vs width {n}",
             wv.len()
         )));
     }
+    let xv = host_f32(x)?;
     let mut out = Vec::with_capacity(xv.len());
     for row in xv.chunks_exact(n) {
         let sum: f64 = row.iter().map(|v| f64::from(v * v)).sum();
         let mean = (sum / n as f64) as f32;
         let scale = 1.0f32 / (mean + eps).sqrt();
-        out.extend(row.iter().zip(&wv).map(|(v, w)| (v * scale) * w));
+        out.extend(row.iter().zip(wv).map(|(v, w)| (v * scale) * w));
     }
     Ok(Tensor::from_vec(out, dims, &Device::Cpu)?.to_device(x.device())?)
+}
+
+/// RMSNorm over the last axis, same arithmetic as ggml `rms_norm` followed by `mul`:
+/// `sum` of `x*x` (each product in f32, accumulated in f64 like `ggml_float`),
+/// `mean = (f32)(sum / n)`, `scale = 1 / sqrtf(mean + eps)` in f32, then
+/// `(x * scale) * weight` in f32.
+pub fn rms_norm(x: &Tensor, weight: &Tensor, eps: f32) -> Result<Tensor> {
+    let wv = host_f32(weight)?;
+    rms_norm_with_gain(x, &wv, eps)
 }
 
 /// ggml's `ggml_v_expf` constants, as exact f32 bit patterns of the C literals.
@@ -413,22 +636,22 @@ pub fn host_f32(x: &Tensor) -> Result<Vec<f32>> {
 /// `ggml_vec_dot_f32` for lengths that are multiples of 4 (NEON, GGML_F32_STEP 16):
 /// four accumulators of four lanes fed by 16-element steps, reduced as
 /// `vaddvq((s0 + s2) + (s1 + s3))`. Leftover 4-wide chunks go to accumulator 0.
+#[inline]
 pub fn dot_f32_ggml(x: &[f32], y: &[f32]) -> f32 {
     let n = x.len().min(y.len());
     let np = n & !15;
     let mut sum = [[0f32; 4]; 4];
-    for i in (0..np).step_by(16) {
-        for (j, acc) in sum.iter_mut().enumerate() {
-            for (q, a) in acc.iter_mut().enumerate() {
-                let idx = i + 4 * j + q;
-                *a = x[idx].mul_add(y[idx], *a);
+    for (xc, yc) in x[..np].chunks_exact(16).zip(y[..np].chunks_exact(16)) {
+        for j in 0..4 {
+            for q in 0..4 {
+                sum[j][q] = xc[4 * j + q].mul_add(yc[4 * j + q], sum[j][q]);
             }
         }
     }
     let np2 = n & !3;
-    for i in (np..np2).step_by(4) {
-        for (q, a) in sum[0].iter_mut().enumerate() {
-            *a = x[i + q].mul_add(y[i + q], *a);
+    for (xc, yc) in x[np..np2].chunks_exact(4).zip(y[np..np2].chunks_exact(4)) {
+        for q in 0..4 {
+            sum[0][q] = xc[q].mul_add(yc[q], sum[0][q]);
         }
     }
     let mut lanes = [0f32; 4];
@@ -438,8 +661,8 @@ pub fn dot_f32_ggml(x: &[f32], y: &[f32]) -> f32 {
         lanes[q] = x0 + x1;
     }
     let mut sumf = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    for i in np2..n {
-        sumf += x[i] * y[i];
+    for (&xi, &yi) in x[np2..n].iter().zip(&y[np2..n]) {
+        sumf += xi * yi;
     }
     sumf
 }
@@ -460,13 +683,42 @@ pub fn value_sum_ggml(p: &[f32], value: impl Fn(usize) -> f32, n_pad: usize) -> 
             }
         }
     }
-    let mut x = [[0f32; 4]; 2];
+    let mut v = [0f32; 4];
     for lane in 0..4 {
-        x[0][lane] = sum[0][lane] + sum[2][lane];
-        x[1][lane] = sum[1][lane] + sum[3][lane];
+        let x0 = sum[0][lane] + sum[2][lane];
+        let x1 = sum[1][lane] + sum[3][lane];
+        v[lane] = x0 + x1;
     }
-    let v: Vec<f32> = (0..4).map(|l| x[0][l] + x[1][l]).collect();
     (v[0] + v[1]) + (v[2] + v[3])
+}
+
+/// Computes `value_sum_ggml` across all `hd` dimensions of a KV head in one contiguous pass
+/// over `v_head` (`[keys, hd]` row-major). Bit-identical to calling `value_sum_ggml` per `d`,
+/// with contiguous memory access and zero per-dimension heap allocations.
+pub fn value_sum_ggml_head(p: &[f32], v_head: &[f32], hd: usize, out: &mut [f32]) {
+    let mut sum = vec![0f32; 16 * hd];
+    let n = p.len();
+    for base in (0..n).step_by(16) {
+        let end = (base + 16).min(n);
+        for key in base..end {
+            let slot = key - base;
+            let w = p[key];
+            let acc = &mut sum[slot * hd..(slot + 1) * hd];
+            let vrow = &v_head[key * hd..(key + 1) * hd];
+            for (a, &v) in acc.iter_mut().zip(vrow) {
+                *a = w.mul_add(v, *a);
+            }
+        }
+    }
+    for (d, o) in out.iter_mut().enumerate().take(hd) {
+        let mut v = [0f32; 4];
+        for lane in 0..4 {
+            let x0 = sum[lane * hd + d] + sum[(8 + lane) * hd + d];
+            let x1 = sum[(4 + lane) * hd + d] + sum[(12 + lane) * hd + d];
+            v[lane] = x0 + x1;
+        }
+        *o = (v[0] + v[1]) + (v[2] + v[3]);
+    }
 }
 
 /// Softmax over the last axis (max-subtracted for stability).

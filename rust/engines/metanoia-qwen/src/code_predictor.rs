@@ -28,9 +28,11 @@ use crate::config::{CodePredictorConfig, TalkerConfig};
 use crate::gguf::GgufFile;
 use crate::kv_cache::KvCache;
 use crate::nn::{
-    dot_f32_ggml, ggml_expf, host_f32, load_dense, load_linear, rms_norm, swiglu, value_sum_ggml,
-    Linear,
+    dot_f32_ggml, ggml_expf, host_f32, load_dense, load_linear, quantize_rows_q8_0,
+    rms_norm_with_gain, swiglu, value_sum_ggml_head, Linear,
 };
+#[cfg(test)]
+use crate::nn::value_sum_ggml;
 use crate::rope::Position;
 use crate::sampling::{sample_sub, SubParams};
 use crate::{Error, Result};
@@ -49,14 +51,14 @@ pub fn acoustic_subseq(c0_subseq: i64, code: usize) -> i64 {
 /// One predictor decoder block (`code_pred.blk.{l}.*`).
 #[derive(Debug)]
 struct CpLayer {
-    input_norm: Tensor,
-    post_attn_norm: Tensor,
+    input_norm: Vec<f32>,
+    post_attn_norm: Vec<f32>,
     q: Linear,
     k: Linear,
     v: Linear,
     o: Linear,
-    q_norm: Tensor,
-    k_norm: Tensor,
+    q_norm: Vec<f32>,
+    k_norm: Vec<f32>,
     gate: Linear,
     up: Linear,
     down: Linear,
@@ -73,7 +75,7 @@ pub struct CodePredictorWeights {
     c0_embd: Tensor,
     /// `code_pred.mtp_proj` (talker width -> predictor width). `None` means identity.
     mtp_proj: Option<Linear>,
-    norm: Tensor,
+    norm: Vec<f32>,
     /// `code_pred.codec_embd.{g}` for acoustic groups `g = 0..15` (group `g` embeds code `g+1`).
     codec_embd: Vec<Tensor>,
     /// `code_pred.lm_head.{g}` for acoustic groups `g = 0..15` (group `g` predicts code `g+1`).
@@ -119,7 +121,7 @@ impl CodePredictorWeights {
                 cp.hidden_size
             )));
         }
-        let norm = load_dense(gguf, "code_pred.output_norm.weight", device)?;
+        let norm = host_f32(&load_dense(gguf, "code_pred.output_norm.weight", device)?)?;
         let mut codec_embd = Vec::with_capacity(ACOUSTIC_GROUPS);
         let mut lm_head = Vec::with_capacity(ACOUSTIC_GROUPS);
         for g in 0..ACOUSTIC_GROUPS {
@@ -139,14 +141,14 @@ impl CodePredictorWeights {
         for l in 0..cp.num_hidden_layers {
             let p = |s: &str| format!("code_pred.blk.{l}.{s}");
             layers.push(CpLayer {
-                input_norm: load_dense(gguf, &p("attn_norm.weight"), device)?,
-                post_attn_norm: load_dense(gguf, &p("ffn_norm.weight"), device)?,
+                input_norm: host_f32(&load_dense(gguf, &p("attn_norm.weight"), device)?)?,
+                post_attn_norm: host_f32(&load_dense(gguf, &p("ffn_norm.weight"), device)?)?,
                 q: load_linear(gguf, &p("attn_q.weight"), None, device)?,
                 k: load_linear(gguf, &p("attn_k.weight"), None, device)?,
                 v: load_linear(gguf, &p("attn_v.weight"), None, device)?,
                 o: load_linear(gguf, &p("attn_output.weight"), None, device)?,
-                q_norm: load_dense(gguf, &p("attn_q_norm.weight"), device)?,
-                k_norm: load_dense(gguf, &p("attn_k_norm.weight"), device)?,
+                q_norm: host_f32(&load_dense(gguf, &p("attn_q_norm.weight"), device)?)?,
+                k_norm: host_f32(&load_dense(gguf, &p("attn_k_norm.weight"), device)?)?,
                 gate: load_linear(gguf, &p("ffn_gate.weight"), None, device)?,
                 up: load_linear(gguf, &p("ffn_up.weight"), None, device)?,
                 down: load_linear(gguf, &p("ffn_down.weight"), None, device)?,
@@ -197,7 +199,7 @@ impl CodePredictor {
             weights.cfg.num_key_value_heads as usize,
             hd,
             ACOUSTIC_GROUPS + 1,
-            weights.norm.device(),
+            weights.c0_embd.device(),
         )?;
         Ok(Self {
             weights,
@@ -328,7 +330,7 @@ impl CodePredictor {
             }
         }
         self.cache.advance(t)?;
-        let h = rms_norm(&x, &w.norm, cfg.rms_norm_eps)?;
+        let h = rms_norm_with_gain(&x, &w.norm, cfg.rms_norm_eps)?;
         let last = h.narrow(0, t - 1, 1)?;
         let lm = w
             .lm_head
@@ -366,16 +368,28 @@ fn layer_forward(
     );
     let eps = cfg.rms_norm_eps;
 
-    let h = rms_norm(x, &layer.input_norm, eps)?;
+    let h = rms_norm_with_gain(x, &layer.input_norm, eps)?;
     tap(&h)?;
-    let q = layer.q.forward(&h)?.reshape((t, nq, hd))?;
-    let k = layer.k.forward(&h)?.reshape((t, nkv, hd))?;
-    let v = layer.v.forward(&h)?.reshape((t, nkv, hd))?;
+    let (q, k, v) = if layer.q.is_cpu_q8() && layer.k.is_cpu_q8() && layer.v.is_cpu_q8() {
+        let hv = host_f32(&h)?;
+        let hq = quantize_rows_q8_0(&hv, layer.input_norm.len())?;
+        (
+            layer.q.forward_q8(&hq, &h)?.reshape((t, nq, hd))?,
+            layer.k.forward_q8(&hq, &h)?.reshape((t, nkv, hd))?,
+            layer.v.forward_q8(&hq, &h)?.reshape((t, nkv, hd))?,
+        )
+    } else {
+        (
+            layer.q.forward(&h)?.reshape((t, nq, hd))?,
+            layer.k.forward(&h)?.reshape((t, nkv, hd))?,
+            layer.v.forward(&h)?.reshape((t, nkv, hd))?,
+        )
+    };
     tap(&q)?;
     tap(&k)?;
     tap(&v)?;
-    let q = rms_norm(&q, &layer.q_norm, eps)?;
-    let k = rms_norm(&k, &layer.k_norm, eps)?;
+    let q = rms_norm_with_gain(&q, &layer.q_norm, eps)?;
+    let k = rms_norm_with_gain(&k, &layer.k_norm, eps)?;
     let q = rope.apply(&q, positions)?;
     let k = rope.apply(&k, positions)?;
     tap(&q)?;
@@ -399,9 +413,19 @@ fn layer_forward(
     let x = (x + layer.o.forward(&attn)?)?;
     tap(&x)?;
 
-    let h2 = rms_norm(&x, &layer.post_attn_norm, eps)?;
+    let h2 = rms_norm_with_gain(&x, &layer.post_attn_norm, eps)?;
     tap(&h2)?;
-    let mlp = swiglu(&layer.gate.forward(&h2)?, &layer.up.forward(&h2)?)?;
+    let (gate, up) = if layer.gate.is_cpu_q8() && layer.up.is_cpu_q8() {
+        let h2v = host_f32(&h2)?;
+        let h2q = quantize_rows_q8_0(&h2v, layer.post_attn_norm.len())?;
+        (
+            layer.gate.forward_q8(&h2q, &h2)?,
+            layer.up.forward_q8(&h2q, &h2)?,
+        )
+    } else {
+        (layer.gate.forward(&h2)?, layer.up.forward(&h2)?)
+    };
+    let mlp = swiglu(&gate, &up)?;
     tap(&mlp)?;
     Ok((x + layer.down.forward(&mlp)?)?)
 }
@@ -444,20 +468,21 @@ fn attention(q: &Tensor, k: &Tensor, v: &Tensor, group: usize, start: usize) -> 
                 *x *= inv;
             }
             let dst = &mut out[(h * t + i) * hd..(h * t + i + 1) * hd];
-            for (d, o) in dst.iter_mut().enumerate() {
-                *o = value_sum_ggml(&p, |key| vv[(kvh * s + key) * hd + d], s);
-            }
+            let v_head = &vv[kvh * s * hd..(kvh + 1) * s * hd];
+            value_sum_ggml_head(&p, v_head, hd, dst);
         }
     }
     Ok(Tensor::from_vec(out, (nq, t, hd), q.device())?)
 }
 
 /// Plain NEOX RoPE of the predictor, matching ggml's `rope_cache_init` + `rotate_pairs` with the
-/// oracle's fused multiply-adds (see the module docs).
+/// oracle's fused multiply-adds (see the module docs). Precomputes cos/sin for positions `0..=15`.
 #[derive(Debug, Clone)]
 struct PredictorRope {
     head_dim: usize,
     theta_scale: f32,
+    /// Precomputed `(cos, sin)` tables for positions `0..=ACOUSTIC_GROUPS`.
+    cached_cs: Vec<Vec<(f32, f32)>>,
 }
 
 impl PredictorRope {
@@ -467,9 +492,24 @@ impl PredictorRope {
                 "rope head_dim {head_dim} must be even"
             )));
         }
+        let theta_scale = theta.powf(-2.0f32 / head_dim as f32);
+        let half = head_dim / 2;
+        let cached_cs = (0..=ACOUSTIC_GROUPS)
+            .map(|pos| {
+                let mut t = pos as f32;
+                (0..half)
+                    .map(|_| {
+                        let out = (t.cos(), t.sin());
+                        t *= theta_scale;
+                        out
+                    })
+                    .collect()
+            })
+            .collect();
         Ok(Self {
             head_dim,
-            theta_scale: theta.powf(-2.0f32 / head_dim as f32),
+            theta_scale,
+            cached_cs,
         })
     }
 
@@ -484,15 +524,20 @@ impl PredictorRope {
         }
         let half = d / 2;
         let mut v = host_f32(x)?;
+        let mut scratch = Vec::new();
         for (ti, pos) in positions.iter().enumerate() {
-            let mut theta = pos[0] as f32;
-            let cs: Vec<(f32, f32)> = (0..half)
-                .map(|_| {
-                    let out = (theta.cos(), theta.sin());
+            let p = pos[0] as usize;
+            let cs: &[(f32, f32)] = if let Some(cached) = self.cached_cs.get(p) {
+                cached
+            } else {
+                scratch.clear();
+                let mut theta = pos[0] as f32;
+                for _ in 0..half {
+                    scratch.push((theta.cos(), theta.sin()));
                     theta *= self.theta_scale;
-                    out
-                })
-                .collect();
+                }
+                &scratch
+            };
             for h in 0..heads {
                 let base = (ti * heads + h) * d;
                 for (j, &(cos, sin)) in cs.iter().enumerate() {

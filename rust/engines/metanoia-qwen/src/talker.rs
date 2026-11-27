@@ -12,8 +12,8 @@ use crate::config::TalkerConfig;
 use crate::gguf::GgufFile;
 use crate::kv_cache::KvCache;
 use crate::nn::{
-    dot_f32_ggml, ggml_expf, host_f32, load_dense, load_linear, rms_norm, swiglu, value_sum_ggml,
-    Linear,
+    dot_f32_ggml, ggml_expf, host_f32, load_dense, load_linear, quantize_rows_q8_0,
+    rms_norm_with_gain, swiglu, value_sum_ggml_head, Linear,
 };
 use crate::prompt::{codec_left, codec_prefill, inner_text_ids, CodecSlot, CodecSpecials};
 use crate::rope::{MRope, Position};
@@ -72,14 +72,14 @@ pub fn language_id(gguf: &GgufFile, name: &str) -> Result<Option<u32>> {
 /// Per-layer weights (`talker.blk.{l}.*`).
 #[derive(Debug)]
 pub struct TalkerLayer {
-    input_norm: Tensor,
-    post_attn_norm: Tensor,
+    input_norm: Vec<f32>,
+    post_attn_norm: Vec<f32>,
     q: Linear,
     k: Linear,
     v: Linear,
     o: Linear,
-    q_norm: Tensor,
-    k_norm: Tensor,
+    q_norm: Vec<f32>,
+    k_norm: Vec<f32>,
     gate: Linear,
     up: Linear,
     down: Linear,
@@ -94,7 +94,7 @@ pub struct TalkerWeights {
     text_fc1: Linear,
     text_fc2: Linear,
     codec_head: Linear,
-    norm: Tensor,
+    norm: Vec<f32>,
     /// Acoustic codec tables `code_pred.codec_embd.{g}` for code groups 1..K
     /// (index `g - 1`). Used for decode inputs and reference-code sums.
     acoustic_embedding: Vec<Tensor>,
@@ -121,7 +121,7 @@ impl TalkerWeights {
             device,
         )?;
         let codec_head = load_linear(gguf, "talker.codec_head.weight", None, device)?;
-        let norm = load_dense(gguf, "talker.output_norm.weight", device)?;
+        let norm = host_f32(&load_dense(gguf, "talker.output_norm.weight", device)?)?;
         let mut acoustic_embedding = Vec::new();
         for g in 0..cfg.num_code_groups.saturating_sub(1) {
             acoustic_embedding.push(load_dense(
@@ -134,14 +134,14 @@ impl TalkerWeights {
         for l in 0..cfg.num_hidden_layers {
             let p = |s: &str| format!("talker.blk.{l}.{s}");
             layers.push(TalkerLayer {
-                input_norm: load_dense(gguf, &p("attn_norm.weight"), device)?,
-                post_attn_norm: load_dense(gguf, &p("ffn_norm.weight"), device)?,
+                input_norm: host_f32(&load_dense(gguf, &p("attn_norm.weight"), device)?)?,
+                post_attn_norm: host_f32(&load_dense(gguf, &p("ffn_norm.weight"), device)?)?,
                 q: load_linear(gguf, &p("attn_q.weight"), None, device)?,
                 k: load_linear(gguf, &p("attn_k.weight"), None, device)?,
                 v: load_linear(gguf, &p("attn_v.weight"), None, device)?,
                 o: load_linear(gguf, &p("attn_output.weight"), None, device)?,
-                q_norm: load_dense(gguf, &p("attn_q_norm.weight"), device)?,
-                k_norm: load_dense(gguf, &p("attn_k_norm.weight"), device)?,
+                q_norm: host_f32(&load_dense(gguf, &p("attn_q_norm.weight"), device)?)?,
+                k_norm: host_f32(&load_dense(gguf, &p("attn_k_norm.weight"), device)?)?,
                 gate: load_linear(gguf, &p("ffn_gate.weight"), None, device)?,
                 up: load_linear(gguf, &p("ffn_up.weight"), None, device)?,
                 down: load_linear(gguf, &p("ffn_down.weight"), None, device)?,
@@ -504,7 +504,7 @@ impl Talker {
             }
         }
         cache.advance(t)?;
-        let h = rms_norm(&x, &self.weights.norm, cfg.rms_norm_eps)?;
+        let h = rms_norm_with_gain(&x, &self.weights.norm, cfg.rms_norm_eps)?;
         let last = h.narrow(0, t - 1, 1)?;
         let logits = self.weights.codec_head.forward(&last)?.squeeze(0)?;
         Ok(((h, logits), tapped))
@@ -544,19 +544,31 @@ fn layer_forward(
     );
     let eps = cfg.rms_norm_eps;
 
-    let h = rms_norm(x, &layer.input_norm, eps)?;
+    let h = rms_norm_with_gain(x, &layer.input_norm, eps)?;
     push_stage(&mut stages, &h)?;
-    let q = layer.q.forward(&h)?;
-    let k = layer.k.forward(&h)?;
-    let v = layer.v.forward(&h)?;
+    let (q, k, v) = if layer.q.is_cpu_q8() && layer.k.is_cpu_q8() && layer.v.is_cpu_q8() {
+        let hv = host_f32(&h)?;
+        let hq = quantize_rows_q8_0(&hv, layer.input_norm.len())?;
+        (
+            layer.q.forward_q8(&hq, &h)?,
+            layer.k.forward_q8(&hq, &h)?,
+            layer.v.forward_q8(&hq, &h)?,
+        )
+    } else {
+        (
+            layer.q.forward(&h)?,
+            layer.k.forward(&h)?,
+            layer.v.forward(&h)?,
+        )
+    };
     push_stage(&mut stages, &q)?;
     push_stage(&mut stages, &k)?;
     push_stage(&mut stages, &v)?;
     let q = q.reshape((t, nq, hd))?;
     let k = k.reshape((t, nkv, hd))?;
     let v = v.reshape((t, nkv, hd))?;
-    let q = rms_norm(&q, &layer.q_norm, eps)?;
-    let k = rms_norm(&k, &layer.k_norm, eps)?;
+    let q = rms_norm_with_gain(&q, &layer.q_norm, eps)?;
+    let k = rms_norm_with_gain(&k, &layer.k_norm, eps)?;
     push_stage(&mut stages, &q)?;
     push_stage(&mut stages, &k)?;
     let q = rope.apply(&q, positions)?;
@@ -586,10 +598,18 @@ fn layer_forward(
     let x = (x + o)?;
     push_stage(&mut stages, &x)?;
 
-    let h2 = rms_norm(&x, &layer.post_attn_norm, eps)?;
+    let h2 = rms_norm_with_gain(&x, &layer.post_attn_norm, eps)?;
     push_stage(&mut stages, &h2)?;
-    let gate = layer.gate.forward(&h2)?;
-    let up = layer.up.forward(&h2)?;
+    let (gate, up) = if layer.gate.is_cpu_q8() && layer.up.is_cpu_q8() {
+        let h2v = host_f32(&h2)?;
+        let h2q = quantize_rows_q8_0(&h2v, layer.post_attn_norm.len())?;
+        (
+            layer.gate.forward_q8(&h2q, &h2)?,
+            layer.up.forward_q8(&h2q, &h2)?,
+        )
+    } else {
+        (layer.gate.forward(&h2)?, layer.up.forward(&h2)?)
+    };
     push_stage(&mut stages, &gate)?;
     push_stage(&mut stages, &up)?;
     let mlp = swiglu(&gate, &up)?;
@@ -667,9 +687,8 @@ fn attention(
                 probs[o..o + allowed].copy_from_slice(&p);
             }
             let dst = &mut out[(h * t + i) * hd..(h * t + i + 1) * hd];
-            for (d, o) in dst.iter_mut().enumerate() {
-                *o = value_sum_ggml(&p, |key| vv[(kvh * s + key) * hd + d], s);
-            }
+            let v_head = &vv[kvh * s * hd..(kvh + 1) * s * hd];
+            value_sum_ggml_head(&p, v_head, hd, dst);
         }
     }
     if let Some(st) = stages {

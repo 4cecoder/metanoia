@@ -14,6 +14,8 @@
 //! layers go through [`crate::nn::Linear`] (ggml-exact Q8_0 path). Everything
 //! else is plain f32 arithmetic in the same order as the ggml graph.
 
+use std::sync::OnceLock;
+
 use candle_core::quantized::{GgmlDType, QTensor};
 use candle_core::{DType, Device, Tensor};
 use rayon::prelude::*;
@@ -21,7 +23,7 @@ use rayon::prelude::*;
 use super::exact::{dot_generic_f32, matmul_f16_nt, matmul_f32_nt};
 use crate::config::{CodecConfig, CodecDecoderConfig};
 use crate::gguf::GgufFile;
-use crate::nn::{f16_to_f32, f32_to_f16, ggml_expf, Linear};
+use crate::nn::{f16_to_f32, f32_to_f16, ggml_expf, quantize_rows_q8_0, Linear};
 use crate::{Error, Result};
 
 mod stream;
@@ -120,15 +122,7 @@ pub(super) fn f32_tensor(gguf: &GgufFile, name: &str, len: usize) -> Result<Vec<
 
 /// `y = x W^T` for a `[t, in]` activation through a [`Linear`] (bias handled by the caller).
 pub(super) fn linear(l: &Linear, x: &[f32], t: usize) -> Result<Frames> {
-    if t == 0 || x.len() % t != 0 {
-        return Err(Error::Config(format!(
-            "linear input of length {} is not [{t}, _]",
-            x.len()
-        )));
-    }
-    let in_dim = x.len() / t;
-    let xt = Tensor::from_vec(x.to_vec(), (t, in_dim), &Device::Cpu)?;
-    Ok(l.forward(&xt)?.flatten_all()?.to_vec1::<f32>()?)
+    l.forward_slice(x, t)
 }
 
 /// Adds a per-channel bias to `[t, c]` activations in place.
@@ -177,25 +171,50 @@ pub(super) fn layer_norm_rows(x: &[f32], c: usize, gain: &[f32], bias: &[f32], e
 }
 
 /// Rounds an f32 to the nearest f16 (ties to even) and back, as the hardware `__fp16` cast.
-#[inline]
+#[inline(always)]
 pub(super) fn round_f16(x: f32) -> f32 {
-    f16_to_f32(f32_to_f16(x))
+    let b = x.to_bits();
+    let abs = b & 0x7fff_ffff;
+    if (0x3880_0000..0x4780_0000).contains(&abs) {
+        let r = (b + 0x0fff + ((b >> 13) & 1)) & !0x1fff;
+        f32::from_bits(r)
+    } else if abs == 0 {
+        x
+    } else {
+        f16_to_f32(f32_to_f16(x))
+    }
+}
+
+/// Precomputed 64K-entry `GGML_GELU_FP16` table, indexed by fp16 bit pattern.
+fn gelu_f16_table() -> &'static [f32; 65536] {
+    static TABLE: OnceLock<Box<[f32; 65536]>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        const SQRT_2_OVER_PI: f32 = 0.797_884_6;
+        const COEF_A: f32 = 0.044_715;
+        let mut t = vec![0f32; 65536];
+        for (bits, slot) in t.iter_mut().enumerate() {
+            let v = f16_to_f32(bits as u16);
+            *slot = round_f16(0.5 * v * (1.0 + (SQRT_2_OVER_PI * v * (1.0 + COEF_A * v * v)).tanh()));
+        }
+        // Safe: length is 65536.
+        t.into_boxed_slice()
+            .try_into()
+            .unwrap_or_else(|_| unreachable!())
+    })
 }
 
 /// GELU as ggml's CPU backend evaluates it (`GGML_GELU_FP16`): the input is rounded to f16,
 /// the tanh-approximated GELU of that value is rounded to f16 again (a 64K-entry table),
 /// saturating to 0 below -10 and to `x` above 10.
+#[inline]
 fn gelu(x: f32) -> f32 {
-    const SQRT_2_OVER_PI: f32 = 0.797_884_6;
-    const COEF_A: f32 = 0.044_715;
     if x <= -10.0 {
         return 0.0;
     }
     if x >= 10.0 {
         return x;
     }
-    let v = round_f16(x);
-    round_f16(0.5 * v * (1.0 + (SQRT_2_OVER_PI * v * (1.0 + COEF_A * v * v)).tanh()))
+    gelu_f16_table()[usize::from(f32_to_f16(x))]
 }
 
 /// SiLU, `x / (1 + exp(-x))`.
@@ -332,12 +351,23 @@ const ROW_CHUNK: usize = 4096;
 
 /// Rounds every element to f16 precision (ggml's `im2col` writes F16 activations).
 pub(super) fn round_f16_vec(x: &[f32]) -> Vec<f32> {
-    x.par_iter().map(|v| round_f16(*v)).collect()
+    if x.len() < 8192 {
+        x.iter().map(|&v| round_f16(v)).collect()
+    } else {
+        x.par_iter().map(|&v| round_f16(v)).collect()
+    }
 }
 
 /// `a [m, k] x w^T` with `w` stored `[n, k]`; returns `[m, n]` row-major (candle gemm, threaded).
 pub(super) fn matmul_nt(a: Vec<f32>, m: usize, k: usize, w: &Tensor) -> Result<Frames> {
     let at = Tensor::from_vec(a, (m, k), &Device::Cpu)?;
+    let y = at.matmul(&w.t()?)?;
+    Ok(y.flatten_all()?.to_vec1::<f32>()?)
+}
+
+/// `a [m, k] x w^T` borrowing `a` without an extra `Vec` clone.
+pub(super) fn matmul_nt_slice(a: &[f32], m: usize, k: usize, w: &Tensor) -> Result<Frames> {
+    let at = Tensor::from_slice(a, (m, k), &Device::Cpu)?;
     let y = at.matmul(&w.t()?)?;
     Ok(y.flatten_all()?.to_vec1::<f32>()?)
 }
@@ -804,9 +834,23 @@ impl Transformer {
         }
         for layer in &self.layers {
             let ln1 = rms_norm_rows(&h, self.hidden, &layer.input_norm, self.eps);
-            let mut q = linear(&layer.q, &ln1, t)?;
-            let mut k = linear(&layer.k, &ln1, t)?;
-            let v = linear(&layer.v, &ln1, t)?;
+            let (mut q, mut k, v) = if layer.q.is_cpu_q8()
+                && layer.k.is_cpu_q8()
+                && layer.v.is_cpu_q8()
+            {
+                let xq = quantize_rows_q8_0(&ln1, self.hidden)?;
+                (
+                    layer.q.forward_q8_slice(&xq, &ln1, t)?,
+                    layer.k.forward_q8_slice(&xq, &ln1, t)?,
+                    layer.v.forward_q8_slice(&xq, &ln1, t)?,
+                )
+            } else {
+                (
+                    linear(&layer.q, &ln1, t)?,
+                    linear(&layer.k, &ln1, t)?,
+                    linear(&layer.v, &ln1, t)?,
+                )
+            };
             rope_neox(&mut q, t, self.heads, self.head_dim, self.theta);
             rope_neox(&mut k, t, self.heads, self.head_dim, self.theta);
             let attn = attention(&q, &k, &v, t, self.heads, self.head_dim, self.window);
@@ -824,8 +868,15 @@ impl Transformer {
             }
 
             let ln2 = rms_norm_rows(&h, self.hidden, &layer.post_norm, self.eps);
-            let g = linear(&layer.gate, &ln2, t)?;
-            let u = linear(&layer.up, &ln2, t)?;
+            let (g, u) = if layer.gate.is_cpu_q8() && layer.up.is_cpu_q8() {
+                let xq = quantize_rows_q8_0(&ln2, self.hidden)?;
+                (
+                    layer.gate.forward_q8_slice(&xq, &ln2, t)?,
+                    layer.up.forward_q8_slice(&xq, &ln2, t)?,
+                )
+            } else {
+                (linear(&layer.gate, &ln2, t)?, linear(&layer.up, &ln2, t)?)
+            };
             let act: Frames = g.iter().zip(&u).map(|(a, b)| silu(*a) * b).collect();
             let mut m = linear(&layer.down, &act, t)?;
             for row in m.chunks_exact_mut(self.hidden) {
