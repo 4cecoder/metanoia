@@ -8,6 +8,7 @@
 | [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) | "Tokyo Night Glass" tokens, type, motion, liquid glass renderer, layout and accessible-label contract |
 | [FEATURE_INVENTORY.md](FEATURE_INVENTORY.md) | Every user-facing function from GTK/Android/iOS mapped to desktop tabs and parity ids |
 | [ANDROID_RUST_BRIDGE.md](ANDROID_RUST_BRIDGE.md) | JNI surface, threading, OBB packs, Kotlin cutover plan, remote inspection |
+| [HANDOFF-2026-11-26.md](HANDOFF-2026-11-26.md) | **Start here when resuming**: state, parked tasks, artifacts, next steps |
 | [HYGIENE.md](HYGIENE.md) | Hooks, CI, lint policy, repo audit |
 | [DEEP_LINKING_GUIDE.md](DEEP_LINKING_GUIDE.md), [ANDROID_DEEP_LINKS.md](ANDROID_DEEP_LINKS.md) | URL formats (ported to `metanoia-core::deeplink`) |
 | [PACKAGING.md](PACKAGING.md) | Release packaging (to be updated for Rust binaries + packs) |
