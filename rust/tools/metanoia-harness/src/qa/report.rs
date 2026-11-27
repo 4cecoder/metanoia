@@ -63,13 +63,20 @@ pub fn scenario_json(
                 out.push(json!({"type": {"label": label, "text": text}}));
             }
             QaStep::Dispatch { action } => out.push(json!({"dispatch": action})),
-            QaStep::Key { .. }
-            | QaStep::Scroll { .. }
-            | QaStep::Resize { .. }
-            | QaStep::Pause { .. }
-            | QaStep::Kill { .. } => {
-                dropped += 1;
+            QaStep::Key { key, modifiers } => {
+                out.push(json!({"key": {"key": key, "modifiers": modifiers}}));
             }
+            QaStep::Scroll { label, dy } => {
+                let mut payload = json!({"dy": dy});
+                if let Some(label) = label {
+                    payload["label"] = json!(label);
+                }
+                out.push(json!({"scroll": payload}));
+            }
+            QaStep::Resize { w, h } => out.push(json!({"resize": {"w": w, "h": h}})),
+            QaStep::Pause { ms } => out.push(json!({"pause": {"ms": ms}})),
+            // A kill -9 needs the harness to own the process; scenarios cannot express it.
+            QaStep::Kill { .. } => dropped += 1,
         }
     }
     // Always end with a screenshot so the scenario is non-empty and captures the failure.
@@ -218,20 +225,57 @@ mod tests {
             QaStep::Kill { await_marker: None },
         ];
         let (value, dropped) = scenario_json("qa_test", (1280, 800), &steps, json!({"seed": 1}));
-        assert_eq!(dropped, 2);
+        assert_eq!(dropped, 1);
         let text = serde_json::to_string(&value).expect("encode");
         let scenario = parse(&text).expect("valid scenario");
         assert_eq!(scenario.name, "qa_test");
         assert_eq!(scenario.window, Some((1280, 800)));
         assert_eq!(
             scenario.steps.len(),
-            4,
-            "three expressible steps plus screenshot"
+            5,
+            "four expressible steps plus screenshot"
         );
         assert_eq!(
             scenario.steps.last().map(|s| s.kind.name()),
             Some("screenshot")
         );
+    }
+
+    #[test]
+    fn key_scroll_resize_and_pause_survive_the_round_trip() {
+        use metanoia_protocol::scenario::StepKind;
+        let steps = vec![
+            QaStep::Key {
+                key: "k".into(),
+                modifiers: vec!["cmd".into()],
+            },
+            QaStep::Scroll {
+                label: None,
+                dy: -300.0,
+            },
+            QaStep::Resize { w: 900, h: 600 },
+            QaStep::Pause { ms: 60 },
+        ];
+        let (value, dropped) = scenario_json("lossless", (1280, 800), &steps, json!({}));
+        assert_eq!(dropped, 0);
+        let scenario = parse(&value.to_string()).expect("valid scenario");
+        let kinds: Vec<_> = scenario.steps.iter().map(|s| s.kind.clone()).collect();
+        assert_eq!(
+            kinds[0],
+            StepKind::Key {
+                key: "k".into(),
+                modifiers: vec!["cmd".into()]
+            }
+        );
+        assert_eq!(
+            kinds[1],
+            StepKind::Scroll {
+                label: None,
+                dy: -300.0
+            }
+        );
+        assert_eq!(kinds[2], StepKind::Resize { w: 900, h: 600 });
+        assert_eq!(kinds[3], StepKind::Pause { ms: 60 });
     }
 
     #[test]

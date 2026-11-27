@@ -321,6 +321,8 @@ fn scroll_window(
     if let Some(offset) = offset_override {
         area = area.vertical_scroll_offset(offset);
     }
+    // Block heights from last frame still hold: same chapters, same load states, same layout.
+    let steady = offset_override.is_none() && mem.keys == keys && mem.heights.len() == keys.len();
     let mut rects: Vec<Rect> = Vec::with_capacity(blocks.len());
     let mut natural_h = 0.0;
     // A jump beyond last frame's content (a chapter prepended above a short tail) must not
@@ -328,8 +330,20 @@ fn scroll_window(
     ui.spacing_mut().scroll.kinetic.rubber_band = false;
     let out = area.show(ui, |ui| {
         pass.clip_top = ui.clip_rect().min.y;
-        for block in blocks {
-            rects.push(draw_block(ui, &mut pass, block));
+        for (i, block) in blocks.iter().enumerate() {
+            let known = steady
+                .then(|| mem.heights.get(i).copied())
+                .flatten()
+                .filter(|_| pass.pending.is_none() && !block.current);
+            match known {
+                Some(h) if far_from_view(ui, h) => {
+                    // Off screen and its height is known: reserve the space, skip the layout.
+                    let width = ui.available_width();
+                    let (_, rect) = ui.allocate_space(egui::vec2(width, h));
+                    rects.push(rect);
+                }
+                _ => rects.push(draw_block(ui, &mut pass, block)),
+            }
         }
         natural_h = ui.min_rect().height();
         // Content shorter than offset + view would clamp the offset and move what the reader
@@ -422,6 +436,17 @@ fn scroll_window(
         );
     }
     store_mem(&ctx, mem);
+}
+
+/// Blocks more than this far outside the visible area are not laid out (their height is known).
+const CULL_MARGIN: f32 = 800.0;
+
+/// True when a block of height `h` starting at the cursor lies wholly beyond `CULL_MARGIN`
+/// of the visible area.
+fn far_from_view(ui: &Ui, h: f32) -> bool {
+    let top = ui.cursor().min.y;
+    let clip = ui.clip_rect();
+    top + h < clip.min.y - CULL_MARGIN || top > clip.max.y + CULL_MARGIN
 }
 
 /// Dispatches `FocusChapter` once the chapter with the most visible height has been stable
@@ -684,7 +709,18 @@ fn parallel_row(
     let mut left_rect = Rect::NOTHING;
     ui.columns(2, |cols| {
         left_rect = verse_cell(&mut cols[0], pass, block, verse);
-        if let Some(text) = right.get(&verse.number) {
+        if right.is_empty() && matches!(block.parallel, Job::Ready(_)) {
+            // The second witness lacks this book: a calm note on the first row only.
+            let first = matches!(block.verses, Job::Ready(v) if v.first().is_some_and(|f| f.number == verse.number));
+            if first {
+                let name = crate::format::witness_short(&pass.state.settings.parallel_witness);
+                let label = cols[1]
+                    .label(RichText::new(format!("Not in {name}")).size(font_size).color(p.fg_muted));
+                if !pass.dry {
+                    super::set_label(&label, Role::Label, "Parallel witness missing");
+                }
+            }
+        } else if let Some(text) = right.get(&verse.number) {
             let label = cols[1].label(RichText::new(*text).size(font_size).color(p.fg_primary));
             if !pass.dry {
                 let name = if block.current {

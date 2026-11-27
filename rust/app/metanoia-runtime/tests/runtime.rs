@@ -276,3 +276,25 @@ fn default_sink_reports_verse_starts_then_finish() {
     assert_eq!(rt.state().tts.status, TtsStatus::Idle);
     assert_eq!(rt.state().tts.current_verse, None);
 }
+
+#[test]
+fn parallel_witness_lacking_the_book_is_empty_not_failed() {
+    let fx = fixture();
+    let mut rt = Runtime::new(fx.paths.clone()).unwrap();
+    rt.dispatch(Action::UpdateSettings {
+        patch: SettingsPatch {
+            parallel: Some(true),
+            parallel_witness: Some("grc-rp2018".into()),
+            primary_witness: Some("eng-web".into()),
+            ..SettingsPatch::default()
+        },
+    });
+    // The Robinson-Pierpont fixture has no Genesis.
+    rt.dispatch(navigate("eng-web", "Genesis", 1));
+    assert!(rt.run_until_idle(IDLE));
+    assert!(matches!(rt.state().chapter, Job::Ready(_)));
+    match &rt.state().parallel {
+        Job::Ready(verses) => assert!(verses.is_empty(), "{verses:?}"),
+        other => panic!("parallel should be an empty Ready, got {other:?}"),
+    }
+}

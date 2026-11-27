@@ -29,6 +29,8 @@ pub(crate) enum Msg {
     Action(Box<Action>),
     /// One job finished; its results precede this message in the channel.
     Done,
+    /// A background write failed; the message is for `Runtime::last_error`.
+    Failure(String),
 }
 
 pub(crate) enum Job {
@@ -158,7 +160,7 @@ fn worker_loop(
             }
             Job::LoadParallel(passage) => {
                 let action = match &readers.content {
-                    Ok(db) => match load_cached(db, &passage, cache) {
+                    Ok(db) => match load_parallel_cached(db, &passage, cache) {
                         Ok(verses) => Action::ParallelLoaded { passage, verses },
                         Err(error) => Action::ParallelFailed { passage, error },
                     },
@@ -276,6 +278,23 @@ fn load_verses(db: &Corpus, passage: &Passage) -> Result<Vec<Verse>, String> {
             text: v.text,
         })
         .collect())
+}
+
+/// The parallel pane's chapter. A witness that lacks the book is not an error: the pane
+/// settles as empty and the UI says "Not in <witness>". Composites resolve per book.
+fn load_parallel_cached(
+    db: &Corpus,
+    passage: &Passage,
+    cache: &SharedCache,
+) -> Result<Vec<Verse>, String> {
+    let witness = db.resolve_witness(&passage.version, &passage.book);
+    let rows = db
+        .chapter(&witness, &passage.book, u32::from(passage.chapter))
+        .map_err(|e| e.to_string())?;
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    load_cached(db, passage, cache)
 }
 
 /// `load_verses`, filling the shared cache on success.

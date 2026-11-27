@@ -258,7 +258,7 @@ impl DesktopApp {
 /// Reader keyboard shortcuts. Typing in a field suppresses the plain-key ones.
 fn keyboard(ctx: &Context, state: &State, catalog: &Catalog, actions: &mut Vec<Action>) {
     if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::K)) {
-        ctx.memory_mut(|m| m.request_focus(views::top_bar::search_id()));
+        views::top_bar::open_search(ctx);
     }
     if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::L)) {
         ctx.memory_mut(|m| m.request_focus(views::top_bar::go_to_id()));

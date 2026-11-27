@@ -1,0 +1,26 @@
+{
+  "name": "regressions_ui_in_bounds_1000004",
+  "qa": {
+    "detail": "`Notes` at [24,314,148,40] is outside the 480x320 window",
+    "episode": "ep001",
+    "invariant": "ui-in-bounds",
+    "reproduced": true,
+    "seed": 1000004
+  },
+  "step_delay_ms": 150,
+  "steps": [
+    {
+      "resize": {
+        "h": 320,
+        "w": 480
+      }
+    },
+    {
+      "screenshot": "violation"
+    }
+  ],
+  "window": [
+    1280,
+    800
+  ]
+}

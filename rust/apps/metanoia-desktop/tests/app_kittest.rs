@@ -183,6 +183,8 @@ fn glass_quality_in_settings_persists_to_state_and_file() {
         harness.state().state().settings.glass_quality,
         GlassQuality::Static
     );
+    // The file is written by the runtime's background writer; wait for it.
+    harness.state_mut().wait_idle(Duration::from_secs(10));
     let saved = std::fs::read_to_string(data_dir.path().join("settings.json")).unwrap();
     assert!(saved.contains("\"static\""), "settings.json was {saved}");
 }

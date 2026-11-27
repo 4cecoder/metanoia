@@ -1065,3 +1065,31 @@ fn parallel_toggle_loads_second_witness_and_follows_navigation() {
     assert!(!fx.iter().any(|e| matches!(e, Effect::LoadParallel(_))));
     assert_eq!(s.parallel, Job::Idle);
 }
+
+#[test]
+fn parallel_witness_without_the_book_settles_as_empty_ready() {
+    let mut s = State {
+        passage: Passage::new("eng-web", "Jonah", 4, None),
+        ..State::default()
+    };
+    reduce_with(
+        &mut s,
+        Action::UpdateSettings {
+            patch: SettingsPatch {
+                parallel: Some(true),
+                parallel_witness: Some("grc-rp2018".into()),
+                ..Default::default()
+            },
+        },
+    );
+    assert_eq!(s.parallel, Job::Loading);
+    reduce_with(
+        &mut s,
+        Action::ParallelLoaded {
+            passage: Passage::new("grc-rp2018", "Jonah", 4, None),
+            verses: vec![],
+        },
+    );
+    // Absence is a settled, empty pane, never a failure.
+    assert_eq!(s.parallel, Job::Ready(vec![]));
+}

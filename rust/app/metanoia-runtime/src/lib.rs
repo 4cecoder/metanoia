@@ -3,19 +3,21 @@
 //!
 //! `dispatch` reduces an `Action` and runs the returned `Effect`s. Content loads,
 //! searches, synthesis and user-data reads run on a small worker pool; their results
-//! come back as `Action`s that `poll` feeds into the store. Settings, the session and
-//! user-data writes are applied synchronously on the calling thread (small atomic
-//! writes, so ordering stays simple).
+//! come back as `Action`s that `poll` feeds into the store. Settings and session files
+//! are written by a background writer thread (the fsync must never block a frame), in
+//! order; user-data writes are applied synchronously on the calling thread (small
+//! transactions, acknowledged before the next action).
 
 mod audio;
 mod cache;
 mod index;
+mod persist;
 mod user_read;
 mod worker;
 
 use std::fmt;
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -76,6 +78,7 @@ pub struct Runtime {
     audio: Arc<dyn AudioSink>,
     in_flight: usize,
     cache: SharedCache,
+    writer: persist::Writer,
     last_error: Option<String>,
     clipboard: Option<String>,
 }
@@ -133,6 +136,7 @@ impl Runtime {
             waker: WakerSlot::default(),
         };
         let cache = SharedCache::default();
+        let writer = persist::Writer::spawn(channel.clone())?;
         let jobs = worker::spawn_pool(
             &paths.content_dir,
             &paths.user_db,
@@ -151,6 +155,7 @@ impl Runtime {
             audio,
             in_flight: 0,
             cache,
+            writer,
             last_error: migration_error.take().or(settings_error).or(session_error),
             clipboard: None,
         };
@@ -257,6 +262,7 @@ impl Runtime {
         match msg {
             Msg::Action(action) => self.dispatch(*action),
             Msg::Done => self.in_flight = self.in_flight.saturating_sub(1),
+            Msg::Failure(message) => self.last_error = Some(message),
         }
     }
 
@@ -291,15 +297,12 @@ impl Runtime {
                 Effect::PauseAudio => self.audio.pause(),
                 Effect::ResumeAudio => self.audio.resume(),
                 Effect::PersistSettings(settings) => {
-                    if let Err(e) = persist_json(&self.paths.settings_json, &settings, true) {
-                        self.last_error = Some(e.to_string());
-                    }
+                    let path = self.paths.settings_json.clone();
+                    self.persist(path, &settings, true);
                 }
                 Effect::PersistSession(session) => {
                     let path = session_path(&self.paths.settings_json);
-                    if let Err(e) = persist_json(&path, &session, false) {
-                        self.last_error = Some(e.to_string());
-                    }
+                    self.persist(path, &session, false);
                 }
                 Effect::LoadAnnotations(passage) => self.spawn(Job::Annotations(passage)),
                 Effect::SetHighlight {
@@ -387,6 +390,20 @@ impl Runtime {
         }
     }
 
+    /// Serializes `value` here and queues the file write on the writer thread.
+    fn persist<T: Serialize>(&mut self, path: PathBuf, value: &T, durable: bool) {
+        match serde_json::to_vec_pretty(value) {
+            Ok(bytes) => {
+                if self.writer.submit(path, bytes, durable) {
+                    self.in_flight += 1;
+                } else {
+                    self.last_error = Some("settings writer is not running".to_string());
+                }
+            }
+            Err(e) => self.last_error = Some(e.to_string()),
+        }
+    }
+
     fn spawn(&mut self, job: Job) {
         if self.jobs.send(job).is_ok() {
             self.in_flight += 1;
@@ -456,25 +473,4 @@ fn now_millis() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
         .unwrap_or(0)
-}
-
-/// Writes JSON to `<path>.json.tmp`, fsyncs when `durable`, then renames over `path`. The
-/// session skips the fsync: it is rewritten on every chapter change and is only a convenience.
-fn persist_json<T: Serialize>(path: &Path, value: &T, durable: bool) -> Result<(), RuntimeError> {
-    let io_err = |source| RuntimeError::Io {
-        path: path.to_path_buf(),
-        source,
-    };
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        fs::create_dir_all(parent).map_err(io_err)?;
-    }
-    let json = serde_json::to_vec_pretty(value)?;
-    let tmp = path.with_extension("json.tmp");
-    let mut file = fs::File::create(&tmp).map_err(io_err)?;
-    file.write_all(&json).map_err(io_err)?;
-    if durable {
-        file.sync_all().map_err(io_err)?;
-    }
-    drop(file);
-    fs::rename(&tmp, path).map_err(io_err)
 }

@@ -18,7 +18,9 @@
 //! ```
 //!
 //! Each step object has exactly one action key (`dispatch`, `wait_for`,
-//! `assert`, `click`, `type`, `screenshot`) and may set `timeout_ms`.
+//! `assert`, `click`, `type`, `screenshot`, `scroll`, `resize`, `key`, `pause`) and may
+//! set `timeout_ms`. `resize` is `{"w":..,"h":..}`, `key` is `{"key":"k","modifiers":[..]}`
+//! and `pause` is `{"ms":..}` (a driver-side wait).
 //! `wait_for` without a matcher waits for the path to exist. Matchers are
 //! `equals`, `contains` or `variant`; use at most one per step.
 
@@ -57,6 +59,20 @@ pub enum StepKind {
         label: Option<String>,
         dy: f32,
     },
+    /// Resizes the window to `w` x `h` logical pixels.
+    Resize {
+        w: u32,
+        h: u32,
+    },
+    /// Presses a key with modifiers (`"cmd"`, `"ctrl"`, `"shift"`, `"alt"`).
+    Key {
+        key: String,
+        modifiers: Vec<String>,
+    },
+    /// Waits `ms` milliseconds on the driver side. The app only sees a liveness ping.
+    Pause {
+        ms: u64,
+    },
 }
 
 impl StepKind {
@@ -70,6 +86,9 @@ impl StepKind {
             StepKind::Type { .. } => "type",
             StepKind::Screenshot { .. } => "screenshot",
             StepKind::Scroll { .. } => "scroll",
+            StepKind::Resize { .. } => "resize",
+            StepKind::Key { .. } => "key",
+            StepKind::Pause { .. } => "pause",
         }
     }
 }
@@ -110,6 +129,12 @@ impl Step {
                 label: label.clone(),
                 dy: *dy,
             },
+            StepKind::Resize { w, h } => Command::Resize { w: *w, h: *h },
+            StepKind::Key { key, modifiers } => Command::Key {
+                key: key.clone(),
+                modifiers: modifiers.clone(),
+            },
+            StepKind::Pause { .. } => Command::Ping,
         }
     }
 }
@@ -135,7 +160,7 @@ pub enum LoadError {
     Invalid { path: PathBuf, msg: String },
 }
 
-const ACTIONS: [&str; 7] = [
+const ACTIONS: [&str; 10] = [
     "dispatch",
     "wait_for",
     "assert",
@@ -143,6 +168,9 @@ const ACTIONS: [&str; 7] = [
     "type",
     "screenshot",
     "scroll",
+    "resize",
+    "key",
+    "pause",
 ];
 
 /// Parses and validates scenario JSON text.
@@ -305,6 +333,45 @@ fn parse_kind(index: usize, action: &str, payload: &Value) -> Result<StepKind, S
                 label: string_field(obj, "label"),
                 dy,
             })
+        }
+        "resize" => {
+            let obj = payload
+                .as_object()
+                .ok_or_else(|| ctx("payload must be an object"))?;
+            let dim = |key: &str| {
+                obj.get(key)
+                    .and_then(Value::as_u64)
+                    .and_then(|v| u32::try_from(v).ok())
+                    .ok_or_else(|| ctx(&format!("`{key}` must be a non-negative integer")))
+            };
+            Ok(StepKind::Resize {
+                w: dim("w")?,
+                h: dim("h")?,
+            })
+        }
+        "key" => {
+            let obj = payload
+                .as_object()
+                .ok_or_else(|| ctx("payload must be an object"))?;
+            let key = string_field(obj, "key").ok_or_else(|| ctx("`key` must be a string"))?;
+            let modifiers = match obj.get("modifiers") {
+                None => Vec::new(),
+                Some(Value::Array(items)) => items
+                    .iter()
+                    .map(|v| v.as_str().map(str::to_string))
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or_else(|| ctx("`modifiers` must be an array of strings"))?,
+                Some(_) => return Err(ctx("`modifiers` must be an array of strings")),
+            };
+            Ok(StepKind::Key { key, modifiers })
+        }
+        "pause" => {
+            let ms = payload
+                .as_object()
+                .and_then(|o| o.get("ms"))
+                .and_then(Value::as_u64)
+                .ok_or_else(|| ctx("`ms` must be a non-negative integer"))?;
+            Ok(StepKind::Pause { ms })
         }
         _ => Err(ctx("unknown action")),
     }

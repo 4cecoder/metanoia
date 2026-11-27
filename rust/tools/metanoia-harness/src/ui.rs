@@ -169,6 +169,9 @@ pub fn drive_scenario(
                 std::thread::sleep(std::time::Duration::from_millis(ms));
             }
         }
+        if let StepKind::Pause { ms } = &step.kind {
+            std::thread::sleep(std::time::Duration::from_millis(*ms));
+        }
         let resp = client.call(step.to_command())?;
         let event = step_event(step.index, &resp);
         on_event(&event);

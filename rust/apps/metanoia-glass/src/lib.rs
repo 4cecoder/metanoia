@@ -240,6 +240,20 @@ pub struct Glass {
     animating: bool,
     last_motion: Option<f64>,
     pointer: Option<PointerSample>,
+    /// Slot at the bottom of the background layer, reserved in `begin_frame`.
+    background_slot: Option<egui::layers::ShapeIdx>,
+}
+
+/// Reserves the first slot of the background layer. The UI draws on that same layer, so a
+/// shape added later would paint over every widget; the slot keeps its place at the bottom.
+pub fn reserve_background_slot(ctx: &egui::Context) -> egui::layers::ShapeIdx {
+    ctx.layer_painter(LayerId::background())
+        .add(egui::Shape::Noop)
+}
+
+/// Puts `shape` into a slot from [`reserve_background_slot`].
+pub fn fill_background_slot(ctx: &egui::Context, slot: egui::layers::ShapeIdx, shape: egui::Shape) {
+    ctx.layer_painter(LayerId::background()).set(slot, shape);
 }
 
 impl Glass {
@@ -261,6 +275,7 @@ impl Glass {
             animating: false,
             last_motion: None,
             pointer: None,
+            background_slot: None,
         })
     }
 
@@ -310,6 +325,7 @@ impl Glass {
             self.accumulator = 0.0;
         }
         lock(&self.panels).clear();
+        self.background_slot = Some(reserve_background_slot(ctx));
         if self.animating {
             ctx.request_repaint();
         }
@@ -365,8 +381,13 @@ impl Glass {
             stats: Arc::clone(&self.stats),
         };
         let cb = egui_wgpu::Callback::new_paint_callback(screen, callback);
-        ctx.layer_painter(LayerId::background())
-            .add(egui::Shape::Callback(cb));
+        let shape = egui::Shape::Callback(cb);
+        match self.background_slot.take() {
+            Some(slot) => fill_background_slot(ctx, slot, shape),
+            None => {
+                ctx.layer_painter(LayerId::background()).add(shape);
+            }
+        }
     }
 
     /// Current counters. `animating` and `quality` reflect this instance's state.

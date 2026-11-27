@@ -5,7 +5,7 @@ use metanoia_core::reference::suggest_books;
 use metanoia_db::corpus::{ENGLISH_BIBLE, GREEK_BIBLE};
 use metanoia_state::{Action, Passage, SettingsPatch, State, Tab};
 use metanoia_ui::tokens::{radius, space};
-use metanoia_ui::{glass_button, glass_panel_at, icon_button, Depth, Icon};
+use metanoia_ui::{glass_button, glass_panel_at, icon_button, icon_toggle, Depth, Icon};
 
 use crate::catalog::Catalog;
 use crate::format::{book_display_name, chapter_of_label, clamp_chapter};
@@ -50,6 +50,78 @@ pub fn close_books(ctx: &egui::Context) {
     });
 }
 
+/// How much of the top bar fits. Controls drop in priority order as the window narrows:
+/// button labels become icons, combos and fields shrink, and the search box collapses to an
+/// icon that opens it on demand. Nothing may overflow at 900 px.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Density {
+    /// Labelled buttons and wide fields.
+    Full,
+    /// Icon-only buttons, narrower combos and fields.
+    Compact,
+    /// As compact, with the search box collapsed to an icon and the smallest fields.
+    Tight,
+}
+
+impl Density {
+    /// Bar width (px) from which labelled buttons fit.
+    pub const FULL_FROM: f32 = 1700.0;
+    /// Bar width (px) from which the search box stays inline.
+    pub const COMPACT_FROM: f32 = 1180.0;
+
+    pub fn for_width(width: f32) -> Self {
+        if width >= Self::FULL_FROM {
+            Self::Full
+        } else if width >= Self::COMPACT_FROM {
+            Self::Compact
+        } else {
+            Self::Tight
+        }
+    }
+
+    fn labels(self) -> bool {
+        self == Self::Full
+    }
+
+    /// Widths of the book combo, witness combo, second-witness combo and Go-to field.
+    fn widths(self) -> (f32, f32, f32, f32) {
+        match self {
+            Self::Full => (170.0, 190.0, 150.0, 124.0),
+            Self::Compact => (130.0, 130.0, 110.0, 110.0),
+            Self::Tight => (100.0, 100.0, 90.0, 80.0),
+        }
+    }
+}
+
+/// `text` cut with an ellipsis so it fits a combo `width` px wide (about 7 px per character,
+/// less 24 px for the arrow and padding). The combo would otherwise grow to its text.
+fn clip(text: &str, width: f32) -> String {
+    let max = (((width - 24.0) / 7.0).floor() as usize).max(4);
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let head: String = text.chars().take(max - 1).collect();
+    format!("{}…", head.trim_end())
+}
+
+/// A button that shows its label at full density and only its icon otherwise.
+fn bar_button(
+    ui: &mut Ui,
+    density: Density,
+    icon: Icon,
+    text: &str,
+    label: &str,
+    selected: bool,
+) -> egui::Response {
+    let response = if density.labels() {
+        glass_button(ui, Some(icon), text, label, selected)
+    } else {
+        icon_toggle(ui, icon, label, selected)
+    };
+    set_label(&response, Role::Button, label);
+    response
+}
+
 pub fn show(
     ui: &mut Ui,
     state: &State,
@@ -64,23 +136,31 @@ pub fn show(
         .show(ui, |ui| {
             let rect = ui.max_rect().shrink(space::SM);
             glass_panel_at(ui, sink, rect, radius::PANEL, Depth::Z2, |ui| {
+                let density = Density::for_width(rect.width());
                 ui.horizontal_centered(|ui| {
-                    passage_picker(ui, state, catalog, actions);
-                    quick_jump(ui, state, actions);
-                    books_button(ui);
-                    search_field(ui, state, actions);
-                    narration(ui, state, actions);
+                    passage_picker(ui, density, state, catalog, actions);
+                    quick_jump(ui, density, state, actions);
+                    books_button(ui, density);
+                    search_field(ui, density, state, actions);
+                    narration(ui, density, state, actions);
                 });
             });
         });
 }
 
-fn passage_picker(ui: &mut Ui, state: &State, catalog: &Catalog, actions: &mut Vec<Action>) {
+fn passage_picker(
+    ui: &mut Ui,
+    density: Density,
+    state: &State,
+    catalog: &Catalog,
+    actions: &mut Vec<Action>,
+) {
     let passage = &state.passage;
 
     let book_combo = ComboBox::from_id_salt("book")
-        .selected_text(book_display_name(&passage.book))
-        .width(170.0)
+        .selected_text(clip(&book_display_name(&passage.book), density.widths().0))
+        .width(density.widths().0)
+        .truncate()
         .show_ui(ui, |ui| {
             for (section, books) in catalog.sections() {
                 ui.label(RichText::new(section.label()).small().strong());
@@ -120,7 +200,9 @@ fn passage_picker(ui: &mut Ui, state: &State, catalog: &Catalog, actions: &mut V
             ),
         });
     }
-    ui.label(chapter_of_label(count));
+    if density != Density::Tight {
+        ui.label(chapter_of_label(count));
+    }
 
     let next = icon_button(ui, Icon::ChevronRight, "Next chapter");
     set_label(&next, Role::Button, "Next chapter");
@@ -128,17 +210,27 @@ fn passage_picker(ui: &mut Ui, state: &State, catalog: &Catalog, actions: &mut V
         actions.push(Action::NextChapter);
     }
 
-    witness_picker(ui, state, catalog, actions);
-    parallel_controls(ui, state, catalog, actions);
+    witness_picker(ui, density, state, catalog, actions);
+    parallel_controls(ui, density, state, catalog, actions);
 }
 
 /// Witness picker: the two continuous Bibles first, then every shipping witness grouped
 /// by language. The last entry opens the source card of the current selection.
-fn witness_picker(ui: &mut Ui, state: &State, catalog: &Catalog, actions: &mut Vec<Action>) {
+fn witness_picker(
+    ui: &mut Ui,
+    density: Density,
+    state: &State,
+    catalog: &Catalog,
+    actions: &mut Vec<Action>,
+) {
     let passage = &state.passage;
     let combo = ComboBox::from_id_salt("witness")
-        .selected_text(catalog.witness_label(&passage.version))
-        .width(190.0)
+        .selected_text(clip(
+            &catalog.witness_label(&passage.version),
+            density.widths().1,
+        ))
+        .width(density.widths().1)
+        .truncate()
         .show_ui(ui, |ui| {
             let mut choose = |ui: &mut Ui, id: &str, label: &str| {
                 if ui.selectable_label(id == passage.version, label).clicked() {
@@ -175,10 +267,15 @@ fn witness_picker(ui: &mut Ui, state: &State, catalog: &Catalog, actions: &mut V
 }
 
 /// The "Parallel" toggle and, while it is on, the second pane's witness.
-fn parallel_controls(ui: &mut Ui, state: &State, catalog: &Catalog, actions: &mut Vec<Action>) {
+fn parallel_controls(
+    ui: &mut Ui,
+    density: Density,
+    state: &State,
+    catalog: &Catalog,
+    actions: &mut Vec<Action>,
+) {
     let s = &state.settings;
-    let toggle = glass_button(ui, None, "Parallel", "Parallel", s.parallel);
-    set_label(&toggle, Role::Button, "Parallel");
+    let toggle = bar_button(ui, density, Icon::Copy, "Parallel", "Parallel", s.parallel);
     if toggle.clicked() {
         actions.push(Action::UpdateSettings {
             patch: SettingsPatch {
@@ -191,8 +288,12 @@ fn parallel_controls(ui: &mut Ui, state: &State, catalog: &Catalog, actions: &mu
         return;
     }
     let combo = ComboBox::from_id_salt("second_witness")
-        .selected_text(catalog.witness_label(&s.parallel_witness))
-        .width(150.0)
+        .selected_text(clip(
+            &catalog.witness_label(&s.parallel_witness),
+            density.widths().2,
+        ))
+        .width(density.widths().2)
+        .truncate()
         .show_ui(ui, |ui| {
             let mut ids: Vec<(String, String)> = [GREEK_BIBLE, ENGLISH_BIBLE]
                 .iter()
@@ -267,13 +368,13 @@ pub fn source_card(ctx: &egui::Context, state: &State, catalog: &Catalog) {
 }
 
 /// The "Go to" box: parses a reference on Enter, and offers book suggestions while typing.
-fn quick_jump(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
+fn quick_jump(ui: &mut Ui, density: Density, state: &State, actions: &mut Vec<Action>) {
     let mut text: String = ui.data(|d| d.get_temp(go_to_text_id())).unwrap_or_default();
     let field = ui.add(
         TextEdit::singleline(&mut text)
             .id(go_to_id())
             .hint_text("e.g. Jn 3:16")
-            .desired_width(124.0),
+            .desired_width(density.widths().3),
     );
     set_label(&field, Role::TextInput, "Go to");
     let mut chosen = None;
@@ -326,10 +427,9 @@ fn suggestion_list(
 }
 
 /// Opens the Books popover (section grid, then a chapter grid for the chosen book).
-fn books_button(ui: &mut Ui) {
+fn books_button(ui: &mut Ui, density: Density) {
     let open = books_open(ui.ctx());
-    let button = glass_button(ui, None, "Books", "Books", open);
-    set_label(&button, Role::Button, "Books");
+    let button = bar_button(ui, density, Icon::Library, "Books", "Books", open);
     if button.clicked() {
         ui.ctx().data_mut(|d| d.insert_temp(books_open_id(), !open));
     }
@@ -419,43 +519,93 @@ pub fn books_popover(
     }
 }
 
-fn search_field(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
+fn search_open_id() -> egui::Id {
+    egui::Id::unique("metanoia.search.open")
+}
+
+/// Focuses the search box (Cmd+K). When the bar is too narrow the box is collapsed to an
+/// icon, so this opens its popup first.
+pub fn open_search(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(search_open_id(), true));
+    ctx.memory_mut(|m| m.request_focus(search_id()));
+}
+
+/// The search box inline, or (when the bar is too narrow) an icon that opens it in a small
+/// popup under the button. The popup closes on Enter or Escape.
+fn search_field(ui: &mut Ui, density: Density, state: &State, actions: &mut Vec<Action>) {
+    if density != Density::Tight {
+        let width = if density.labels() { 160.0 } else { 130.0 };
+        search_box(ui, state, actions, width);
+        return;
+    }
+    let open: bool = ui.data(|d| d.get_temp(search_open_id())).unwrap_or(false);
+    let button = icon_toggle(ui, Icon::Search, "Open search", open);
+    set_label(&button, Role::Button, "Open search");
+    if button.clicked() {
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(search_open_id(), !open));
+        if !open {
+            ui.ctx().memory_mut(|m| m.request_focus(search_id()));
+        }
+    }
+    if !open && !button.clicked() {
+        return;
+    }
+    if open {
+        let mut close = false;
+        egui::Area::new(search_id().with("popup"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(button.rect.left_bottom() + egui::vec2(-200.0, 6.0))
+            .show(ui.ctx(), |ui| {
+                Frame::popup(ui.style()).show(ui, |ui| {
+                    close = search_box(ui, state, actions, 240.0);
+                });
+            });
+        if close || ui.input(|i| i.key_pressed(Key::Escape)) {
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(search_open_id(), false));
+        }
+    }
+}
+
+/// The text field. Returns true when a search was submitted.
+fn search_box(ui: &mut Ui, state: &State, actions: &mut Vec<Action>, width: f32) -> bool {
     let mut query = state.search_query.clone();
     let search = ui.add(
         TextEdit::singleline(&mut query)
             .id(search_id())
             .hint_text("Search scripture")
-            .desired_width(160.0),
+            .desired_width(width),
     );
     set_label(&search, Role::SearchInput, "Search");
     if search.changed() {
         actions.push(Action::SetSearchQuery { query });
     }
-    if search.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+    let submitted = search.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+    if submitted {
         actions.push(Action::SubmitSearch);
         actions.push(Action::SwitchTab { tab: Tab::Search });
     }
+    submitted
 }
 
-fn narration(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
-    let play = glass_button(ui, Some(Icon::Play), "Play", "Play narration", false);
-    set_label(&play, Role::Button, "Play narration");
+fn narration(ui: &mut Ui, density: Density, state: &State, actions: &mut Vec<Action>) {
+    let play = bar_button(ui, density, Icon::Play, "Play", "Play narration", false);
     if play.clicked() {
         actions.push(Action::TtsPlay);
     }
-    let stop = glass_button(ui, Some(Icon::Square), "Stop", "Stop narration", false);
-    set_label(&stop, Role::Button, "Stop narration");
+    let stop = bar_button(ui, density, Icon::Square, "Stop", "Stop narration", false);
     if stop.clicked() {
         actions.push(Action::TtsStop);
     }
-    let inspector = glass_button(
+    let inspector = bar_button(
         ui,
-        Some(Icon::PanelRight),
+        density,
+        Icon::PanelRight,
         "Inspector",
         "Toggle inspector",
         state.inspector_open,
     );
-    set_label(&inspector, Role::Button, "Toggle inspector");
     if inspector.clicked() {
         actions.push(Action::ToggleInspector);
     }

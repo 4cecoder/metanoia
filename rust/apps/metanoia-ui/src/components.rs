@@ -416,6 +416,24 @@ pub fn glass_button(
     response
 }
 
+/// A square icon-only button that can be shown selected (a collapsed toggle). `label` is the
+/// accessible name and tooltip.
+pub fn icon_toggle(ui: &mut Ui, icon: Icon, label: &str, selected: bool) -> Response {
+    let p = current_palette(ui.ctx());
+    let response = control(
+        ui,
+        Some(icon),
+        "",
+        selected,
+        radius::CONTROL,
+        egui::vec2(28.0, 28.0),
+        p.fg_primary,
+    )
+    .on_hover_text(label);
+    set_label(&response, Role::Button, label);
+    response
+}
+
 /// A square icon button. The icon is shown; `label` is the accessible name and tooltip.
 pub fn icon_button(ui: &mut Ui, icon: Icon, label: &str) -> Response {
     let p = current_palette(ui.ctx());

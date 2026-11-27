@@ -537,8 +537,7 @@ pub fn run_qa(
         steps: total_steps,
         notes: vec![
             "headless fallback (egui_kittest) not run: it needs metanoia-desktop internals".into(),
-            "scenario files drop resize, kill, key and scroll steps (the scenario format has none)"
-                .into(),
+            "scenario files drop kill steps (the scenario format cannot kill the app)".into(),
         ],
         violations,
     })
@@ -619,7 +618,7 @@ fn shrink_and_save(
                 }
             }
         },
-        cfg.shrink_tries,
+        super::shrink::tries_for(prefix.len(), cfg.shrink_tries),
     );
     if let Some(e) = shrink_err {
         return Err(e);

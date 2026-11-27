@@ -265,3 +265,48 @@ fn scroll_step_parses_and_maps_to_control_scroll() {
         other => panic!("unexpected {other:?}"),
     }
 }
+
+#[test]
+fn resize_key_and_pause_steps_parse_and_map() {
+    let json = r#"{"name":"s","steps":[
+        {"resize":{"w":900,"h":600}},
+        {"key":{"key":"k","modifiers":["cmd","shift"]}},
+        {"key":{"key":"Escape"}},
+        {"pause":{"ms":60}}]}"#;
+    let sc = scenario::parse(json).unwrap();
+    let names: Vec<_> = sc.steps.iter().map(|s| s.kind.name()).collect();
+    assert_eq!(names, ["resize", "key", "key", "pause"]);
+    assert_eq!(sc.steps[0].to_command(), Command::Resize { w: 900, h: 600 });
+    assert_eq!(
+        sc.steps[1].to_command(),
+        Command::Key {
+            key: "k".into(),
+            modifiers: vec!["cmd".into(), "shift".into()]
+        }
+    );
+    assert_eq!(
+        sc.steps[2].to_command(),
+        Command::Key {
+            key: "Escape".into(),
+            modifiers: vec![]
+        }
+    );
+    // A pause is a client-side wait; the app only sees a liveness ping.
+    assert_eq!(sc.steps[3].to_command(), Command::Ping);
+    assert_eq!(sc.steps[3].kind, StepKind::Pause { ms: 60 });
+}
+
+#[test]
+fn resize_key_and_pause_reject_bad_payloads() {
+    for bad in [
+        r#"{"resize":{"w":900}}"#,
+        r#"{"resize":{"w":-1,"h":5}}"#,
+        r#"{"key":{"modifiers":[]}}"#,
+        r#"{"key":{"key":"a","modifiers":"cmd"}}"#,
+        r#"{"pause":{"ms":"x"}}"#,
+        r#"{"pause":{}}"#,
+    ] {
+        let json = format!(r#"{{"name":"s","steps":[{bad}]}}"#);
+        assert!(scenario::parse(&json).is_err(), "{bad}");
+    }
+}
