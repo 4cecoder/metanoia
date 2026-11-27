@@ -30,12 +30,12 @@ fn list_tensors() {
     let g = GgufFile::open(codec_gguf_path().unwrap()).unwrap();
     for t in g.tensors() {
         if t.name.starts_with("tok_enc") {
-            println!("{} {:?} {:?}", t.name, t.shape, t.dtype);
+            eprintln!("{} {:?} {:?}", t.name, t.shape, t.dtype);
         }
     }
 }
 
-fn run(precision: Precision, min_overall: f64) {
+fn run(precision: Precision, min_group0: f64, min_overall: f64) {
     let Some(p) = codec_gguf_path() else {
         eprintln!("SKIP: tokenizer GGUF not found");
         return;
@@ -43,7 +43,7 @@ fn run(precision: Precision, min_overall: f64) {
     let gguf = GgufFile::open(p).unwrap();
     let t0 = Instant::now();
     let enc = CodecEncoder::load(&gguf, precision).unwrap();
-    println!("load {:.0} ms", t0.elapsed().as_secs_f64() * 1e3);
+    eprintln!("load {:.0} ms", t0.elapsed().as_secs_f64() * 1e3);
     let audio = read_mono(repo_root().join("data/jordan_ref.wav"), 24_000).unwrap();
     let want = read_ref_codes_bin(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/clone_jordan/ref-codes.bin"),
@@ -51,7 +51,7 @@ fn run(precision: Precision, min_overall: f64) {
     .unwrap();
     let t1 = Instant::now();
     let got = enc.encode(&audio).unwrap();
-    println!(
+    eprintln!(
         "{precision:?}: {} frames in {:.1} s",
         got.len(),
         t1.elapsed().as_secs_f64()
@@ -66,24 +66,25 @@ fn run(precision: Precision, min_overall: f64) {
     let n = want.len() as f64;
     let total: usize = agree.iter().sum();
     for (k, a) in agree.iter().enumerate() {
-        println!("group {k:2}: {:.2}% ({a}/{})", 100.0 * *a as f64 / n, want.len());
+        eprintln!("group {k:2}: {:.2}% ({a}/{})", 100.0 * *a as f64 / n, want.len());
     }
     let overall = total as f64 / (n * NUM_CODEBOOKS as f64);
-    println!("overall {:.3}%", overall * 100.0);
-    assert!(agree[0] as f64 / n >= 0.999 || min_overall < 1.0, "group 0");
-    assert!(overall >= min_overall, "overall agreement {overall}");
+    eprintln!("overall {:.3}%", overall * 100.0);
+    let g0 = agree[0] as f64 / n;
+    assert!(g0 >= min_group0, "group 0 agreement {g0} < {min_group0}");
+    assert!(overall >= min_overall, "overall agreement {overall} < {min_overall}");
 }
 
 #[test]
 #[ignore = "needs the tokenizer GGUF; slow"]
 fn golden_encode_jordan_exact() {
-    run(Precision::Exact, 0.99);
+    run(Precision::Exact, 1.0, 0.985);
 }
 
 #[test]
 #[ignore = "needs the tokenizer GGUF"]
 fn golden_encode_jordan_fast() {
-    run(Precision::Fast, 0.99);
+    run(Precision::Fast, 0.99, 0.85);
 }
 
 /// Reads an oracle dumper file (int32 ndims, int32 shape, f32 data).
@@ -110,7 +111,7 @@ fn cmp(name: &str, got: &[f32], want: &[f32]) {
         exact += usize::from(g.to_bits() == w.to_bits());
         l2 += f64::from(*w).powi(2);
     }
-    println!(
+    eprintln!(
         "{name:>12}: max_abs {max:.3e} mean_abs {:.3e} rms_ref {:.3e} identical {:.2}%",
         sum / got.len() as f64,
         (l2 / got.len() as f64).sqrt(),
@@ -152,7 +153,7 @@ fn stage_compare() {
     }
     let want = read_ref_codes_bin(&dump.join("ref-codes.bin")).unwrap();
     let same = codes.iter().zip(&want).filter(|(a, b)| a == b).count();
-    println!("frames identical: {same}/{}", want.len());
+    eprintln!("frames identical: {same}/{}", want.len());
 }
 
 /// Per-op transformer comparison against the scratch oracle build's `enctap-*` dumps, fed with

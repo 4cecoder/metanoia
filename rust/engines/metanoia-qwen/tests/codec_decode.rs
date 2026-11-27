@@ -564,7 +564,7 @@ fn golden_stream_matches_chunked() {
     for (label, codes) in [("32 frames", short), ("187 frames", long)] {
     let t = Instant::now();
     let want = dec.decode(&codes).unwrap();
-    println!("[{label}] one-shot chunked: {} frames in {:.2} s", codes.len(), t.elapsed().as_secs_f64());
+    eprintln!("[{label}] one-shot chunked: {} frames in {:.2} s", codes.len(), t.elapsed().as_secs_f64());
     for (name, first, step) in [("2+3", 2usize, 3usize), ("1-by-1", 1, 1)] {
         let mut st = dec.new_stream();
         let mut got = Vec::new();
@@ -585,7 +585,7 @@ fn golden_stream_matches_chunked() {
             n = step;
         }
         let snr = snr_db(&want, &got);
-        println!(
+        eprintln!(
             "stream {name}: {} samples, first chunk {first_ms:.0} ms, total {:.2} s, SNR {snr:.1} dB",
             got.len(),
             t.elapsed().as_secs_f64()

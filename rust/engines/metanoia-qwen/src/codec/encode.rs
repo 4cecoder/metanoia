@@ -17,13 +17,13 @@ use candle_core::{Device, Tensor};
 use rayon::prelude::*;
 
 use super::decode::{
-    add_bias, add_bias_par, f32_tensor, layer_norm_rows, linear, load_linear_2d,
+    add_bias, add_bias_par, f32_tensor, linear, load_linear_2d,
     matmul_nt, rope_neox, round_f16, round_f16_vec, Frames, HOP_LENGTH, NUM_CODEBOOKS,
 };
-use super::exact::{dot_generic_f32, matmul_f16_nt};
+use super::exact::matmul_f16_nt;
 use crate::config::{CodecConfig, CodecEncoderConfig};
 use crate::gguf::GgufFile;
-use crate::nn::{ggml_expf, Linear};
+use crate::nn::{dot_f32_ggml, ggml_expf, Linear};
 use crate::{Error, Result};
 
 /// Number of strided SEANet stages.
@@ -38,7 +38,8 @@ const ENC_ROW_CHUNK: usize = 2048;
 pub enum Precision {
     /// Bit-exact emulation of the ggml CPU f16 dot product (slow).
     Exact,
-    /// f32 GEMM over F16-rounded operands (a few times faster, codes agree to ~1 frame in 100).
+    /// f32 GEMM over F16-rounded operands (~10x faster; semantic group agrees >99%, overall ~85%
+    /// vs ggml's fp16-accumulated SEANet).
     #[default]
     Fast,
 }
@@ -117,7 +118,7 @@ impl EncConv {
             )));
         }
         let padding_tot = k - s;
-        let n_frames = (t + padding_tot - k + s - 1) / s + 1;
+        let n_frames = (t + padding_tot - k).div_ceil(s) + 1;
         let ideal = (n_frames - 1) * s + k - padding_tot;
         let extra = ideal.saturating_sub(t);
 
@@ -184,7 +185,7 @@ fn attention_causal(q: &[f32], k: &[f32], v: &[f32], t: usize, heads: usize, hd:
             p.iter_mut().for_each(|x| *x = 0.0);
             for tk in 0..=tq {
                 let krow = &k[tk * d + h * hd..tk * d + (h + 1) * hd];
-                p[tk] = dot_generic_f32(qrow, krow) * scale;
+                p[tk] = dot_f32_ggml(qrow, krow) * scale;
             }
             let max = p[..=tq].iter().fold(f32::NEG_INFINITY, |m, s| m.max(*s));
             for (i, s) in p[..=tq].iter_mut().enumerate() {
@@ -209,7 +210,7 @@ fn attention_causal(q: &[f32], k: &[f32], v: &[f32], t: usize, heads: usize, hd:
                 for (tk, vc) in vcol.iter_mut().enumerate() {
                     *vc = if tk <= tq { v[tk * d + h * hd + dd] } else { 0.0 };
                 }
-                *o = dot_generic_f32(&vcol, &p);
+                *o = dot_f32_ggml(&vcol, &p);
             }
         }
     });
@@ -232,6 +233,29 @@ fn gelu_erf(x: f32) -> f32 {
     // Apple's erff is correctly rounded far more often than a polynomial erff; f64 then round.
     let e = libm::erf(f64::from(x * std::f32::consts::FRAC_1_SQRT_2)) as f32;
     0.5 * x * (1.0 + e)
+}
+
+/// LayerNorm matching `ggml_compute_forward_norm_f32`: `sum`, `mean`, `v = x - mean`,
+/// `sum2 += v * v`, and `1 / sqrt(sum2 / c + eps)` in f64, with `y = (f32)v * (f32)scale`.
+fn layer_norm_ggml(x: &[f32], c: usize, gain: &[f32], bias: &[f32], eps: f32) -> Frames {
+    let mut out = Vec::with_capacity(x.len());
+    let mut diff = vec![0f32; c];
+    for row in x.chunks_exact(c) {
+        let mean = row.iter().map(|v| f64::from(*v)).sum::<f64>() / c as f64;
+        let mut sum2 = 0f64;
+        for (d, &v) in diff.iter_mut().zip(row) {
+            let dv = f64::from(v) - mean;
+            *d = dv as f32;
+            sum2 += dv * dv;
+        }
+        let scale = (1.0f64 / (sum2 / c as f64 + f64::from(eps)).sqrt()) as f32;
+        out.extend(
+            diff.iter()
+                .zip(gain.iter().zip(bias))
+                .map(|(d, (g, b))| (d * scale) * g + b),
+        );
+    }
+    out
 }
 
 #[derive(Debug)]
@@ -537,7 +561,7 @@ impl CodecEncoder {
                     tr.push((format!("enctap-l{li}-{name}"), v.to_vec()));
                 }
             };
-            let ln1 = layer_norm_rows(&h, hid, &l.ln1_w, &l.ln1_b, eps);
+            let ln1 = layer_norm_ggml(&h, hid, &l.ln1_w, &l.ln1_b, eps);
             tap("ln1", &ln1);
             let mut q = linear(&l.q, &ln1, t)?;
             let mut k = linear(&l.k, &ln1, t)?;
@@ -561,7 +585,7 @@ impl CodecEncoder {
                 *hv += ov;
             }
             tap("xattn", &h);
-            let ln2 = layer_norm_rows(&h, hid, &l.ln2_w, &l.ln2_b, eps);
+            let ln2 = layer_norm_ggml(&h, hid, &l.ln2_w, &l.ln2_b, eps);
             let mut m = linear(&l.fc1, &ln2, t)?;
             tap("fc1", &m);
             m.par_iter_mut().for_each(|v| *v = gelu_erf(*v));
@@ -653,8 +677,17 @@ mod tests {
     #[test]
     fn gelu_erf_known_values() {
         assert_eq!(gelu_erf(0.0), 0.0);
-        assert!((gelu_erf(1.0) - 0.841_344_75).abs() < 1e-6);
-        assert!((gelu_erf(-3.0) - (-0.004_050_8)).abs() < 1e-6);
+        assert!((gelu_erf(1.0) - 0.841_344_8).abs() < 1e-6);
+        assert!((gelu_erf(-3.0) - (-0.004_049_7)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn layer_norm_ggml_matches_hand_values() {
+        // x = [1, 3], mean = 2, diff = [-1, 1], var = 1, scale = 1 / sqrt(1 + 1e-5).
+        let y = layer_norm_ggml(&[1.0, 3.0], 2, &[2.0, 0.5], &[0.25, -0.25], 1e-5);
+        let s = (1.0f64 / (1.0f64 + f64::from(1e-5f32)).sqrt()) as f32;
+        assert!((y[0] - (-s * 2.0 + 0.25)).abs() < 1e-6);
+        assert!((y[1] - (s * 0.5 - 0.25)).abs() < 1e-6);
     }
 
     #[test]
