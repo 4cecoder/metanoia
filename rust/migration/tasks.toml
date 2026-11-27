@@ -200,8 +200,7 @@ accept = "PRNG stream == golden"
 id = "W6.qa-adversarial"
 title = "mh qa: headed adversarial UI/UX runs + invariants + regression capture"
 wave = 6
-status = "active"
-owner = "mh qa adversarial harness"
+status = "done"
 deps = ["W5.control-server", "W5.desktop-tabs"]
 crate = "metanoia-harness"
 accept = "mh qa --headed --minutes 5 produces report + regressions/"
@@ -434,7 +433,8 @@ deps = ["W6.control-wiring"]
 id = "QA1.gap-hunt-loop"
 title = "Recurring: run all scenarios + mh qa adversarial runs via mh app; every failure/gap -> regression scenario + TDD fix task; parity rows promoted to 'verified' only with passing headed scenario"
 wave = 7
-status = "todo"
+status = "active"
+owner = "Fix QA findings (TDD)"
 deps = ["W6.control-wiring", "W6.qa-adversarial"]
 accept = "mh all green; mh status: 0 parity rows below 'ported' for in-scope features"
 
@@ -570,8 +570,7 @@ deps = ["APP.v2-corpus"]
 id = "READER.nav"
 title = "Smooth navigation: continuous scroll across chapters/books, quick-jump box (Gen 1, Jn 3:16, Greek abbreviations), book-grid popover, cmd-up/down books, position kept across Greek/English pane toggle; < 16 ms hops"
 wave = 8
-status = "active"
-owner = "READER smooth navigation"
+status = "done"
 deps = ["APP.v2-corpus"]
 
 [[task]]
