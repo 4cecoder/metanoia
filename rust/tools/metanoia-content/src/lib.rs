@@ -64,6 +64,7 @@ pub mod swete_books;
 pub mod swete_margin;
 pub mod swete_proof;
 pub mod swete_run;
+pub mod sync;
 pub mod user_split;
 pub mod usfm;
 pub mod web;

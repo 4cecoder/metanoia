@@ -52,6 +52,14 @@ impl ShardSet {
 /// Schema version stamped into every shard (`PRAGMA user_version`).
 pub const SHARD_SCHEMA_VERSION: u32 = SCHEMA_VERSION;
 
+/// Filename prefix for non-redistributable local-only witness shards (`local-<id>.db`).
+pub const LOCAL_PREFIX: &str = "local-";
+
+/// Path of a local-only witness shard (`local-<id>.db`), never packed into layer packs.
+pub fn local_witness_path(dir: &Path, id: &str) -> PathBuf {
+    dir.join(format!("{LOCAL_PREFIX}{id}.db"))
+}
+
 /// One file written by [`build_shards`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShardFile {
@@ -172,6 +180,54 @@ pub fn write_witness_shard(corpus: &Path, witness: &str, out_dir: &Path) -> Resu
     )?;
     conn.execute_batch("DETACH DATABASE src;")?;
     stamp(&conn, "witness", Some(witness))?;
+    Ok(path)
+}
+
+/// Writes `local-<id>.db` for a non-redistributable witness (`local_only = true`).
+///
+/// Unlike [`write_witness_shard`], this allows `ships = 0` witnesses, stamps
+/// `local_only = true` in `shard_meta`, and uses the `local-` prefix so
+/// `layer_pack::build_packs` never includes it in any redistributable pack.
+pub fn write_local_witness_shard(corpus: &Path, witness: &str, out_dir: &Path) -> Result<PathBuf> {
+    let src = corpus::open_readonly(corpus)?;
+    let exists: Option<i64> = src
+        .query_row(
+            "SELECT ships FROM witnesses WHERE id = ?1",
+            params![witness],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if exists.is_none() {
+        return Err(ContentError::UnknownWitness(witness.to_string()));
+    }
+    drop(src);
+
+    let path = local_witness_path(out_dir, witness);
+    let conn = fresh(&path)?;
+    conn.execute_batch(WITNESS_DDL)?;
+    conn.execute(
+        "ATTACH DATABASE ?1 AS src",
+        params![corpus.display().to_string()],
+    )?;
+    conn.execute(
+        "INSERT INTO texts (unit_id, work, chapter, verse, sub, text, rtl)
+         SELECT u.id, u.work, u.chapter, u.verse, u.sub, t.text, t.rtl
+         FROM src.texts t JOIN src.units u ON u.id = t.unit_id
+         WHERE t.witness_id = ?1 ORDER BY u.id",
+        params![witness],
+    )?;
+    conn.execute(
+        "INSERT INTO tokens (unit_id, idx, surface, lemma, morph, strongs, gloss)
+         SELECT unit_id, idx, surface, lemma, morph, strongs, gloss
+         FROM src.tokens WHERE witness_id = ?1 ORDER BY unit_id, idx",
+        params![witness],
+    )?;
+    conn.execute_batch("DETACH DATABASE src;")?;
+    stamp(&conn, "local_witness", Some(witness))?;
+    conn.execute(
+        "INSERT INTO shard_meta (key, value) VALUES ('local_only', 'true'), ('ships', '0')",
+        [],
+    )?;
     Ok(path)
 }
 

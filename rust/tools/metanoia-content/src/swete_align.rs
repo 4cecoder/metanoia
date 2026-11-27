@@ -162,7 +162,7 @@ fn expand(
     let (c, v) = sp.cv[seq.last().copied().unwrap_or(from)];
     let l = sp.len[c as usize];
     let mut next: Vec<(u32, u32, f64)> = Vec::new();
-    if v + 1 <= l + SLACK {
+    if v < l + SLACK {
         next.push((c, v + 1, if v < l { 0.0 } else { 1.5 * (v + 1 - l) as f64 }));
     }
     if v > 0 && c < sp.cmax() {

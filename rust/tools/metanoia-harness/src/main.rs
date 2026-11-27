@@ -7,9 +7,11 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::{Parser, Subcommand};
+use metanoia_content::sync as content_sync;
 use metanoia_harness::app::{
     self, control_command, format_tree, split_words, AppArgs, AppCli, AppCmd, LaunchOpts,
 };
+use metanoia_harness::legacy::{self, LegacyKind};
 use metanoia_harness::parity::{self, Status};
 use metanoia_harness::scenario::{self, Scenario};
 use metanoia_harness::status::{self, Outcome, StatusReport, ZigGroup};
@@ -55,6 +57,26 @@ enum Command {
     },
     /// Zig files and LOC grouped by feature.
     Zig,
+    /// Legacy removal gate: inventory Zig, Python, and legacy Kotlin files against parity.toml.
+    Legacy {
+        /// Exit 1 if any scanned legacy file is blocked or unmapped, or LESSONS.md is missing.
+        #[arg(long)]
+        check: bool,
+        /// Filter by legacy kind: zig, python, or kotlin.
+        #[arg(long, value_enum)]
+        kind: Option<LegacyKindArg>,
+        /// Filter to files mapped to a specific parity feature id.
+        #[arg(long)]
+        feature: Option<String>,
+        /// Print JSON report instead of the table.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Content ingestion and packaging commands (`mh content sync`).
+    Content {
+        #[command(subcommand)]
+        cmd: ContentCommand,
+    },
     /// Task board from rust/migration/tasks.toml: by status, problems, ready next.
     Tasks {
         /// Only tasks in this wave.
@@ -103,6 +125,72 @@ enum Command {
         /// Desktop app binary (default target/debug/metanoia-desktop).
         #[arg(long)]
         app: Option<PathBuf>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+enum LegacyKindArg {
+    Zig,
+    Python,
+    Kotlin,
+}
+
+impl From<LegacyKindArg> for LegacyKind {
+    fn from(arg: LegacyKindArg) -> Self {
+        match arg {
+            LegacyKindArg::Zig => LegacyKind::Zig,
+            LegacyKindArg::Python => LegacyKind::Python,
+            LegacyKindArg::Kotlin => LegacyKind::Kotlin,
+        }
+    }
+}
+
+#[derive(Debug, Subcommand)]
+enum ContentCommand {
+    /// Reproducible offline-capable content ingestion: fetch/cache, verify sha256, import, shards, packs.
+    Sync {
+        /// Optional TOML source manifest (defaults to Tier-A: rp2018, web, brenton, strongs).
+        #[arg(long, value_name = "FILE.toml")]
+        manifest: Option<PathBuf>,
+        /// Local source cache directory (default: $METANOIA_CACHE_DIR or target/mh/cache/sources).
+        #[arg(long, value_name = "DIR")]
+        cache_dir: Option<PathBuf>,
+        /// Output directory for corpus.db, shards/, and packs/ (default: target/mh/content).
+        #[arg(long, value_name = "DIR")]
+        out_dir: Option<PathBuf>,
+        /// Offline mode: never hit the network; fail if any enabled source is missing from --cache-dir.
+        #[arg(long)]
+        offline: bool,
+        /// Minimum delay in milliseconds between remote downloads.
+        #[arg(long, default_value_t = 500)]
+        rate_limit_ms: u64,
+        /// Pack version number.
+        #[arg(long, default_value_t = 1)]
+        version: u32,
+        /// Write Android OBB filenames (`patch.<ver>.<pkg>.<pack>.obb`).
+        #[arg(long)]
+        obb: bool,
+        /// Android application package name for OBB filenames.
+        #[arg(long, default_value = "com.bytecats.metanoia")]
+        pkg: String,
+        /// Minimum core version stamped in pack manifests.
+        #[arg(long, default_value = "0.1.0")]
+        min_core: String,
+        /// Build corpus.db and shards only; skip building layer packs.
+        #[arg(long)]
+        skip_packs: bool,
+        /// Only run these source ids (comma separated).
+        #[arg(long, value_delimiter = ',')]
+        only: Option<Vec<String>>,
+        /// Optional Swete OCR work directory (containing `ocr/`) to run Swete assembly.
+        #[arg(long, value_name = "DIR")]
+        swete_work_dir: Option<PathBuf>,
+        /// Also build `local-<id>.db` shards for `local_only = true` manifest entries (never packed).
+        #[arg(long)]
+        include_local_only: bool,
+        /// Print JSON report.
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -168,6 +256,13 @@ fn run() -> Result<bool> {
             cmd_zig(&rust_root)?;
             Ok(true)
         }
+        Command::Legacy {
+            check,
+            kind,
+            feature,
+            json,
+        } => cmd_legacy(&rust_root, check, kind.map(Into::into), feature.as_deref(), json),
+        Command::Content { cmd } => cmd_content(&rust_root, cmd),
         Command::Tasks {
             wave,
             status,
@@ -516,6 +611,108 @@ fn cmd_zig(rust_root: &Path) -> Result<()> {
         );
     }
     Ok(())
+}
+
+fn cmd_legacy(
+    rust_root: &Path,
+    check: bool,
+    kind: Option<LegacyKind>,
+    feature: Option<&str>,
+    json: bool,
+) -> Result<bool> {
+    let repo_root = repo_root_of(rust_root);
+    let manifest = load_manifest(rust_root)?;
+    let report = legacy::scan_legacy(&repo_root, &manifest, kind, feature)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        print!("{}", legacy::render_report(&report));
+    }
+    Ok(!check || report.gate_clean())
+}
+
+fn cmd_content(rust_root: &Path, cmd: ContentCommand) -> Result<bool> {
+    match cmd {
+        ContentCommand::Sync {
+            manifest,
+            cache_dir,
+            out_dir,
+            offline,
+            rate_limit_ms,
+            version,
+            obb,
+            pkg,
+            min_core,
+            skip_packs,
+            only,
+            swete_work_dir,
+            include_local_only,
+            json,
+        } => {
+            let manifest = match manifest {
+                Some(path) => content_sync::load_manifest(&path)?,
+                None => content_sync::default_manifest(),
+            };
+            let cache_dir = cache_dir
+                .or_else(|| std::env::var_os("METANOIA_CACHE_DIR").map(PathBuf::from))
+                .unwrap_or_else(|| rust_root.join("target/mh/cache/sources"));
+            let out_dir = out_dir.unwrap_or_else(|| rust_root.join("target/mh/content"));
+            let opts = content_sync::SyncOptions {
+                manifest,
+                cache_dir,
+                out_dir,
+                offline,
+                rate_limit_ms,
+                pack_version: version,
+                obb_package: obb.then_some(pkg),
+                min_core,
+                skip_packs,
+                only,
+                swete_work_dir,
+                include_local_only,
+            };
+            let report = content_sync::sync(&opts)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                for src in &report.sources {
+                    println!(
+                        "source {:<12} {:?}{}",
+                        src.id,
+                        src.status,
+                        if src.local_only { " (local-only)" } else { "" }
+                    );
+                }
+                println!(
+                    "shards: {} file(s) -> {}",
+                    report.shard_files.len(),
+                    report.shards_dir.display()
+                );
+                if let Some(n) = report.lexicon_entries {
+                    println!("lexicon: {n} entries");
+                }
+                if !report.local_shards.is_empty() {
+                    println!("local-only shards: {}", report.local_shards.len());
+                }
+                if let Some(sw) = &report.swete {
+                    println!(
+                        "swete: {} book(s) -> {}",
+                        sw.books_assembled,
+                        sw.out_dir.display()
+                    );
+                }
+                for pack in &report.packs {
+                    println!(
+                        "pack {:<20} {} bytes -> {}",
+                        pack.pack_id,
+                        pack.bytes,
+                        pack.path.display()
+                    );
+                }
+            }
+            Ok(true)
+        }
+    }
 }
 
 fn print_zig_group(group: &ZigGroup, repo_root: &Path) {

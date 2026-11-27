@@ -42,6 +42,8 @@ pub struct Feature {
     #[serde(default)]
     pub zig: Vec<String>,
     #[serde(default)]
+    pub python: Vec<String>,
+    #[serde(default)]
     pub kotlin: Vec<String>,
     #[serde(default)]
     pub rust: Vec<String>,
@@ -99,6 +101,7 @@ fn validate(manifest: &Manifest) -> Result<()> {
         let blank = feature
             .zig
             .iter()
+            .chain(&feature.python)
             .chain(&feature.kotlin)
             .chain(&feature.rust)
             .chain(&feature.scenarios)
@@ -133,8 +136,9 @@ pub fn missing_paths(
 ) -> Result<Vec<MissingPath>> {
     let mut missing = Vec::new();
     for feature in &manifest.features {
-        let groups: [(&'static str, &Vec<String>, &Path); 3] = [
+        let groups: [(&'static str, &Vec<String>, &Path); 4] = [
             ("zig", &feature.zig, repo_root),
+            ("python", &feature.python, repo_root),
             ("kotlin", &feature.kotlin, repo_root),
             ("rust", &feature.rust, rust_root),
         ];

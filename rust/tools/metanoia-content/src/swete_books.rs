@@ -672,10 +672,10 @@ pub fn assign_books_ordered(reads: &[(u32, HeadInfo)], order: &[usize]) -> Vec<B
             leaf_cost(h, order[st])
         }
     };
-    for st in 0..s {
+    for (st, slot) in cost[0].iter_mut().enumerate().take(s) {
         if st == front || st < m {
             let start = if st == front { 0.0 } else { 6.0 };
-            cost[0][st] = start + obs(&reads[0].1, st);
+            *slot = start + obs(&reads[0].1, st);
         }
     }
     for i in 1..n {
@@ -688,13 +688,9 @@ pub fn assign_books_ordered(reads: &[(u32, HeadInfo)], order: &[usize]) -> Vec<B
                 }
                 let t = if pst == st {
                     0.0
-                } else if pst == back {
+                } else if pst == back || st == front {
                     continue;
-                } else if st == front {
-                    continue;
-                } else if st == back {
-                    NEW_SPAN
-                } else if pst == front {
+                } else if st == back || pst == front {
                     NEW_SPAN
                 } else if st > pst {
                     NEW_SPAN + SKIP_BOOK * (st - pst - 1) as f64

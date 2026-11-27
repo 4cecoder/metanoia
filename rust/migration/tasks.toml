@@ -528,7 +528,7 @@ deps = ["SYNC1.core"]
 id = "LEG1.gate-tooling"
 title = "mh legacy [--check]: inventory Zig/Python/legacy Kotlin files, map to parity rows, report removable files per gate; docs/legacy/LESSONS.md skeleton seeded from docs/legacy/zig-gtk/*"
 wave = 7
-status = "todo"
+status = "done"
 
 [[task]]
 id = "UI3.polish"
@@ -562,7 +562,7 @@ accept = "U1-U4, U7, U9 use cases pass headed on the baseline corpus"
 id = "INGEST.pipeline"
 title = "cargo mh content sync: one reproducible offline ingestion - download all sources (cache, sha256, rate limit, resume), run importers + Swete OCR, build shards + packs; local-only shards for non-redistributable data"
 wave = 8
-status = "todo"
+status = "done"
 deps = ["APP.v2-corpus"]
 
 [[task]]
@@ -628,7 +628,7 @@ status = "done"
 id = "QWEN.speaker-exact"
 title = "Speaker encoder bit-exact vs oracle (2.2e-4 drift changes clone sampling) using the stage-dump method"
 wave = 9
-status = "todo"
+status = "done"
 
 [[task]]
 id = "DESKTOP.voice-tab"

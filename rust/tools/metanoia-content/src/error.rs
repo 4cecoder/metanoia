@@ -40,6 +40,27 @@ pub enum ContentError {
     Asset(#[from] metanoia_assets::AssetError),
     #[error("user database error: {0}")]
     UserDb(#[from] metanoia_db::user::UserDbError),
+    #[error("checksum mismatch for {id} at {path}: expected {expected}, got {actual}")]
+    ChecksumMismatch {
+        id: String,
+        path: String,
+        expected: String,
+        actual: String,
+    },
+    #[error("offline mode: cached source {id:?} not found under {cache_dir}")]
+    OfflineCacheMiss { id: String, cache_dir: String },
+    #[error("download failed for {id} ({url}): {message}")]
+    Download {
+        id: String,
+        url: String,
+        message: String,
+    },
+    #[error("archive error at {path}: {message}")]
+    Archive { path: String, message: String },
+    #[error("manifest toml error: {0}")]
+    Toml(#[from] toml::de::Error),
+    #[error("sync pipeline error: {0}")]
+    Sync(String),
 }
 
 impl From<metanoia_db::corpus::CorpusError> for ContentError {

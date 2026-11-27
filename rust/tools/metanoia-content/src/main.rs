@@ -10,7 +10,8 @@ use metanoia_content::shard::{self, ShardSet};
 use metanoia_content::witness_usfm::{self, UsfmSource};
 use metanoia_content::{
     brenton, corpus, fts, index, lexicon, migrate, modernize, recover, rp, split, strongs, swete,
-    swete_assemble, swete_margin, swete_proof, swete_run, user_split, web, ContentError, Summary,
+    swete_assemble, swete_margin, swete_proof, swete_run, sync, user_split, web, ContentError,
+    Summary,
 };
 use metanoia_core::canon::Canon;
 
@@ -328,6 +329,49 @@ enum Command {
     Pack {
         #[command(subcommand)]
         kind: PackCommand,
+    },
+    /// Manifest-driven offline-capable ingestion pipeline (download, import, shards, layer packs).
+    Sync {
+        /// Optional TOML source manifest (defaults to Tier-A sources: rp2018, web, brenton, strongs).
+        #[arg(long, value_name = "FILE.toml")]
+        manifest: Option<PathBuf>,
+        /// Local cache directory for downloaded/extracted sources.
+        #[arg(long, value_name = "DIR")]
+        cache_dir: PathBuf,
+        /// Output directory (writes corpus.db, shards/, packs/).
+        #[arg(long, value_name = "DIR")]
+        out_dir: PathBuf,
+        /// Never hit the network; fail if any enabled source is missing from --cache-dir.
+        #[arg(long)]
+        offline: bool,
+        /// Minimum delay in milliseconds between remote downloads.
+        #[arg(long, default_value_t = 500)]
+        rate_limit_ms: u64,
+        /// Pack version number.
+        #[arg(long, default_value_t = 1)]
+        version: u32,
+        /// Write Android OBB names (`patch.<ver>.<pkg>.<pack>.obb`).
+        #[arg(long)]
+        obb: bool,
+        #[arg(long, default_value = "com.bytecats.metanoia")]
+        pkg: String,
+        #[arg(long, default_value = "0.1.0")]
+        min_core: String,
+        /// Skip building layer packs (build corpus.db and shards only).
+        #[arg(long)]
+        skip_packs: bool,
+        /// Run only these source ids (comma separated).
+        #[arg(long, value_delimiter = ',')]
+        only: Option<Vec<String>>,
+        /// Optional Swete OCR work directory (containing `ocr/`) to run Swete assembly.
+        #[arg(long, value_name = "DIR")]
+        swete_work_dir: Option<PathBuf>,
+        /// Also build `local-<id>.db` shards for `local_only = true` entries (never packed).
+        #[arg(long)]
+        include_local_only: bool,
+        /// Print JSON summary.
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -873,6 +917,80 @@ fn run(cli: Cli) -> Result<(), ContentError> {
                 println!("ok {}", pack.display());
             }
         },
+        Command::Sync {
+            manifest,
+            cache_dir,
+            out_dir,
+            offline,
+            rate_limit_ms,
+            version,
+            obb,
+            pkg,
+            min_core,
+            skip_packs,
+            only,
+            swete_work_dir,
+            include_local_only,
+            json,
+        } => {
+            let manifest = match manifest {
+                Some(path) => sync::load_manifest(&path)?,
+                None => sync::default_manifest(),
+            };
+            let opts = sync::SyncOptions {
+                manifest,
+                cache_dir,
+                out_dir,
+                offline,
+                rate_limit_ms,
+                pack_version: version,
+                obb_package: obb.then_some(pkg),
+                min_core,
+                skip_packs,
+                only,
+                swete_work_dir,
+                include_local_only,
+            };
+            let report = sync::sync(&opts)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                for src in &report.sources {
+                    println!(
+                        "source {:<12} {:?}{}",
+                        src.id,
+                        src.status,
+                        if src.local_only { " (local-only)" } else { "" }
+                    );
+                }
+                println!(
+                    "shards: {} file(s) -> {}",
+                    report.shard_files.len(),
+                    report.shards_dir.display()
+                );
+                if let Some(n) = report.lexicon_entries {
+                    println!("lexicon: {n} entries");
+                }
+                if !report.local_shards.is_empty() {
+                    println!("local-only shards: {}", report.local_shards.len());
+                }
+                if let Some(sw) = &report.swete {
+                    println!(
+                        "swete: {} book(s) -> {}",
+                        sw.books_assembled,
+                        sw.out_dir.display()
+                    );
+                }
+                for pack in &report.packs {
+                    println!(
+                        "pack {:<20} {} bytes -> {}",
+                        pack.pack_id,
+                        pack.bytes,
+                        pack.path.display()
+                    );
+                }
+            }
+        }
     }
     Ok(())
 }

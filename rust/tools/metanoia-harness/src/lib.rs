@@ -8,6 +8,7 @@ pub mod agents;
 pub mod app;
 pub mod deps;
 pub mod doctor;
+pub mod legacy;
 pub mod loc;
 pub mod parity;
 pub mod qa;
@@ -39,6 +40,8 @@ pub enum HarnessError {
     Json(#[from] serde_json::Error),
     #[error("app control: {0}")]
     Protocol(#[from] metanoia_protocol::control::ProtocolError),
+    #[error("content pipeline: {0}")]
+    Content(#[from] metanoia_content::ContentError),
     #[error("could not find the rust workspace root above {0}")]
     RootNotFound(PathBuf),
     #[error("{0}")]
