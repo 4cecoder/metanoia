@@ -66,14 +66,15 @@ fn settle_chapter(harness: &mut Harness<'_, DesktopApp>, book: &str, chapter: u1
 }
 
 fn wait_until(harness: &mut Harness<'_, DesktopApp>, pred: impl Fn(&DesktopApp) -> bool) {
-    for _ in 0..200 {
-        harness.state_mut().wait_idle(Duration::from_millis(50));
+    // Generous for shared CI runners (U3 timed out at 200 x 50 ms on ubuntu-latest).
+    for _ in 0..600 {
+        harness.state_mut().wait_idle(Duration::from_millis(100));
         harness.run_steps(1);
         if pred(harness.state()) {
             return;
         }
     }
-    panic!("condition did not settle within 200 steps");
+    panic!("condition did not settle within 600 steps");
 }
 
 #[test]

@@ -70,6 +70,8 @@ mobile/app/src/main/assets/bible.db.gz
 
 # Large binary files
 *.bin
+# Except the small (~94 KB) Qwen oracle goldens the tests read; CI needs them.
+!rust/engines/metanoia-qwen/tests/golden/**/*.bin
 *.onnx
 *.data
 *.pt
