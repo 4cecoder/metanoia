@@ -264,6 +264,7 @@ id = "W8.python-removal"
 title = "Remove Python per legacy removal gate (mh legacy --check); LESSONS.md entries for content pipeline, gateway, TTS servers"
 wave = 8
 status = "todo"
+note = "blocked by the gate: mh legacy --check reports 54 unmapped tools/**/*.py files at d490438. Map each group in parity.toml, port or justify, then git rm per group"
 deps = ["W7.qwen-pipeline", "W7.content-builder"]
 
 [[task]]
@@ -285,15 +286,20 @@ accept = "cargo test -p metanoia-telemetry; forced panic writes crash-*.json wit
 id = "W6.inspect-cmds"
 title = "Control cmds events/crashes/crash/metrics/versions/logs + mh app --target"
 wave = 6
-status = "todo"
+status = "done"
 deps = ["W5.telemetry", "W5.control-server"]
+crate = "metanoia-telemetry"
+accept = "cargo test -p metanoia-telemetry --test inspect; cargo test -p metanoia-control --test server; cargo test -p metanoia-harness --lib app::"
+note = "desktop answers the commands from its telemetry journal; mh app --target android refuses until W9.android-inspect"
 
 [[task]]
 id = "W6.mh-doctor-build"
 title = "mh doctor, mh build desktop|android|packs, mh screenshot (macOS/Linux/Windows)"
 wave = 6
-status = "todo"
+status = "done"
 crate = "metanoia-harness"
+accept = "cargo test -p metanoia-harness --lib build::; cargo test -p metanoia-harness --lib doctor::; mh doctor"
+note = "screenshot captures the screen on macOS only; other OSes point at mh app screenshot (a Linux/Windows capture command is still to do)"
 
 [[task]]
 id = "W9.android-inspect"
@@ -373,13 +379,16 @@ crate = "metanoia-content"
 id = "PY4.gateway-decision"
 title = "Audit tools/metanoia_server routes: port still-needed ones to a tiny Rust server or drop (per GATEWAY_DEPRECATION_REPORT)"
 wave = 7
-status = "todo"
+status = "done"
+accept = "docs/legacy/LESSONS.md section 3 route table; rust/engines/metanoia-tts/tests/remote.rs still passes"
+note = "decision: no server port. Only POST /generate is used (RemoteEngine client contract kept); the other routes are dropped with reasons in LESSONS.md"
 
 [[task]]
 id = "PY5.misc"
 title = "gen_icon.py -> Rust (resvg/tiny-skia) icon generator; port useful python tests to Rust; delete superseded test scripts"
 wave = 7
-status = "todo"
+status = "active"
+note = "icon ported as mh icon (goldens match gen_icon.py pixels). Open: independent review of gen_icon.py before git rm; python tests in tools/ not yet ported; no resvg/tiny-skia needed"
 
 [[task]]
 id = "SEC1.deps-advisories"

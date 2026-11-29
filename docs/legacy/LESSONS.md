@@ -50,6 +50,23 @@ Sources: `docs/legacy/zig-gtk/GATEWAY_DEPRECATION_REPORT.md`, `GATEWAY_MIGRATION
 - **Lesson:** Running a separate Python MLX/PyTorch gateway server (`tools/metanoia_server/`, `tts_server.py`) for mobile and desktop TTS/voice cloning added fragile LAN configuration (`GatewayClient.kt`, `TTSManager.kt`, `SettingsManager.kt`), Python environment drift, and network latency.
 - **Takeaway for Rust:** Replaced by pure-Rust on-device Qwen3-TTS (`metanoia-qwen` + `metanoia-tts-worker`), validated against the `qwentts.cpp` oracle goldens. Remote TTS remains only as an optional trait implementation (`metanoia-tts`).
 
+### Gateway route audit (PY4, `tools/metanoia_server/`, FastAPI)
+
+Decision: **no server port.** The Rust app runs Qwen3-TTS on-device and has no runtime dependency on the Python gateway. Only the client contract is kept, because `rust/engines/metanoia-tts/src/remote.rs` (`RemoteEngine`) can still talk to a remote server and its tests pin the request body.
+
+| Route | Used by Rust? | Decision and reason |
+| --- | --- | --- |
+| `POST /generate` (`routes/generation.py`) | Yes, `RemoteEngine` | Contract kept in `remote.rs` (`GenerateRequest`, `DEFAULT_MODE`, `DEFAULT_EMOTION`). Server dropped: the on-device engine replaces it. |
+| `GET /voice_status`, `POST /voices`, `DELETE /voices/{name}`, `POST /upload_voice_sample` (`routes/voices.py`) | No | Dropped. Voices live in `voices.json` plus the `VoiceCatalog` in the desktop app. Voice storage is local. |
+| `GET /models/status`, `POST /models/download` (`routes/models.py`) | No | Dropped. Model files come from the asset pack or the model dir (`METANOIA_MODEL_DIR`), checked by `mh doctor`. |
+| `GET /system_info` (`system.py`) | No | Dropped. Backend choice is compile-time (Metal, Vulkan, CPU). `mh doctor` reports the toolchain. |
+| `GET /` (`main.py`, serves the deprecated `index.html`) | No | Dropped. The Next.js frontend and the Rust UI replaced it. |
+
+Quirks to keep in mind if the server ever comes back:
+- The response cache key is `md5(text|voice|speed|mode)`. It ignores `emotion`, `temperature` and `cfg_scale`, so two different settings can return the same cached WAV unless `force_refresh` is set.
+- Registered voices override the request's `mode` with the value in `voices.json` (default `speedy`).
+- Last commit with the Python server still in the tree: `d490438` (the server is not yet removed; see the W8.python-removal row in `rust/migration/tasks.toml`).
+
 ---
 
 ## 4. Android Legacy Business Logic (`mobile/app/src/main/java/com/bytecats/metanoia/`)
@@ -61,6 +78,14 @@ Sources: `docs/legacy/zig-gtk/CORPUS_INDEXING_ARCHITECTURE.md`, `GATEWAY_DEPRECA
 - **Corpus discovery principle:** Search and library views must never silently hide Deuterocanonical/Orthodox/Ethiopian books behind a Protestant-only default filter (`UniversalBibleSearch.kt` lesson -> Orthodox canon default in `metanoia-core` and `metanoia-state`).
 
 ---
+
+## 4b. Developer Tooling (`tools/gen_icon.py`)
+
+### App icon generator (`release.app_icon`, `tools/gen_icon.py`)
+- **How it worked:** pure-stdlib Python drew every pixel of each iconset PNG (rounded square, triangle test for the delta, rectangle cut-out), wrote the PNGs with `zlib`, then shelled out to macOS `iconutil` to pack `.icns`. Its `--size` flag was accepted but never used.
+- **Rust replacement:** `mh icon` (`rust/tools/metanoia-harness/src/icon.rs`). The pixel rules are the same formulas. It writes the `.icns` container itself, so it runs on every OS and needs no `iconutil`.
+- **Golden:** the SHA-256 of each size's RGBA pixels (16 to 1024 px), taken from one offline run of the Python script. The Rust test `pixels_match_the_python_goldens` pins them. PNG bytes are not compared because zlib output differs between encoders.
+- **Quirk kept:** `--size` is dropped (it never affected the output). The default colour `0x1A6CF5` and output `assets/Metanoia.icns` are kept.
 
 ## 5. Feature-to-Lesson Index (for `mh legacy --check`)
 
