@@ -7,8 +7,10 @@
 pub mod agents;
 pub mod app;
 pub mod bench;
+pub mod build;
 pub mod deps;
 pub mod doctor;
+pub mod icon;
 pub mod legacy;
 pub mod loc;
 pub mod parity;

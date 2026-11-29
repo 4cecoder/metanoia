@@ -17,7 +17,7 @@ use metanoia_harness::scenario::{self, Scenario};
 use metanoia_harness::status::{self, Outcome, StatusReport, ZigGroup};
 use metanoia_harness::testrun::{self, CrateRun, LastRun};
 use metanoia_harness::ui::{self, Event, RunSummary, DEFAULT_APP};
-use metanoia_harness::{agents, bench, deps, doctor, tasks};
+use metanoia_harness::{agents, bench, build, deps, doctor, icon, tasks};
 use metanoia_harness::{find_rust_root, repo_root_of, HarnessError, Result};
 use metanoia_protocol::control::{Client, Response, TreeNode};
 use owo_colors::OwoColorize;
@@ -100,6 +100,26 @@ enum Command {
     },
     /// Toolchain, Android, model, data and disk checks, with fix hints.
     Doctor,
+    /// Build the desktop app, the Android JNI library, or the content packs.
+    Build {
+        #[command(subcommand)]
+        target: BuildCommand,
+    },
+    /// Capture the whole screen to a PNG (macOS). For the app window use `mh app screenshot`.
+    Screenshot {
+        /// Output file, relative to rust/ unless absolute.
+        #[arg(long, default_value = "target/mh/screens/screenshot.png")]
+        out: PathBuf,
+    },
+    /// Write the app icon (.icns) from the legacy gen_icon design. Pure Rust, any OS.
+    Icon {
+        /// Output path, relative to the repository root.
+        #[arg(long, default_value = icon::DEFAULT_OUTPUT)]
+        output: PathBuf,
+        /// Background colour, hex (0x1A6CF5 or 1A6CF5).
+        #[arg(long, value_parser = icon::parse_hex_color, default_value = "1A6CF5")]
+        color: u32,
+    },
     /// Measure PERF2.app timing budgets (cold shard open, chapter switch, FTS search).
     Bench {
         /// Shard directory with core.db and witness-*.db (default: $METANOIA_CONTENT_DIR).
@@ -137,6 +157,25 @@ enum Command {
         /// Desktop app binary (default target/debug/metanoia-desktop).
         #[arg(long)]
         app: Option<PathBuf>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum BuildCommand {
+    /// Desktop app (`cargo build -p metanoia-desktop`).
+    Desktop {
+        #[arg(long)]
+        release: bool,
+    },
+    /// Android JNI library into mobile/app/src/main/jniLibs (`cargo ndk`).
+    Android {
+        #[arg(long)]
+        release: bool,
+    },
+    /// Content packs: runs `mh content sync` with the arguments that follow.
+    Packs {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
     },
 }
 
@@ -283,6 +322,9 @@ fn run() -> Result<bool> {
         } => cmd_tasks(&rust_root, wave, status.as_deref(), json, check),
         Command::Deps { check } => cmd_deps(&rust_root, check),
         Command::Doctor => cmd_doctor(&rust_root),
+        Command::Icon { output, color } => cmd_icon(&rust_root, &output, color),
+        Command::Build { target } => cmd_build(&rust_root, target),
+        Command::Screenshot { out } => cmd_screenshot(&rust_root, &out),
         Command::Bench {
             content_dir,
             iters,
@@ -347,6 +389,49 @@ fn cmd_deps(rust_root: &Path, check: bool) -> Result<bool> {
     print!("{}", deps::render_report(&report));
     let clean = report.violations.is_empty() && report.unclassified.is_empty();
     Ok(!check || clean)
+}
+
+fn cmd_build(rust_root: &Path, target: BuildCommand) -> Result<bool> {
+    match target {
+        BuildCommand::Desktop { release } => {
+            build::run(rust_root, "cargo", &build::desktop_args(release))?;
+        }
+        BuildCommand::Android { release } => {
+            build::run(rust_root, "cargo", &build::android_args(release))?;
+        }
+        BuildCommand::Packs { args } => {
+            let exe = std::env::current_exe().map_err(|e| HarnessError::Other(e.to_string()))?;
+            let mut full = vec!["content".to_string(), "sync".to_string()];
+            full.extend(args);
+            build::run(rust_root, &exe.display().to_string(), &full)?;
+        }
+    }
+    Ok(true)
+}
+
+fn cmd_screenshot(rust_root: &Path, out: &Path) -> Result<bool> {
+    let out = if out.is_absolute() {
+        out.to_path_buf()
+    } else {
+        rust_root.join(out)
+    };
+    if let Some(dir) = out.parent() {
+        std::fs::create_dir_all(dir).map_err(|source| HarnessError::Io {
+            path: dir.to_path_buf(),
+            source,
+        })?;
+    }
+    let (program, args) =
+        build::screenshot_command(std::env::consts::OS, &out).map_err(HarnessError::Other)?;
+    build::run(rust_root, &program, &args)?;
+    println!("{} {}", "saved".green().bold(), out.display());
+    Ok(true)
+}
+
+fn cmd_icon(rust_root: &Path, output: &Path, color: u32) -> Result<bool> {
+    let path = icon::write_icon(&repo_root_of(rust_root), output, color)?;
+    println!("{} {}", "wrote".green().bold(), path.display());
+    Ok(true)
 }
 
 fn cmd_doctor(rust_root: &Path) -> Result<bool> {
@@ -949,6 +1034,7 @@ fn cmd_qa(
 }
 
 fn cmd_app(rust_root: &Path, args: &AppArgs) -> Result<bool> {
+    app::check_target(args).map_err(HarnessError::Other)?;
     match &args.cmd {
         AppCmd::Launch {
             release,
@@ -986,8 +1072,13 @@ fn cmd_app(rust_root: &Path, args: &AppArgs) -> Result<bool> {
 
 /// Sends one command and prints its result. Returns `Ok(true)` when the app said ok.
 fn run_one(client: &mut Client, cmd: &AppCmd, raw: bool) -> Result<bool> {
-    let wire = control_command(cmd).map_err(HarnessError::Other)?;
-    let resp = client.call(wire)?;
+    let resp = match app::extra_command(cmd) {
+        Some((name, args)) => client.call_extra(name, args)?,
+        None => {
+            let wire = control_command(cmd).map_err(HarnessError::Other)?;
+            client.call(wire)?
+        }
+    };
     print_response(cmd, &resp, raw);
     Ok(resp.ok)
 }

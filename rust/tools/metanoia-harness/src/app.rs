@@ -47,8 +47,62 @@ pub struct AppArgs {
     /// Print the full response line instead of the value.
     #[arg(long, global = true)]
     pub raw: bool,
+    /// App to drive: desktop (default) or android (control server not built yet).
+    #[arg(long, global = true, value_enum, default_value = "desktop")]
+    pub target: Target,
     #[command(subcommand)]
     pub cmd: AppCmd,
+}
+
+/// Refuses targets whose control server does not exist yet.
+pub fn check_target(args: &AppArgs) -> std::result::Result<(), String> {
+    match args.target {
+        Target::Desktop => Ok(()),
+        Target::Android => Err(
+            "the android target has no control server yet (tracked as W9.android-inspect)".into(),
+        ),
+    }
+}
+
+/// Inspection commands that the app serves as extra (non-typed) control commands.
+/// Returns the wire name and the JSON arguments, or `None` for typed commands.
+pub fn extra_command(cmd: &AppCmd) -> Option<(&'static str, Value)> {
+    let mut args = serde_json::Map::new();
+    let name = match cmd {
+        AppCmd::Events {
+            limit,
+            kind,
+            name,
+            failed,
+        } => {
+            insert_opt(&mut args, "limit", limit.map(Value::from));
+            insert_opt(&mut args, "kind", kind.clone().map(Value::from));
+            insert_opt(&mut args, "name_prefix", name.clone().map(Value::from));
+            if *failed {
+                args.insert("ok".to_string(), Value::Bool(false));
+            }
+            "events"
+        }
+        AppCmd::Logs { limit } => {
+            insert_opt(&mut args, "limit", limit.map(Value::from));
+            "logs"
+        }
+        AppCmd::Crashes => "crashes",
+        AppCmd::Crash { id } => {
+            args.insert("id".to_string(), Value::from(id.clone()));
+            "crash"
+        }
+        AppCmd::Metrics => "metrics",
+        AppCmd::Versions => "versions",
+        _ => return None,
+    };
+    Some((name, Value::Object(args)))
+}
+
+fn insert_opt(map: &mut serde_json::Map<String, Value>, key: &str, value: Option<Value>) {
+    if let Some(value) = value {
+        map.insert(key.to_string(), value);
+    }
 }
 
 #[derive(Debug, Subcommand, Clone, PartialEq)]
@@ -118,8 +172,44 @@ pub enum AppCmd {
     Resize { w: u32, h: u32 },
     /// Close the app.
     Quit,
+    /// Recent telemetry events, newest first (desktop).
+    Events {
+        /// Maximum rows (default 100, at most 1000).
+        #[arg(long)]
+        limit: Option<u64>,
+        /// Event kind: action, effect, screen, metric, log, lifecycle.
+        #[arg(long)]
+        kind: Option<String>,
+        /// Only event names starting with this prefix.
+        #[arg(long = "name")]
+        name: Option<String>,
+        /// Only failed events.
+        #[arg(long)]
+        failed: bool,
+    },
+    /// Recent log events recorded by telemetry (desktop).
+    Logs {
+        /// Maximum rows (default 100, at most 1000).
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// Pending crash reports (ids for `crash`).
+    Crashes,
+    /// One crash report by ID, with its last events and redacted snapshot.
+    Crash { id: String },
+    /// Rolling metrics per event name.
+    Metrics,
+    /// Version strings the app reports.
+    Versions,
     /// Interactive driver: one command per line, same syntax.
     Repl,
+}
+
+/// Which app `mh app` drives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum Target {
+    Desktop,
+    Android,
 }
 
 /// Maps a parsed command to the wire command the app executes.
@@ -179,6 +269,14 @@ pub fn control_command(cmd: &AppCmd) -> std::result::Result<Wire, String> {
         AppCmd::Quit => Wire::Quit,
         AppCmd::Launch { .. } | AppCmd::Repl => {
             return Err("this command runs from the shell, not over the socket".into())
+        }
+        AppCmd::Events { .. }
+        | AppCmd::Logs { .. }
+        | AppCmd::Crashes
+        | AppCmd::Crash { .. }
+        | AppCmd::Metrics
+        | AppCmd::Versions => {
+            return Err("inspection commands use extra_command, not the typed wire".into())
         }
     })
 }
@@ -475,4 +573,68 @@ pub fn stop(socket: &Path, timeout: Duration) -> bool {
         std::thread::sleep(Duration::from_millis(100));
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+    use super::*;
+
+    fn parse(args: &[&str]) -> AppArgs {
+        let mut full = vec!["mh"];
+        full.extend_from_slice(args);
+        AppCli::try_parse_from(full).unwrap().args
+    }
+
+    #[test]
+    fn inspect_commands_map_to_extra_names_and_args() {
+        let events = parse(&[
+            "events", "--limit", "5", "--kind", "action", "--name", "tap.", "--failed",
+        ]);
+        let (name, args) = extra_command(&events.cmd).expect("events is an extra command");
+        assert_eq!(name, "events");
+        assert_eq!(
+            args,
+            json!({ "limit": 5, "kind": "action", "name_prefix": "tap.", "ok": false })
+        );
+
+        let (name, args) = extra_command(&parse(&["logs"]).cmd).unwrap();
+        assert_eq!((name, args), ("logs", json!({})));
+
+        let (name, args) = extra_command(&parse(&["crash", "crash-1"]).cmd).unwrap();
+        assert_eq!((name, args), ("crash", json!({ "id": "crash-1" })));
+
+        for (word, name) in [
+            ("crashes", "crashes"),
+            ("metrics", "metrics"),
+            ("versions", "versions"),
+        ] {
+            let (got, args) = extra_command(&parse(&[word]).cmd).unwrap();
+            assert_eq!((got, args), (name, json!({})));
+        }
+    }
+
+    #[test]
+    fn typed_commands_are_not_extra() {
+        assert!(extra_command(&parse(&["ping"]).cmd).is_none());
+        assert!(extra_command(&parse(&["tree"]).cmd).is_none());
+    }
+
+    #[test]
+    fn target_defaults_to_desktop_and_android_is_refused() {
+        let desktop = parse(&["ping"]);
+        assert_eq!(desktop.target, Target::Desktop);
+        assert!(check_target(&desktop).is_ok());
+
+        let android = parse(&["--target", "android", "events"]);
+        assert_eq!(android.target, Target::Android);
+        let err = check_target(&android).unwrap_err();
+        assert!(err.contains("W9.android-inspect"), "{err}");
+    }
+
+    #[test]
+    fn events_rejects_a_non_numeric_limit_at_parse_time() {
+        assert!(AppCli::try_parse_from(["mh", "events", "--limit", "many"]).is_err());
+    }
 }

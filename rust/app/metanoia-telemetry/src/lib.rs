@@ -8,6 +8,7 @@
 mod clock;
 mod crash;
 mod event;
+mod inspect;
 mod journal;
 mod layer;
 mod metrics;
@@ -18,6 +19,7 @@ mod telemetry;
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use crash::{install_panic_hook, CrashReport, CrashSummary};
 pub use event::{Event, EventKind, Filter};
+pub use inspect::{inspect, COMMANDS as INSPECT_COMMANDS, DEFAULT_LIMIT, MAX_LIMIT};
 pub use journal::Journal;
 pub use layer::TelemetryLayer;
 pub use metrics::{MetricsSnapshot, NameMetrics};

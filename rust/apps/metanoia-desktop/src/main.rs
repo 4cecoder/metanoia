@@ -1,6 +1,6 @@
 //! `metanoia` desktop binary: parses flags, builds the runtime, and runs the eframe window.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -26,7 +26,7 @@ fn main() -> ExitCode {
         .ok()
         .and_then(|p| p.parent().map(PathBuf::from));
     let cwd = std::env::current_dir().ok();
-    let mut starts: Vec<&std::path::Path> = Vec::new();
+    let mut starts: Vec<&Path> = Vec::new();
     if let Some(dir) = exe_dir.as_deref() {
         starts.push(dir);
     }
@@ -94,6 +94,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let telemetry = start_telemetry(&data_dir.join("telemetry"));
 
     let (w, h) = cli.window;
     let options = eframe::NativeOptions {
@@ -113,6 +114,9 @@ fn main() -> ExitCode {
             app.attach_voice(voices, audio_sink);
             app.set_voice_data_dir(&data_dir);
             app.attach_render_state(cc.wgpu_render_state.clone());
+            if let Some(telemetry) = telemetry {
+                app.attach_telemetry(telemetry);
+            }
             #[cfg(unix)]
             if let Some(server) = control_server {
                 app.attach_control(server);
@@ -125,6 +129,39 @@ fn main() -> ExitCode {
         Err(err) => {
             eprintln!("metanoia: window error: {err}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+/// Starts the local telemetry journal and installs the crash hook. Telemetry is
+/// local-only; a failure disables it with a warning and never stops the app.
+fn start_telemetry(dir: &Path) -> Option<metanoia_telemetry::Telemetry> {
+    use metanoia_telemetry::{install_panic_hook, Config, EventKind, Telemetry, Versions};
+    use std::sync::Arc;
+
+    let version = env!("CARGO_PKG_VERSION").to_string();
+    let versions = Versions {
+        app: version.clone(),
+        core: version.clone(),
+        engine: version,
+        content: "unknown".into(),
+        models: "unknown".into(),
+        platform: format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
+    };
+    match Telemetry::init(Config::new(dir, versions)) {
+        Ok(telemetry) => {
+            telemetry.record(
+                telemetry
+                    .event(EventKind::Lifecycle, "app.start")
+                    .with_ok(true),
+            );
+            // The snapshot is empty for now: the UI state is not shared with the hook thread.
+            install_panic_hook(telemetry.clone(), Arc::new(|| serde_json::json!({})));
+            Some(telemetry)
+        }
+        Err(err) => {
+            eprintln!("metanoia: telemetry disabled: {err}");
+            None
         }
     }
 }
