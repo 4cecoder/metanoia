@@ -265,8 +265,10 @@ fn reads_by_weekday_and_hour_use_sunday_as_zero() {
     // Epoch day 0 (1970-01-01) was a Thursday, index 4 with Sunday = 0.
     db.record_chapter_read("John", 3, 0).unwrap();
     // Friday 1970-01-02 at 13:00 UTC, index 5.
-    db.record_chapter_read("John", 3, DAY_MS + 13 * HOUR_MS).unwrap();
-    db.record_chapter_read("John", 4, DAY_MS + 13 * HOUR_MS + 1).unwrap();
+    db.record_chapter_read("John", 3, DAY_MS + 13 * HOUR_MS)
+        .unwrap();
+    db.record_chapter_read("John", 4, DAY_MS + 13 * HOUR_MS + 1)
+        .unwrap();
     assert_eq!(
         db.reads_by_weekday_hour().unwrap(),
         vec![(4, 0, 1), (5, 13, 2)]
