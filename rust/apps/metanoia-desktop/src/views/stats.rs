@@ -48,6 +48,7 @@ pub fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
             ui.add_space(space::LG);
             section_header(ui, "Most read");
             most_read(ui, s);
+            ui.add_space(space::LG);
             section_header(ui, "Most-read chapters");
             hot_chapters(ui, state, s, actions);
             ui.add_space(space::LG);
@@ -60,34 +61,58 @@ pub fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
 }
 
 fn totals(ui: &mut Ui, s: &StatsSummary) {
-    ui.horizontal_wrapped(|ui| {
-        stat_tile(ui, "Chapter reads", &s.total_reads.to_string(), "all time");
-        stat_tile(
-            ui,
-            "Chapters read",
-            &s.chapters_read.to_string(),
-            "distinct",
-        );
-        stat_tile(ui, "Books read", &s.books_read.to_string(), "distinct");
-        stat_tile(
-            ui,
-            "Current streak",
-            &format!("{} d", s.current_streak_days),
-            "days in a row",
-        );
-        stat_tile(
-            ui,
-            "Longest streak",
-            &format!("{} d", s.longest_streak_days),
-            "days in a row",
-        );
-        stat_tile(
-            ui,
-            "Last 30 days",
-            &s.reads_last_30_days.to_string(),
-            "reads",
-        );
-    });
+    tile_grid(
+        ui,
+        &[
+            ("Chapter reads", s.total_reads.to_string(), "all time"),
+            ("Chapters read", s.chapters_read.to_string(), "distinct"),
+            ("Books read", s.books_read.to_string(), "distinct"),
+            (
+                "Current streak",
+                format!("{} d", s.current_streak_days),
+                "days in a row",
+            ),
+            (
+                "Longest streak",
+                format!("{} d", s.longest_streak_days),
+                "days in a row",
+            ),
+            ("Last 30 days", s.reads_last_30_days.to_string(), "reads"),
+        ],
+    );
+}
+
+/// Narrowest a stat tile may get before the grid drops a column.
+const TILE_MIN_WIDTH: f32 = 150.0;
+
+/// Columns that fit `avail` points with `gap` between tiles (at least one).
+pub fn tile_columns(avail: f32, gap: f32) -> usize {
+    (((avail + gap) / (TILE_MIN_WIDTH + gap)).floor() as usize).max(1)
+}
+
+/// Equal-width tiles in rows that reflow with the panel width (QA 2026-11-29: a wrapped row
+/// laid each tile's lines side by side and clipped the last tile).
+fn tile_grid(ui: &mut Ui, tiles: &[(&str, String, &str)]) {
+    let gap = space::SM;
+    let avail = ui.available_width();
+    let cols = tile_columns(avail, gap);
+    let width = ((avail - gap * (cols as f32 - 1.0)) / cols as f32).floor();
+    for row in tiles.chunks(cols) {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for (label, value, sub) in row {
+                ui.allocate_ui_with_layout(
+                    Vec2::new(width, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_width(width);
+                        stat_tile(ui, label, value, sub);
+                    },
+                );
+            }
+        });
+        ui.add_space(gap);
+    }
 }
 
 /// Seven columns, oldest left, today right. Heights are relative to the busiest day.
@@ -134,7 +159,7 @@ fn habits(ui: &mut Ui, s: &StatsSummary) {
     let (weekday, _) = best(&habits.weekday_reads);
     let (hour, _) = best(&habits.hour_reads);
     ui.label(format!(
-        "Most active on {}s, around {hour:02}:00 UTC.",
+        "Most active on {}s, around {hour:02}:00.",
         WEEKDAYS[weekday]
     ));
 }
@@ -150,39 +175,56 @@ fn best<const N: usize>(counts: &[i64; N]) -> (usize, i64) {
 fn most_read(ui: &mut Ui, s: &StatsSummary) {
     if s.most_read_books.is_empty() {
         ui.label("Read a chapter to start your history.");
+        return;
     }
-    for b in s.most_read_books.iter().take(8) {
-        ui.label(
-            RichText::new(format!("{}  {}", book_display_name(&b.book), b.count)).size(size::MD),
-        );
-    }
+    let p = metanoia_ui::current_palette(ui.ctx());
+    egui::Grid::new("stats.most_read")
+        .num_columns(2)
+        .spacing([space::LG, space::XS])
+        .show(ui, |ui| {
+            for b in s.most_read_books.iter().take(8) {
+                ui.label(RichText::new(book_display_name(&b.book)).size(size::MD));
+                ui.label(
+                    RichText::new(b.count.to_string())
+                        .size(size::MD)
+                        .color(p.accent),
+                );
+                ui.end_row();
+            }
+        });
 }
 
 fn hot_chapters(ui: &mut Ui, state: &State, s: &StatsSummary, actions: &mut Vec<Action>) {
     if s.hot_chapters.is_empty() {
         ui.label("No chapters read yet.");
+        return;
     }
-    for c in &s.hot_chapters {
-        let title = format!("{} {}", book_display_name(&c.book), c.chapter);
-        let row = ui.button(format!("{title}  ({} reads)", c.count));
-        set_label(&row, egui::Role::Button, &format!("Open {title}"));
-        if row.clicked() {
-            actions.push(Action::Navigate {
-                passage: Passage::new(&state.passage.version, &c.book, c.chapter, None),
-            });
+    ui.horizontal_wrapped(|ui| {
+        for c in &s.hot_chapters {
+            let title = format!("{} {}", book_display_name(&c.book), c.chapter);
+            let row = metanoia_ui::pill_button(ui, &format!("{title} \u{00b7} {}", c.count), false);
+            set_label(&row, egui::Role::Button, &format!("Open {title}"));
+            if row.clicked() {
+                actions.push(Action::Navigate {
+                    passage: Passage::new(&state.passage.version, &c.book, c.chapter, None),
+                });
+            }
         }
-    }
+    });
 }
 
 fn library(ui: &mut Ui, s: &StatsSummary) {
     let l = &s.library;
-    ui.horizontal_wrapped(|ui| {
-        stat_tile(ui, "Bookmarks", &l.bookmarks.to_string(), "saved");
-        stat_tile(ui, "Highlights", &l.highlights.to_string(), "verses");
-        stat_tile(ui, "Notes", &l.notes.to_string(), "written");
-        stat_tile(ui, "Favorites", &l.favorites.to_string(), "lexicon");
-        stat_tile(ui, "Vocabulary", &l.vocab.to_string(), "words");
-    });
+    tile_grid(
+        ui,
+        &[
+            ("Bookmarks", l.bookmarks.to_string(), "saved"),
+            ("Highlights", l.highlights.to_string(), "verses"),
+            ("Notes", l.notes.to_string(), "written"),
+            ("Favorites", l.favorites.to_string(), "lexicon"),
+            ("Vocabulary", l.vocab.to_string(), "words"),
+        ],
+    );
 }
 
 fn reset_history(ui: &mut Ui, actions: &mut Vec<Action>) {
@@ -210,5 +252,18 @@ fn reset_history(ui: &mut Ui, actions: &mut Vec<Action>) {
         .data_mut(|d| d.insert_temp(reset_confirm_id(), open));
     if answer == Some(Confirmation::Confirmed) {
         actions.push(Action::ResetHistory);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tile_columns_reflow_with_width() {
+        assert_eq!(tile_columns(100.0, 8.0), 1, "never zero columns");
+        assert_eq!(tile_columns(308.0, 8.0), 2);
+        assert_eq!(tile_columns(700.0, 8.0), 4);
+        assert_eq!(tile_columns(1000.0, 8.0), 6);
     }
 }

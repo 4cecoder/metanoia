@@ -527,6 +527,43 @@ pub fn scripture_measure(font_size: f32) -> f32 {
 }
 
 /// [`verse_row`] with explicit display options.
+/// True when a verse row at `avail` points can't fit readable text (240 pt) beside the action
+/// gutter, so the actions float over the row instead.
+pub fn verse_row_is_compact(avail: f32, number_width: f32) -> bool {
+    avail < number_width + 240.0 + VERSE_ACTIONS_WIDTH + space::MD
+}
+
+/// The five hover actions in order, faded to `reveal`.
+fn verse_actions(
+    ui: &mut Ui,
+    n: u16,
+    reveal: f32,
+) -> (Response, Response, Response, Response, Response) {
+    ui.spacing_mut().item_spacing.x = ACTION_GAP;
+    ui.set_opacity(reveal);
+    let highlight = verse_action(
+        ui,
+        Icon::Highlighter,
+        "Highlight",
+        &format!("Highlight verse {n}"),
+    );
+    let note = verse_action(ui, Icon::StickyNote, "Note", &format!("Note verse {n}"));
+    let bookmark = verse_action(
+        ui,
+        Icon::Bookmark,
+        "Bookmark",
+        &format!("Bookmark verse {n}"),
+    );
+    let copy = verse_action(ui, Icon::Copy, "Copy", &format!("Copy verse {n}"));
+    let study = verse_action(
+        ui,
+        Icon::GraduationCap,
+        "Study",
+        &format!("Study verse {n}"),
+    );
+    (highlight, note, bookmark, copy, study)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn verse_row_styled(
     ui: &mut Ui,
@@ -553,6 +590,10 @@ pub fn verse_row_styled(
     // No fade: an animation would keep the UI repainting for a few frames on every hover change.
     let reveal = if selected || hovered_before { 1.0 } else { 0.0 };
 
+    // Narrow rows can't spare a 150 pt action gutter next to readable text: the actions float over
+    // the row's top-right corner instead (QA 2026-11-29: they overflowed the card at ~540 px).
+    let compact = verse_row_is_compact(ui.available_width(), number_width);
+
     let background = ui.painter().add(Shape::Noop);
     let scope = ui.scope_builder(UiBuilder::new().sense(Sense::click()), |ui| {
         ui.horizontal_top(|ui| {
@@ -572,9 +613,10 @@ pub fn verse_row_styled(
                     },
                 );
             }
-            let text_w = (ui.available_width() - VERSE_ACTIONS_WIDTH - number_width - space::MD)
+            let gutter = if compact { 0.0 } else { VERSE_ACTIONS_WIDTH };
+            let text_w = (ui.available_width() - gutter - number_width - space::MD)
                 .min(scripture_measure(font_size))
-                .max(120.0);
+                .max(if compact { 60.0 } else { 120.0 });
             ui.allocate_ui_with_layout(
                 egui::vec2(text_w, 0.0),
                 Layout::top_down(Align::LEFT),
@@ -589,40 +631,50 @@ pub fn verse_row_styled(
                     );
                 },
             );
-            ui.allocate_ui_with_layout(
-                egui::vec2(VERSE_ACTIONS_WIDTH, 0.0),
-                Layout::left_to_right(Align::Min),
-                |ui| {
-                    ui.spacing_mut().item_spacing.x = ACTION_GAP;
-                    ui.set_opacity(reveal);
-                    let highlight = verse_action(
-                        ui,
-                        Icon::Highlighter,
-                        "Highlight",
-                        &format!("Highlight verse {n}"),
-                    );
-                    let note =
-                        verse_action(ui, Icon::StickyNote, "Note", &format!("Note verse {n}"));
-                    let bookmark = verse_action(
-                        ui,
-                        Icon::Bookmark,
-                        "Bookmark",
-                        &format!("Bookmark verse {n}"),
-                    );
-                    let copy = verse_action(ui, Icon::Copy, "Copy", &format!("Copy verse {n}"));
-                    let study = verse_action(
-                        ui,
-                        Icon::GraduationCap,
-                        "Study",
-                        &format!("Study verse {n}"),
-                    );
-                    (highlight, note, bookmark, copy, study)
-                },
-            )
-            .inner
+            if compact {
+                None
+            } else {
+                Some(
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(VERSE_ACTIONS_WIDTH, 0.0),
+                        Layout::left_to_right(Align::Min),
+                        |ui| verse_actions(ui, n, reveal),
+                    )
+                    .inner,
+                )
+            }
         })
         .inner
     });
+    let actions = match scope.inner {
+        Some(actions) => actions,
+        None => {
+            // Floating action strip: a child Ui, so it takes no layout space.
+            let r = scope.response.rect;
+            let strip = Rect::from_min_size(
+                egui::pos2(r.right() - VERSE_ACTIONS_WIDTH - 6.0, r.top() + 2.0),
+                egui::vec2(VERSE_ACTIONS_WIDTH + 4.0, ACTION_SIZE + 4.0),
+            );
+            if reveal > 0.0 {
+                ui.painter().rect_filled(
+                    strip.expand(2.0),
+                    corner(radius::PILL),
+                    Color32::from_rgba_unmultiplied(
+                        p.bg_base.r(),
+                        p.bg_base.g(),
+                        p.bg_base.b(),
+                        235,
+                    ),
+                );
+            }
+            let mut child = ui.new_child(
+                UiBuilder::new()
+                    .max_rect(strip.shrink(2.0))
+                    .layout(Layout::left_to_right(Align::Min)),
+            );
+            verse_actions(&mut child, n, reveal)
+        }
+    };
 
     let row = scope.response.clone();
     let rect = row.rect;
@@ -674,7 +726,7 @@ pub fn verse_row_styled(
         info
     });
 
-    let (highlight, note, bookmark, copy, study) = scope.inner;
+    let (highlight, note, bookmark, copy, study) = actions;
     VerseRowResponse {
         row,
         highlight,
@@ -721,7 +773,13 @@ pub fn stat_tile(ui: &mut Ui, label: &str, value: &str, sublabel: &str) -> Respo
         .corner_radius(corner(radius::PANEL))
         .inner_margin(space::LG)
         .show(ui, |ui| {
-            ui.set_min_width(150.0);
+            // Fill the slot a grid gives it (bounded), but never narrower than 150 pt.
+            let fill = ui.available_width();
+            ui.set_min_width(if fill.is_finite() && fill < 600.0 {
+                fill.max(0.0)
+            } else {
+                150.0
+            });
             ui.label(RichText::new(value).size(size::XL).color(p.accent));
             ui.label(RichText::new(label).size(size::SM).color(p.fg_primary));
             if !sublabel.is_empty() {

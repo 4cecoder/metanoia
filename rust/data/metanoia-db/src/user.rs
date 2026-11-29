@@ -560,14 +560,28 @@ impl UserDb {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Reads per (weekday, UTC hour) slot, as `(weekday, hour, count)`. Weekday 0 is Sunday.
+    /// Reads per (weekday, local hour) slot, as `(weekday, hour, count)`. Weekday 0 is Sunday.
     pub fn reads_by_weekday_hour(&self) -> Result<Vec<(i64, i64, i64)>, UserDbError> {
+        let offset: i64 = self.conn.query_row(
+            "SELECT CAST(strftime('%s','now','localtime') AS INTEGER) \
+             - CAST(strftime('%s','now') AS INTEGER)",
+            [],
+            |r| r.get(0),
+        )?;
+        self.reads_by_weekday_hour_at(offset)
+    }
+
+    /// [`Self::reads_by_weekday_hour`] with an explicit UTC offset in seconds (local = UTC + offset).
+    pub fn reads_by_weekday_hour_at(
+        &self,
+        utc_offset_secs: i64,
+    ) -> Result<Vec<(i64, i64, i64)>, UserDbError> {
         let mut stmt = self.conn.prepare(
-            "SELECT (timestamp / 86400000 + 4) % 7 AS weekday, \
-             (timestamp / 3600000) % 24 AS hour, COUNT(*) FROM reading_events \
+            "SELECT ((timestamp / 1000 + ?1) / 86400 + 4) % 7 AS weekday, \
+             ((timestamp / 1000 + ?1) / 3600) % 24 AS hour, COUNT(*) FROM reading_events \
              GROUP BY weekday, hour ORDER BY weekday, hour",
         )?;
-        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        let rows = stmt.query_map([utc_offset_secs], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 

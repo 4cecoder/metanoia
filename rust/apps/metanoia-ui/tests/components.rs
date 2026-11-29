@@ -151,3 +151,16 @@ fn glass_sink_is_called_with_the_panel_rect() {
     assert!(!panels.is_empty());
     assert_eq!(panels[0].1, 22.0);
 }
+
+#[test]
+fn verse_rows_go_compact_when_text_would_get_squeezed() {
+    use metanoia_ui::components::verse_row_is_compact;
+    assert!(
+        verse_row_is_compact(380.0, 24.0),
+        "phone-ish width floats the actions"
+    );
+    assert!(
+        !verse_row_is_compact(900.0, 24.0),
+        "wide rows keep the action gutter"
+    );
+}

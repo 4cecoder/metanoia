@@ -190,10 +190,14 @@ pub fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
             if style.show_number {
                 ui.add_space(NUMBER_INDENT);
             }
-            ui.label(
-                RichText::new(passage_title(&state.passage))
-                    .size(size::XL)
-                    .color(p.fg_primary),
+            // Truncate (full title on hover) instead of overflowing the card on narrow windows.
+            ui.add(
+                egui::Label::new(
+                    RichText::new(passage_title(&state.passage))
+                        .size(size::XL)
+                        .color(p.fg_primary),
+                )
+                .truncate(),
             );
         });
     });

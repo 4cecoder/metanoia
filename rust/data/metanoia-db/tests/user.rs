@@ -270,9 +270,22 @@ fn reads_by_weekday_and_hour_use_sunday_as_zero() {
     db.record_chapter_read("John", 4, DAY_MS + 13 * HOUR_MS + 1)
         .unwrap();
     assert_eq!(
-        db.reads_by_weekday_hour().unwrap(),
+        db.reads_by_weekday_hour_at(0).unwrap(),
         vec![(4, 0, 1), (5, 13, 2)]
     );
+}
+
+#[test]
+fn reads_by_weekday_and_hour_shift_to_local_time() {
+    let (_dir, db) = fresh();
+    // Friday 1970-01-02 02:00 UTC is Thursday 21:00 at UTC-5.
+    db.record_chapter_read("John", 3, DAY_MS + 2 * HOUR_MS)
+        .unwrap();
+    assert_eq!(
+        db.reads_by_weekday_hour_at(-5 * 3600).unwrap(),
+        vec![(4, 21, 1)]
+    );
+    assert_eq!(db.reads_by_weekday_hour_at(0).unwrap(), vec![(5, 2, 1)]);
 }
 
 #[test]

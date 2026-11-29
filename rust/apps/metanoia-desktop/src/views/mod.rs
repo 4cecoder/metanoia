@@ -36,21 +36,11 @@ pub const INSPECTOR_DOCK_MIN_WIDTH: f32 = 960.0;
 
 /// Width of the inspector column, or `None` to hide it this frame.
 ///
-/// Wide windows dock it at 340 px. Below [`INSPECTOR_DOCK_MIN_WIDTH`] it only appears while a
-/// verse is selected (that is when it has something to say), and then takes at most 42% of the
-/// window so the reading column keeps at least ~half the width (QA 2026-11-29: at 520 px the
-/// empty inspector squeezed the reader into a 60 px strip).
-pub fn inspector_width(window_width: f32, open: bool, has_selection: bool) -> Option<f32> {
-    if !open {
-        return None;
-    }
-    if window_width >= INSPECTOR_DOCK_MIN_WIDTH {
-        return Some(340.0);
-    }
-    if !has_selection {
-        return None;
-    }
-    Some((window_width * 0.42).clamp(200.0, 340.0))
+/// Wide windows dock it at 340 px. Below [`INSPECTOR_DOCK_MIN_WIDTH`] it never docks: the reading
+/// column needs the width, and the Study tab shows the same verse context (QA 2026-11-29: at
+/// 520-700 px a docked inspector squeezed scripture to two words per line).
+pub fn inspector_width(window_width: f32, open: bool, _has_selection: bool) -> Option<f32> {
+    (open && window_width >= INSPECTOR_DOCK_MIN_WIDTH).then_some(340.0)
 }
 
 /// Labels a widget for accessibility and records it in the control registry.
@@ -150,10 +140,8 @@ mod layout_tests {
     }
 
     #[test]
-    fn narrow_window_with_selection_leaves_reader_most_of_the_width() {
-        let w = inspector_width(520.0, true, true).unwrap_or(0.0);
-        assert!((200.0..=520.0 * 0.42 + 1.0).contains(&w), "{w}");
-        let w = inspector_width(900.0, true, true).unwrap_or(0.0);
-        assert!(w <= 340.0, "{w}");
+    fn narrow_window_never_docks_the_inspector_even_with_a_selection() {
+        assert_eq!(inspector_width(540.0, true, true), None);
+        assert_eq!(inspector_width(900.0, true, true), None);
     }
 }
