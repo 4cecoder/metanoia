@@ -1,0 +1,164 @@
+//! `extern "system"` JNI entry points for `com.bytecats.metanoia.core.NativeCore`.
+//!
+//! Each shim converts arguments, calls the logic in `handles` or `packs`, and
+//! turns an error into a Java exception. Panics are caught so they never unwind
+//! into the JVM. The Kotlin side declares these as `@JvmStatic external fun`.
+
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::PathBuf;
+
+use jni::objects::{GlobalRef, JClass, JObject, JString};
+use jni::sys::{jboolean, jlong, jstring, JNI_FALSE, JNI_TRUE};
+use jni::JNIEnv;
+use metanoia_runtime::Paths;
+
+use crate::error::JniError;
+use crate::handles::{self, CORES};
+use crate::packs::{self, PackRequest};
+
+/// Core version reported to packs. Packs declare the minimum they need (`min_core`).
+const CORE_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Runs `f`, converting an error or panic into a pending Java exception and returning `default`.
+fn guarded<T>(
+    env: &mut JNIEnv,
+    default: T,
+    f: impl FnOnce(&mut JNIEnv) -> Result<T, JniError>,
+) -> T {
+    match catch_unwind(AssertUnwindSafe(|| f(env))) {
+        Ok(Ok(value)) => value,
+        Ok(Err(err)) => {
+            throw(env, &err);
+            default
+        }
+        Err(_) => {
+            throw(env, &JniError::Panic);
+            default
+        }
+    }
+}
+
+fn throw(env: &mut JNIEnv, err: &JniError) {
+    // If throwing fails, the JVM already has an exception pending or the class is missing. Nothing more to do.
+    let _ = env.throw_new(err.java_class(), err.to_string());
+}
+
+fn read_string(env: &mut JNIEnv, s: &JString) -> Result<String, JniError> {
+    Ok(env.get_string(s)?.into())
+}
+
+fn new_jstring(env: &mut JNIEnv, s: &str) -> Result<jstring, JniError> {
+    Ok(env.new_string(s)?.into_raw())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeInit(
+    mut env: JNIEnv,
+    _class: JClass,
+    content_dir: JString,
+    user_db: JString,
+    settings_json: JString,
+) -> jlong {
+    guarded(&mut env, 0, |env| {
+        let paths = Paths {
+            content_dir: PathBuf::from(read_string(env, &content_dir)?),
+            content_db: None,
+            user_db: PathBuf::from(read_string(env, &user_db)?),
+            settings_json: PathBuf::from(read_string(env, &settings_json)?),
+        };
+        handles::open(&CORES, paths)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeDispatch(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    action_json: JString,
+) {
+    guarded(&mut env, (), |env| {
+        let json = read_string(env, &action_json)?;
+        handles::dispatch(&CORES, handle, &json)
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeSnapshot(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jstring {
+    guarded(&mut env, std::ptr::null_mut(), |env| {
+        let json = handles::snapshot(&CORES, handle)?;
+        new_jstring(env, &json)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativePoll(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jboolean {
+    guarded(&mut env, JNI_FALSE, |_| {
+        let changed = handles::poll(&CORES, handle)?;
+        Ok(if changed { JNI_TRUE } else { JNI_FALSE })
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeSetWaker(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    callback: JObject,
+) {
+    guarded(&mut env, (), |env| {
+        // The JavaVM and a global ref outlive this call. The worker thread attaches
+        // itself to the JVM before calling back. Exceptions raised by onWake are cleared.
+        let vm = env.get_java_vm()?;
+        let target: GlobalRef = env.new_global_ref(&callback)?;
+        handles::set_waker(
+            &CORES,
+            handle,
+            Box::new(move || {
+                if let Ok(mut env) = vm.attach_current_thread() {
+                    let _ = env.call_method(target.as_obj(), "onWake", "()V", &[]);
+                    if env.exception_check().unwrap_or(false) {
+                        let _ = env.exception_clear();
+                    }
+                }
+            }),
+        )
+    });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeRelease(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) {
+    guarded(&mut env, (), |_| handles::close(&CORES, handle));
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeResolvePacks(
+    mut env: JNIEnv,
+    _class: JClass,
+    obb_dir: JString,
+    files_dir: JString,
+    package_name: JString,
+) -> jstring {
+    guarded(&mut env, std::ptr::null_mut(), |env| {
+        let request = PackRequest {
+            obb_dir: PathBuf::from(read_string(env, &obb_dir)?),
+            files_dir: PathBuf::from(read_string(env, &files_dir)?),
+            package: read_string(env, &package_name)?,
+            core_version: CORE_VERSION.to_string(),
+        };
+        let json = packs::resolve(&request).to_json().to_string();
+        new_jstring(env, &json)
+    })
+}

@@ -1,27 +1,52 @@
 # CLAUDE.md
 
-Operational guidance for Claude Code (or any AI agent) working in this repository. Read this first — it captures hard-won lessons from real sessions, not aspirational process.
+Operational guidance for Claude Code (or any AI agent) working in this repository. Read this first.
 
-## Git safety — non-negotiable
+## What this repo is (2027 revamp)
 
-- **Never push to any remote without being explicitly asked, including from a dispatched subagent.** This bit us once: a subagent told to "wire it in" interpreted that as license to `git push origin master`, taking several deliberately-unpushed local commits live along with its own. Every subagent prompt that has Bash/git access must explicitly state the constraint — no push, no force-push, no `--no-verify`, no rewriting history — don't rely on the subagent inferring it from context.
-- Prefer many small, clean, well-described commits over one large one. Commit frequently; that's cheap and reversible. Pushing is not — treat it as a separate, explicit decision every time, never a side effect of "finish the task."
-- This project tracks Zig **master nightly** (see `build.zig.zon`'s `minimum_zig_version`), not a stable release. APIs churn between sessions — re-verify assumptions (`grep` the actual installed std lib under `zig env`'s `std_dir`, or just try compiling) rather than trusting a prior session's notes or training data. See `docs/ZIG_DISCOVERIES.md` and `docs/GEMINI.md` for what's been learned so far, but confirm before relying on anything there if it's been a while since it was written.
+Metanoia is a Bible study app being migrated to **pure Rust**. The migration is tracked in `docs/RUST_MIGRATION.md`, with the task ledger in `rust/migration/tasks.toml` and per-feature parity in `rust/migration/parity.toml`.
 
-## Known repo gotchas
+- `rust/` is the product: a Cargo workspace in volatility tiers (`foundation → data → app → adapters → engines → apps`, plus `tools`). A crate may depend only on the same or lower tiers.
+- Desktop (macOS/Linux/Windows) is `rust/apps/metanoia-desktop` (egui + wgpu, binary `metanoia`). Liquid glass is `rust/apps/metanoia-glass`. Design tokens are in `docs/DESIGN_SYSTEM.md`.
+- Android is `mobile/` (Compose/Material 3 UI) over `rust/apps/metanoia-jni`. Kotlin should only hold UI and platform glue. See `docs/ANDROID_RUST_BRIDGE.md`.
+- TTS and voice cloning is `rust/engines/metanoia-qwen`, a 1:1 pure-Rust port of qwentts.cpp verified against goldens from `rust/tools/qwen-oracle`. Nothing links to C++.
+- **Legacy, being removed:** `src/`, `build.zig*`, `aikit/` (Zig/GTK), `tools/*.py`, `tools/metanoia_server/`, `pyproject.toml`. Don't add features there; port them. Their docs are in `docs/legacy/zig-gtk/`.
 
-- **`.gitignore`'s `models/` pattern must stay anchored (`/models/`), not bare (`models/`).** A bare `models/` matches *any* directory named "models" anywhere in the tree — it silently shadowed `src/models/` (real Zig source) and `mobile/.../models/` (real Kotlin source), not just the intended top-level ML-weights dir. This was fixed once, then recurred in a separate long-lived worktree that had branched before the fix landed — **check for this same class of drift whenever working across multiple parallel worktrees**, since `.gitignore`/CI config/lint config are not automatically kept in sync between them.
-- `data/bible.db` and the wav clips actually referenced by `data/voices.json` are deliberately tracked in git (explicit `.gitignore` exceptions) — the app can't run without them, and they're well under GitHub's size limits (no git-lfs needed). Everything else under `data/` is genuinely unused dev scratch and should stay ignored — see `docs/MAINTENANCE.md` for the full reasoning and the exact file list.
-- `vendor/` (native TTS/LLM build dependencies — a `qwentts.cpp` clone plus ~1.2GB of GGUF model weights) must **never** be committed — it's gitignored on purpose. Built locally per `aikit/README.md`'s instructions.
+## The harness: `mh`
+
+`mh` = **metanoia harness** (`rust/tools/metanoia-harness`). It is the single entry point for agents and humans. From `rust/`: `cargo run -p metanoia-harness -- <cmd>`.
+
+- `mh status`: parity dashboard.
+- `mh test`: all suites.
+- `mh zig`: remaining legacy code.
+- `mh ui <scenario>`: headed scenario replay.
+- `mh app launch|click|type|state|tree|wait-for|screenshot|repl`: drive the running headed app over the control socket.
+
+Prefer driving and verifying the real app through `mh app` over guessing from code. Every interactive widget has a stable accessible label (see `docs/DESIGN_SYSTEM.md` "Layout"). Keep it that way.
+
+## Engineering rules
+
+- **TDD.** Write the test first. Logic belongs in pure crates (`state` reducer, `core`, `db`) with unit tests; UI stays thin and only dispatches `Action`s.
+- **Gate before commit** (lefthook runs it): `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`. Never `LEFTHOOK=0` or `--no-verify`.
+- Workspace lints deny `unsafe_code` (only FFI crates opt in, with a reason) and `unwrap/expect/panic/print` in library code.
+- Parity work must update `rust/migration/parity.toml`, and add or extend a headed scenario in `rust/scenarios/`.
+- Golden-tested engine code: exact equality on integer paths, bounded `max_abs_err` on float paths. Regenerate goldens only with `rust/tools/qwen-oracle`.
+
+## Git safety (non-negotiable)
+
+- **Never push to any remote without being explicitly asked, including from a dispatched subagent.** Every subagent prompt with Bash/git access must say: no commit unless told, no push, no force-push, no `--no-verify`, no history rewriting.
+- Prefer small, well-described commits.
 
 ## Subagent practice
 
-- **Bake verification into the task itself, not as a follow-up.** Ask subagents to run real commands and report real output (exit codes, actual file contents, actual numbers) rather than prose summaries — and independently spot-check anything consequential before repeating it as fact (re-run the build, re-check the diff, re-download and re-run if a claim looks surprising).
-- For anything where correctness genuinely matters and isn't trivially checkable, use dual-blind adversarial QA (two independent reviewers, not shown each other's verdict) rather than trusting a single agent's self-report.
-- This repo has a standalone Zig library, `aikit/` (native AI inference — TTS working via GGML/MLX backends, LLM inference in progress), with its own "no new external native deps" design principle documented in `aikit/README.md`. Read that before adding any new AI/ML capability — the temptation to just FFI-wrap an existing library is real and was explicitly rejected as the default going forward (the existing TTS backends are grandfathered exceptions, not the pattern to repeat).
+- At most 4 workers at a time, each owning disjoint files/crates; the orchestrator scaffolds shared files (workspace `Cargo.toml`, `lib.rs` module lists) before fan-out.
+- Bake verification into the task: real commands, real output (exit codes, numbers). Spot-check anything consequential before repeating it.
+- Use adversarial QA for user-facing work: `mh qa` headed runs plus independent reviewers.
+- Keep `rust/migration/tasks.toml` current: one owner per active task, and no stale workers.
 
-## Where things live
+## Known repo gotchas
 
-- `docs/index.md` is the doc map. `docs/MAINTENANCE.md` has the original-language-caching-bug postmortem, testing strategy, and a quick-wins backlog. `docs/PACKAGING.md` covers macOS/Linux/Android release packaging. `docs/ZIG_DISCOVERIES.md`/`docs/GEMINI.md` are Zig-nightly API notes — check dates/versions before trusting them blindly.
-- Windows support is deprioritized (not removed) — `windows_helper/`, `ci/*msys*`, `.github/workflows/release.yml` are left working but get no new effort. Current focus is macOS/Linux desktop (GTK4/Zig) and the Android (Kotlin) client.
-- Experimental/risky native-rewrite work (the TTS/LLM native-Zig port) happens in an isolated git worktree until proven working, not directly on `master` — see `worktree-tts-native-port` branch history for the pattern.
+- **`.gitignore`'s `models/` pattern must stay anchored (`/models/`).** A bare `models/` shadows real source dirs named `models`.
+- `data/bible.db` and the WAVs referenced by `data/voices.json` are deliberately tracked. Everything else under `data/` is ignored scratch.
+- `vendor/` (qwentts.cpp clone) and model weights (~1.2 GB GGUF) are **never** committed. Models live in `~/Library/Application Support/Metanoia/models/qwen3/` (or `METANOIA_MODEL_DIR`).
+- Script-only dirs under a tier glob (e.g. `rust/tools/qwen-oracle`) must be listed in the workspace `exclude`, or every cargo command breaks.

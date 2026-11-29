@@ -1,0 +1,79 @@
+{
+  "backend": "cpu (GGML_METAL/CUDA/VULKAN/SYCL/BLAS off, not native)",
+  "cases": {
+    "clone_jordan": {
+      "argv": [
+        "(same as plain)",
+        "--ref-wav data/jordan_ref.wav",
+        "--ref-text <voices.json jordan text>"
+      ],
+      "mode": "in-context (ICL) clone"
+    },
+    "plain": {
+      "argv": [
+        "--model",
+        "<talker>",
+        "--codec",
+        "<codec>",
+        "--seed 42",
+        "--temp 0.9",
+        "--top-k 50",
+        "--top-p 1.0",
+        "--rep-pen 1.05",
+        "--sub-temp 0.9",
+        "--sub-top-k 50",
+        "--sub-top-p 1.0",
+        "--max-new 512",
+        "--format wav16",
+        "--lang English",
+        "-o out.wav",
+        "< text.txt"
+      ]
+    }
+  },
+  "description": "Parity goldens from patched qwentts.cpp CPU reference. Regenerate with rust/tools/qwen-oracle/gen_goldens.sh",
+  "dump_patch_sha256": "c0be114b1da575fc775d24c0c42af92c16fbbe4de5588bbe939073f94ebd790b",
+  "files_per_case": [
+    "case.json",
+    "codes.json",
+    "prompt-ids.json",
+    "bpe-text.json",
+    "bpe-ref.json (clone only)",
+    "prompt-ref-ids.json (clone only)",
+    "philox-seed42.json",
+    "tensors.json",
+    "*.bin <=16KiB"
+  ],
+  "format": "wav16",
+  "lang": "English",
+  "models": {
+    "codec": {
+      "file": "qwen-tokenizer-12hz-Q8_0.gguf",
+      "sha256": "1883beeed99348fc35e23dd225e9082f93f6f8c109330a33d935baa8acdbfd94"
+    },
+    "talker": {
+      "file": "qwen-talker-0.6b-base-Q8_0.gguf",
+      "sha256": "d54dbaf10591421fa764ed630d764efa717ae40cd959bd48c66d4eb1af226426"
+    }
+  },
+  "qwentts_commit": "90efdc60d62f7d6c70113994d0be17e820fd8673",
+  "qwentts_pin": "90efdc60",
+  "reference_binary_sha256": "d82e0e38e15fb11cabbef9f1912108abedeb52719423ad81cfdb0e19f901d1ad",
+  "sampling": {
+    "chain": "repetition_penalty -> temperature -> top_k -> top_p -> multinomial (Philox)",
+    "greedy": false,
+    "max_new_frames": 512,
+    "seed": 42,
+    "subtalker": {
+      "temperature": 0.9,
+      "top_k": 50,
+      "top_p": 1.0
+    },
+    "talker": {
+      "repetition_penalty": 1.05,
+      "temperature": 0.9,
+      "top_k": 50,
+      "top_p": 1.0
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{ "name": "tab_reader", "window": [1280, 800], "step_delay_ms": 400,
+  "steps": [
+    { "click": { "label": "Reader" } },
+    { "assert": { "path": "active_tab", "equals": "reader" } },
+    { "dispatch": { "type": "navigate", "passage": { "version": "eng-web", "book": "John", "chapter": 3, "verse": null } } },
+    { "wait_for": { "path": "chapter", "variant": "ready" }, "timeout_ms": 3000 },
+    { "assert": { "path": "chapter.ready.15.text", "contains": "For God so loved" } },
+    { "click": { "label": "Next chapter" } },
+    { "assert": { "path": "passage.chapter", "equals": 4 } },
+    { "click": { "label": "Previous chapter" } },
+    { "assert": { "path": "passage.chapter", "equals": 3 } },
+    { "dispatch": { "type": "select_verse", "number": 16 } },
+    { "assert": { "path": "selection.0", "equals": 16 } },
+    { "screenshot": "reader_john3" }
+  ] }

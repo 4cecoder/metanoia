@@ -1,0 +1,699 @@
+//! Talker LM forward pass, after qwentts.cpp `src/talker-weights.h`,
+//! `src/talker-forward.h` and the prompt assembly in `src/prompt-builder.h`.
+//!
+//! Per layer (pre-norm): RMSNorm, Q/K/V projections, per-head QK-RMSNorm, M-RoPE,
+//! KV cache write, causal GQA attention, o_proj, residual, RMSNorm, SwiGLU MLP,
+//! residual. After the stack: final RMSNorm and the codec head (logits over the
+//! codec vocab). Weights stay Q8_0 under `QMatMul`; everything computes in F32.
+
+use candle_core::{Device, Tensor};
+
+use crate::config::TalkerConfig;
+use crate::gguf::GgufFile;
+use crate::kv_cache::KvCache;
+use crate::nn::{
+    dot_f32_ggml, ggml_expf, host_f32, load_dense, load_linear, quantize_rows_q8_0,
+    rms_norm_with_gain, swiglu, value_sum_ggml_head, Linear,
+};
+use crate::prompt::{codec_left, codec_prefill, inner_text_ids, CodecSlot, CodecSpecials};
+use crate::rope::{MRope, Position};
+use crate::{Error, Result};
+
+/// Text-side special token ids (`qwen3-tts.text.*` in the talker GGUF).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextSpecials {
+    pub tts_pad_id: u32,
+    pub tts_bos_id: u32,
+    pub tts_eos_id: u32,
+}
+
+impl TextSpecials {
+    pub fn from_gguf(gguf: &GgufFile) -> Result<Self> {
+        Ok(Self {
+            tts_pad_id: gguf.get_u32("qwen3-tts.text.tts_pad_id")?,
+            tts_bos_id: gguf.get_u32("qwen3-tts.text.tts_bos_id")?,
+            tts_eos_id: gguf.get_u32("qwen3-tts.text.tts_eos_id")?,
+        })
+    }
+}
+
+/// Codec control ids (`qwen3-tts.codec.*` in the talker GGUF).
+pub fn codec_specials_from_gguf(gguf: &GgufFile) -> Result<CodecSpecials> {
+    Ok(CodecSpecials {
+        pad_id: gguf.get_u32("qwen3-tts.codec.pad_id")?,
+        bos_id: gguf.get_u32("qwen3-tts.codec.bos_id")?,
+        eos_id: gguf.get_u32("qwen3-tts.codec.eos_id")?,
+        think_id: gguf.get_u32("qwen3-tts.codec.think_id")?,
+        nothink_id: gguf.get_u32("qwen3-tts.codec.nothink_id")?,
+        think_bos_id: gguf.get_u32("qwen3-tts.codec.think_bos_id")?,
+        think_eos_id: gguf.get_u32("qwen3-tts.codec.think_eos_id")?,
+    })
+}
+
+/// Codec language id for `name` (case-insensitive). `auto` maps to `None`,
+/// matching the prompt builder: the prefill then has no language slot.
+pub fn language_id(gguf: &GgufFile, name: &str) -> Result<Option<u32>> {
+    let lc = name.to_ascii_lowercase();
+    if lc == "auto" {
+        return Ok(None);
+    }
+    let names = gguf.get_string_array("qwen3-tts.codec.language_names")?;
+    let ids = gguf.get_u32_array("qwen3-tts.codec.language_ids")?;
+    if names.len() != ids.len() {
+        return Err(Error::Config("language arrays differ in length".into()));
+    }
+    names
+        .iter()
+        .position(|n| *n == lc)
+        .map(|i| Some(ids[i]))
+        .ok_or_else(|| Error::Config(format!("unknown language '{name}'")))
+}
+
+/// Per-layer weights (`talker.blk.{l}.*`).
+#[derive(Debug)]
+pub struct TalkerLayer {
+    input_norm: Vec<f32>,
+    post_attn_norm: Vec<f32>,
+    q: Linear,
+    k: Linear,
+    v: Linear,
+    o: Linear,
+    q_norm: Vec<f32>,
+    k_norm: Vec<f32>,
+    gate: Linear,
+    up: Linear,
+    down: Linear,
+}
+
+/// All talker weights (`talker.*` tensor names, as in talker-weights.h).
+#[derive(Debug)]
+pub struct TalkerWeights {
+    cfg: TalkerConfig,
+    codec_embedding: Tensor,
+    text_embedding: Tensor,
+    text_fc1: Linear,
+    text_fc2: Linear,
+    codec_head: Linear,
+    norm: Vec<f32>,
+    /// Acoustic codec tables `code_pred.codec_embd.{g}` for code groups 1..K
+    /// (index `g - 1`). Used for decode inputs and reference-code sums.
+    acoustic_embedding: Vec<Tensor>,
+    layers: Vec<TalkerLayer>,
+}
+
+impl TalkerWeights {
+    pub fn load(gguf: &GgufFile, cfg: &TalkerConfig, device: &Device) -> Result<Self> {
+        if cfg.num_hidden_layers == 0 || cfg.num_attention_heads % cfg.num_key_value_heads != 0 {
+            return Err(Error::Config("invalid talker head layout".into()));
+        }
+        let codec_embedding = load_dense(gguf, "talker.codec_embd.weight", device)?;
+        let text_embedding = load_dense(gguf, "talker.text_embd.weight", device)?;
+        let text_fc1 = load_linear(
+            gguf,
+            "talker.text_proj.fc1.weight",
+            Some("talker.text_proj.fc1.bias"),
+            device,
+        )?;
+        let text_fc2 = load_linear(
+            gguf,
+            "talker.text_proj.fc2.weight",
+            Some("talker.text_proj.fc2.bias"),
+            device,
+        )?;
+        let codec_head = load_linear(gguf, "talker.codec_head.weight", None, device)?;
+        let norm = host_f32(&load_dense(gguf, "talker.output_norm.weight", device)?)?;
+        let mut acoustic_embedding = Vec::new();
+        for g in 0..cfg.num_code_groups.saturating_sub(1) {
+            acoustic_embedding.push(load_dense(
+                gguf,
+                &format!("code_pred.codec_embd.{g}.weight"),
+                device,
+            )?);
+        }
+        let mut layers = Vec::with_capacity(cfg.num_hidden_layers as usize);
+        for l in 0..cfg.num_hidden_layers {
+            let p = |s: &str| format!("talker.blk.{l}.{s}");
+            layers.push(TalkerLayer {
+                input_norm: host_f32(&load_dense(gguf, &p("attn_norm.weight"), device)?)?,
+                post_attn_norm: host_f32(&load_dense(gguf, &p("ffn_norm.weight"), device)?)?,
+                q: load_linear(gguf, &p("attn_q.weight"), None, device)?,
+                k: load_linear(gguf, &p("attn_k.weight"), None, device)?,
+                v: load_linear(gguf, &p("attn_v.weight"), None, device)?,
+                o: load_linear(gguf, &p("attn_output.weight"), None, device)?,
+                q_norm: host_f32(&load_dense(gguf, &p("attn_q_norm.weight"), device)?)?,
+                k_norm: host_f32(&load_dense(gguf, &p("attn_k_norm.weight"), device)?)?,
+                gate: load_linear(gguf, &p("ffn_gate.weight"), None, device)?,
+                up: load_linear(gguf, &p("ffn_up.weight"), None, device)?,
+                down: load_linear(gguf, &p("ffn_down.weight"), None, device)?,
+            });
+        }
+        Ok(Self {
+            cfg: cfg.clone(),
+            codec_embedding,
+            text_embedding,
+            text_fc1,
+            text_fc2,
+            codec_head,
+            norm,
+            acoustic_embedding,
+            layers,
+        })
+    }
+
+    pub fn config(&self) -> &TalkerConfig {
+        &self.cfg
+    }
+}
+
+/// Output of the codec-side prefill assembly (`prompt-builder.h`, plain layout).
+#[derive(Debug)]
+pub struct PrefillEmbeds {
+    /// `[T_ctx, hidden]` input embeddings for the talker prefill.
+    pub input_embed: Tensor,
+    /// `[1, hidden]` projected tts_pad, the overlay used once text runs out.
+    pub tts_pad_embed: Tensor,
+    /// `[T_trailing, hidden]` text overlay, row `t` added to the decode input after frame `t`
+    /// (`tts_pad` in non-ICL mode, a single row). Past the last row `tts_pad_embed` is used.
+    pub trailing_text_hidden: Tensor,
+}
+
+/// Reference clone input for the ICL prefill (`prompt-builder.h`, `icl` branch).
+#[derive(Debug, Clone, Copy)]
+pub struct IclReference<'a> {
+    /// Chat-wrapped reference ids (`prompt::ref_prompt_ids`).
+    pub wrapped_ids: &'a [u32],
+    /// Reference codes, `[num_code_groups, frames]` group-major (`ref-codes` golden layout).
+    pub codes: &'a [u32],
+    /// Number of reference frames.
+    pub frames: usize,
+    /// Speaker x-vector `[hidden]` that replaces the codec row of the speaker slot.
+    pub speaker: &'a [f32],
+}
+
+/// Result of one forward: `(hidden, logits)`.
+/// `hidden` is `[T, hidden]` after the final norm; `logits` is `[vocab]` for the last row.
+pub type ForwardOutput = (Tensor, Tensor);
+
+#[derive(Debug)]
+pub struct Talker {
+    weights: TalkerWeights,
+    rope: MRope,
+}
+
+impl Talker {
+    pub fn new(weights: TalkerWeights) -> Result<Self> {
+        let cfg = &weights.cfg;
+        let rope = MRope::new(
+            cfg.head_dim as usize,
+            cfg.rope_theta,
+            cfg.mrope_section,
+            cfg.mrope_interleaved,
+        )?;
+        Ok(Self { weights, rope })
+    }
+
+    pub fn config(&self) -> &TalkerConfig {
+        &self.weights.cfg
+    }
+
+    /// Projects text ids through the text table and the 2-layer MLP
+    /// (`fc1` -> SiLU -> `fc2`), giving `[n, hidden]`.
+    pub fn project_text(&self, ids: &[u32]) -> Result<Tensor> {
+        let w = &self.weights;
+        let device = w.text_embedding.device();
+        let idx = Tensor::from_vec(ids.to_vec(), ids.len(), device)?;
+        let emb = w.text_embedding.index_select(&idx, 0)?;
+        let h = w.text_fc1.forward(&emb)?;
+        let h = crate::nn::silu(&h)?;
+        w.text_fc2.forward(&h)
+    }
+
+    /// Codec-table embeddings for `ids`, giving `[n, hidden]`.
+    pub fn codec_embed(&self, ids: &[u32]) -> Result<Tensor> {
+        let w = &self.weights;
+        let idx = Tensor::from_vec(ids.to_vec(), ids.len(), w.codec_embedding.device())?;
+        Ok(w.codec_embedding.index_select(&idx, 0)?)
+    }
+
+    /// Acoustic-group table `group` (0-based: code group `group + 1`) for `ids`, `[n, hidden]`.
+    pub fn acoustic_embed(&self, group: usize, ids: &[u32]) -> Result<Tensor> {
+        let table = self
+            .weights
+            .acoustic_embedding
+            .get(group)
+            .ok_or_else(|| Error::Config(format!("no acoustic codec table {group}")))?;
+        let idx = Tensor::from_vec(ids.to_vec(), ids.len(), table.device())?;
+        Ok(table.index_select(&idx, 0)?)
+    }
+
+    /// ICL clone prefill (`prompt-builder.h`, `icl` branch, no instruct).
+    ///
+    /// Layout: role text (3) | codec prefill + speaker slot + codec_pad, text stream
+    /// tts_pad..tts_bos (n+1) | aligned block of `1 + frames` rows. The block's text
+    /// stream is `ref_body ++ utt_body ++ tts_eos`; its codec stream is codec_bos followed
+    /// by the 16-group sum of each reference frame. Text rows past the codec length become
+    /// `trailing_text_hidden`; a shorter text stream is padded with tts_pad.
+    pub fn build_icl_prefill(
+        &self,
+        prompt_ids: &[u32],
+        reference: &IclReference,
+        language: Option<u32>,
+        codec: &CodecSpecials,
+        text: &TextSpecials,
+    ) -> Result<PrefillEmbeds> {
+        let hidden = self.weights.cfg.hidden_size as usize;
+        let groups = self.weights.cfg.num_code_groups as usize;
+        if prompt_ids.len() <= 8 || reference.wrapped_ids.len() <= 8 {
+            return Err(Error::Config("ICL prompt too short".into()));
+        }
+        if reference.frames == 0 || reference.codes.len() != groups * reference.frames {
+            return Err(Error::Config(
+                "ICL reference codes have the wrong shape".into(),
+            ));
+        }
+        if reference.speaker.len() != hidden {
+            return Err(Error::Config(
+                "speaker embedding has the wrong length".into(),
+            ));
+        }
+        let utt = inner_text_ids(prompt_ids);
+        let rf = inner_text_ids(reference.wrapped_ids);
+        let frames = reference.frames;
+
+        let special = self.project_text(&[text.tts_bos_id, text.tts_eos_id, text.tts_pad_id])?;
+        let (bos, eos, pad) = (
+            special.narrow(0, 0, 1)?,
+            special.narrow(0, 1, 1)?,
+            special.narrow(0, 2, 1)?,
+        );
+        let device = pad.device().clone();
+        let codec_bos = self.codec_embed(&[codec.bos_id])?;
+
+        // Codec prefix: prefill slots, speaker row, codec_pad. Text: tts_pad.., tts_bos last.
+        let slots = codec_left(
+            &codec_prefill(codec, language, Some(CodecSlot::RefSpeaker)),
+            codec,
+        );
+        let n_left = slots.len();
+        let mut rows = Vec::with_capacity(n_left);
+        for slot in &slots {
+            rows.push(match slot {
+                CodecSlot::Token(id) => self.codec_embed(&[*id])?,
+                CodecSlot::RefSpeaker => {
+                    Tensor::from_slice(reference.speaker, (1, hidden), &device)?
+                }
+            });
+        }
+        let text_left = Tensor::cat(&[pad.repeat((n_left - 1, 1))?, bos.clone()], 0)?;
+        let left = (Tensor::cat(&rows, 0)? + text_left)?;
+        let role = self.project_text(&prompt_ids[0..3])?;
+
+        // Codec stream: codec_bos, then the 16-group sum for each reference frame.
+        let mut sum: Option<Tensor> = None;
+        for g in 0..groups {
+            let ids = &reference.codes[g * frames..(g + 1) * frames];
+            let part = if g == 0 {
+                self.codec_embed(ids)?
+            } else {
+                self.acoustic_embed(g - 1, ids)?
+            };
+            sum = Some(match sum {
+                None => part,
+                Some(s) => (s + part)?,
+            });
+        }
+        let codec_stream = match sum {
+            Some(s) => Tensor::cat(&[codec_bos, s], 0)?,
+            None => return Err(Error::Config("no code groups".into())),
+        };
+
+        // Text stream: projected `ref_body ++ utt_body`, then tts_eos.
+        let mut text_ids = rf.to_vec();
+        text_ids.extend_from_slice(utt);
+        let text_lens = text_ids.len() + 1;
+        let text_stream = Tensor::cat(&[self.project_text(&text_ids)?, eos], 0)?;
+        let t_icl = frames + 1;
+        let (aligned, trailing) = if text_lens >= t_icl {
+            let aligned = text_stream.narrow(0, 0, t_icl)?;
+            let trailing = if text_lens > t_icl {
+                text_stream.narrow(0, t_icl, text_lens - t_icl)?
+            } else {
+                pad.clone()
+            };
+            (aligned, trailing)
+        } else {
+            let aligned = Tensor::cat(&[text_stream, pad.repeat((t_icl - text_lens, 1))?], 0)?;
+            (aligned, pad.clone())
+        };
+        let block = (aligned + codec_stream)?;
+
+        let input_embed = Tensor::cat(&[role, left, block], 0)?;
+        Ok(PrefillEmbeds {
+            input_embed,
+            tts_pad_embed: pad,
+            trailing_text_hidden: trailing,
+        })
+    }
+
+    /// Input embeddings for the plain (no reference voice, no speaker) prefill.
+    /// `prompt_ids` is the chat-wrapped text (`prompt::text_prompt_ids`), whose
+    /// first 3 and last 5 ids are role and wrapper tokens.
+    ///
+    /// Layout, as in prompt-builder.h:
+    /// role text (3) | codec prefill with tts_pad..tts_bos text (n+1) |
+    /// utterance text + codec_pad (N) | tts_eos + codec_pad | tts_pad + codec_bos.
+    pub fn build_prefill(
+        &self,
+        prompt_ids: &[u32],
+        language: Option<u32>,
+        codec: &CodecSpecials,
+        text: &TextSpecials,
+    ) -> Result<PrefillEmbeds> {
+        let n = prompt_ids.len();
+        if n <= 8 {
+            return Err(Error::Config(format!("prompt too short ({n} ids)")));
+        }
+        let n_text = n - 8;
+        let hidden = self.weights.cfg.hidden_size as usize;
+
+        let special = self.project_text(&[text.tts_bos_id, text.tts_eos_id, text.tts_pad_id])?;
+        let (bos, eos, pad) = (
+            special.narrow(0, 0, 1)?,
+            special.narrow(0, 1, 1)?,
+            special.narrow(0, 2, 1)?,
+        );
+        let codec_pad = self.codec_embed(&[codec.pad_id])?;
+        let codec_bos = self.codec_embed(&[codec.bos_id])?;
+
+        let slots = codec_left(&codec_prefill(codec, language, None), codec);
+        let mut ids = Vec::with_capacity(slots.len());
+        for slot in &slots {
+            match slot {
+                CodecSlot::Token(id) => ids.push(*id),
+                CodecSlot::RefSpeaker => {
+                    return Err(Error::Config("plain prefill has no speaker slot".into()))
+                }
+            }
+        }
+        let n_left = ids.len();
+        // Text stream over the codec-left rows: tts_pad for all but the last, tts_bos last.
+        let text_left = Tensor::cat(&[pad.repeat((n_left - 1, 1))?, bos.clone()], 0)?;
+        let left = (self.codec_embed(&ids)? + text_left)?;
+
+        let role = self.project_text(&prompt_ids[0..3])?;
+        let body = (self.project_text(&prompt_ids[3..3 + n_text])?
+            + codec_pad.broadcast_as((n_text, hidden))?)?;
+        let eos_row = (eos + &codec_pad)?;
+        let final_row = (pad.clone() + &codec_bos)?;
+
+        let input_embed = Tensor::cat(&[role, left, body, eos_row, final_row], 0)?;
+        Ok(PrefillEmbeds {
+            input_embed,
+            tts_pad_embed: pad.clone(),
+            trailing_text_hidden: pad,
+        })
+    }
+
+    /// Prefill: resets `cache` and runs all `embeds` rows at positions `0..T`.
+    pub fn prefill(&mut self, embeds: &Tensor, cache: &mut KvCache) -> Result<ForwardOutput> {
+        cache.reset();
+        let t = embeds.dim(0)?;
+        let positions: Vec<Position> = (0..t as u32).map(|p| [p, p, p]).collect();
+        self.forward(embeds, &positions, cache)
+    }
+
+    /// One decode step on `embed` (`[1, hidden]`) at the cache's current length.
+    pub fn decode_step(&mut self, embed: &Tensor, cache: &mut KvCache) -> Result<ForwardOutput> {
+        let p = cache.len() as u32;
+        self.forward(embed, &[[p, p, p]], cache)
+    }
+
+    /// Forward over `input` `[T, hidden]` with one position per row, appending
+    /// `T` positions to `cache` (which must hold exactly the preceding context).
+    pub fn forward(
+        &mut self,
+        input: &Tensor,
+        positions: &[Position],
+        cache: &mut KvCache,
+    ) -> Result<ForwardOutput> {
+        let (out, _) = self.forward_traced(input, positions, cache, &[])?;
+        Ok(out)
+    }
+
+    /// Like [`Talker::forward`], also returning the hidden state after each layer
+    /// listed in `taps` (`[T, hidden]` each, in the order given).
+    pub fn forward_traced(
+        &mut self,
+        input: &Tensor,
+        positions: &[Position],
+        cache: &mut KvCache,
+        taps: &[usize],
+    ) -> Result<(ForwardOutput, Vec<Tensor>)> {
+        self.forward_inner(input, positions, cache, taps, None)
+    }
+
+    /// Like [`Talker::forward`], also returning every intra-layer stage tensor in the
+    /// oracle's tap order ([`STAGES_PER_LAYER`] per layer; see `layer_forward`). Debug only.
+    pub fn forward_staged(
+        &mut self,
+        input: &Tensor,
+        positions: &[Position],
+        cache: &mut KvCache,
+    ) -> Result<(ForwardOutput, Vec<Vec<f32>>)> {
+        let mut stages = Vec::new();
+        let (out, _) = self.forward_inner(input, positions, cache, &[], Some(&mut stages))?;
+        Ok((out, stages))
+    }
+
+    fn forward_inner(
+        &mut self,
+        input: &Tensor,
+        positions: &[Position],
+        cache: &mut KvCache,
+        taps: &[usize],
+        mut stages: Option<&mut Vec<Vec<f32>>>,
+    ) -> Result<(ForwardOutput, Vec<Tensor>)> {
+        let cfg = &self.weights.cfg;
+        let t = input.dim(0)?;
+        if t != positions.len() || t == 0 {
+            return Err(Error::Config(format!(
+                "forward got {} positions for {t} rows",
+                positions.len()
+            )));
+        }
+        let start = cache.len();
+        if cache.n_layers() != self.weights.layers.len() {
+            return Err(Error::Config("kv cache layer count mismatch".into()));
+        }
+        let mut x = input.clone();
+        let mut tapped = Vec::with_capacity(taps.len());
+        for (l, layer) in self.weights.layers.iter().enumerate() {
+            x = layer_forward(
+                layer,
+                &x,
+                positions,
+                &self.rope,
+                cfg,
+                cache,
+                l,
+                start,
+                stages.as_deref_mut(),
+            )?;
+            if taps.contains(&l) {
+                tapped.push(x.clone());
+            }
+        }
+        cache.advance(t)?;
+        let h = rms_norm_with_gain(&x, &self.weights.norm, cfg.rms_norm_eps)?;
+        let last = h.narrow(0, t - 1, 1)?;
+        let logits = self.weights.codec_head.forward(&last)?.squeeze(0)?;
+        Ok(((h, logits), tapped))
+    }
+}
+
+/// Intra-layer stage taps per layer, in the oracle's order (`talker-forward.h` `TK_TAP`):
+/// attn_norm, q_proj, k_proj, v_proj, q_norm, k_norm, q_rope, k_rope, scores, probs, attn
+/// (before o_proj), o_proj, x_attn, ffn_norm, gate, up, silu*up, down, x_out.
+pub const STAGES_PER_LAYER: usize = 19;
+
+fn push_stage(stages: &mut Option<&mut Vec<Vec<f32>>>, t: &Tensor) -> Result<()> {
+    if let Some(s) = stages.as_deref_mut() {
+        s.push(host_f32(t)?);
+    }
+    Ok(())
+}
+
+/// One decoder layer. `start` is the cache length before this forward.
+#[allow(clippy::too_many_arguments)]
+fn layer_forward(
+    layer: &TalkerLayer,
+    x: &Tensor,
+    positions: &[Position],
+    rope: &MRope,
+    cfg: &TalkerConfig,
+    cache: &KvCache,
+    l: usize,
+    start: usize,
+    mut stages: Option<&mut Vec<Vec<f32>>>,
+) -> Result<Tensor> {
+    let t = x.dim(0)?;
+    let (nq, nkv, hd) = (
+        cfg.num_attention_heads as usize,
+        cfg.num_key_value_heads as usize,
+        cfg.head_dim as usize,
+    );
+    let eps = cfg.rms_norm_eps;
+
+    let h = rms_norm_with_gain(x, &layer.input_norm, eps)?;
+    push_stage(&mut stages, &h)?;
+    let (q, k, v) = if layer.q.is_cpu_q8() && layer.k.is_cpu_q8() && layer.v.is_cpu_q8() {
+        let hv = host_f32(&h)?;
+        let hq = quantize_rows_q8_0(&hv, layer.input_norm.len())?;
+        (
+            layer.q.forward_q8(&hq, &h)?,
+            layer.k.forward_q8(&hq, &h)?,
+            layer.v.forward_q8(&hq, &h)?,
+        )
+    } else {
+        (
+            layer.q.forward(&h)?,
+            layer.k.forward(&h)?,
+            layer.v.forward(&h)?,
+        )
+    };
+    push_stage(&mut stages, &q)?;
+    push_stage(&mut stages, &k)?;
+    push_stage(&mut stages, &v)?;
+    let q = q.reshape((t, nq, hd))?;
+    let k = k.reshape((t, nkv, hd))?;
+    let v = v.reshape((t, nkv, hd))?;
+    let q = rms_norm_with_gain(&q, &layer.q_norm, eps)?;
+    let k = rms_norm_with_gain(&k, &layer.k_norm, eps)?;
+    push_stage(&mut stages, &q)?;
+    push_stage(&mut stages, &k)?;
+    let q = rope.apply(&q, positions)?;
+    let k = rope.apply(&k, positions)?;
+    push_stage(&mut stages, &q)?;
+    push_stage(&mut stages, &k)?;
+
+    // Cache layout is [heads, T, hd].
+    let k_c = k.transpose(0, 1)?.contiguous()?;
+    let v_c = v.transpose(0, 1)?.contiguous()?;
+    cache.write(l, &k_c, &v_c)?;
+    let total = start + t;
+    let (k_all, v_all) = cache.view(l, total)?;
+
+    let attn = attention(
+        &q.transpose(0, 1)?.contiguous()?,
+        &k_all,
+        &v_all,
+        nq / nkv,
+        start,
+        stages.as_deref_mut(),
+    )?;
+    let attn = attn.transpose(0, 1)?.contiguous()?.reshape((t, nq * hd))?;
+    push_stage(&mut stages, &attn)?;
+    let o = layer.o.forward(&attn)?;
+    push_stage(&mut stages, &o)?;
+    let x = (x + o)?;
+    push_stage(&mut stages, &x)?;
+
+    let h2 = rms_norm_with_gain(&x, &layer.post_attn_norm, eps)?;
+    push_stage(&mut stages, &h2)?;
+    let (gate, up) = if layer.gate.is_cpu_q8() && layer.up.is_cpu_q8() {
+        let h2v = host_f32(&h2)?;
+        let h2q = quantize_rows_q8_0(&h2v, layer.post_attn_norm.len())?;
+        (
+            layer.gate.forward_q8(&h2q, &h2)?,
+            layer.up.forward_q8(&h2q, &h2)?,
+        )
+    } else {
+        (layer.gate.forward(&h2)?, layer.up.forward(&h2)?)
+    };
+    push_stage(&mut stages, &gate)?;
+    push_stage(&mut stages, &up)?;
+    let mlp = swiglu(&gate, &up)?;
+    push_stage(&mut stages, &mlp)?;
+    let down = layer.down.forward(&mlp)?;
+    push_stage(&mut stages, &down)?;
+    let out = (x + down)?;
+    push_stage(&mut stages, &out)?;
+    Ok(out)
+}
+
+/// Causal GQA attention in the arithmetic order of the oracle's F32 chain
+/// (`talker_attn_f32`, ggml CPU kernels on arm64):
+/// - QK^T: `ggml_vec_dot_f32` over `head_dim`, then `scores * (1/sqrt(hd))`.
+/// - softmax (`ggml_compute_forward_soft_max_f32`): max over the row, `ggml_v_expf`
+///   of `s - max`, sums of exp in chunks of four (`vaddvq`) accumulated in f64, then
+///   every probability times `(f32)(1/sum)`. Keys past the causal limit are `-inf`
+///   (exp 0), so the padded window adds nothing and only the chunk grid matters.
+/// - softmax * V: `mul_mat(vt, probs)` over the padded window is `ggml_vec_dot_f32` (four
+///   4-lane accumulators per 16 keys, `x0+=x2; x1+=x3; x0+=x1`, pairwise horizontal add), see
+///   [`value_sum_ggml`]. Masked keys have probability 0, so the pad length does not matter.
+///
+/// `q` is `[nq, T, hd]`, `k`/`v` are `[nkv, S, hd]` with `S = start + T`. Query row
+/// `i` may see keys `0..=start+i`. Query head `h` reads kv head `h / group`.
+fn attention(
+    q: &Tensor,
+    k: &Tensor,
+    v: &Tensor,
+    group: usize,
+    start: usize,
+    stages: Option<&mut Vec<Vec<f32>>>,
+) -> Result<Tensor> {
+    let (nq, t, hd) = q.dims3()?;
+    let (_nkv, s, _) = k.dims3()?;
+    let qv = host_f32(q)?;
+    let kv = host_f32(k)?;
+    let vv = host_f32(v)?;
+    let scale = 1.0f32 / (hd as f32).sqrt();
+    let mut out = vec![0f32; nq * t * hd];
+    let tap = stages.is_some();
+    let mut raw_scores = vec![0f32; if tap { nq * t * s } else { 0 }];
+    let mut probs = vec![0f32; if tap { nq * t * s } else { 0 }];
+    for h in 0..nq {
+        let kvh = h / group;
+        for i in 0..t {
+            let allowed = start + i + 1;
+            let qrow = &qv[(h * t + i) * hd..(h * t + i + 1) * hd];
+            let dots: Vec<f32> = (0..allowed)
+                .map(|key| {
+                    let krow = &kv[(kvh * s + key) * hd..(kvh * s + key + 1) * hd];
+                    dot_f32_ggml(qrow, krow)
+                })
+                .collect();
+            if tap {
+                let o = (h * t + i) * s;
+                raw_scores[o..o + allowed].copy_from_slice(&dots);
+            }
+            let mut p: Vec<f32> = dots.iter().map(|d| d * scale).collect();
+            let max = p.iter().fold(f32::NEG_INFINITY, |m, &x| m.max(x));
+            for x in p.iter_mut() {
+                *x = ggml_expf(*x - max);
+            }
+            let at = |idx: usize| if idx < allowed { p[idx] } else { 0.0 };
+            let mut sum = 0f64;
+            for c in (0..allowed).step_by(4) {
+                let chunk = (at(c) + at(c + 1)) + (at(c + 2) + at(c + 3));
+                sum += f64::from(chunk);
+            }
+            let inv = (1.0f64 / sum) as f32;
+            for x in p.iter_mut() {
+                *x *= inv;
+            }
+            if tap {
+                let o = (h * t + i) * s;
+                probs[o..o + allowed].copy_from_slice(&p);
+            }
+            let dst = &mut out[(h * t + i) * hd..(h * t + i + 1) * hd];
+            let v_head = &vv[kvh * s * hd..(kvh + 1) * s * hd];
+            value_sum_ggml_head(&p, v_head, hd, dst);
+        }
+    }
+    if let Some(st) = stages {
+        st.push(raw_scores);
+        st.push(probs);
+    }
+    Ok(Tensor::from_vec(out, (nq, t, hd), q.device())?)
+}

@@ -1,0 +1,11 @@
+{ "name": "tab_stats", "window": [1280, 800], "step_delay_ms": 400,
+  "steps": [
+    { "click": { "label": "Stats" } },
+    { "assert": { "path": "active_tab", "equals": "stats" } },
+    { "dispatch": { "type": "navigate", "passage": { "version": "eng-web", "book": "John", "chapter": 3, "verse": null } } },
+    { "wait_for": { "path": "chapter", "variant": "ready" }, "timeout_ms": 3000 },
+    { "dispatch": { "type": "next_chapter" } },
+    { "assert": { "path": "passage.chapter", "equals": 4 } },
+    { "wait_for": { "path": "stats", "variant": "ready" }, "timeout_ms": 3000 },
+    { "screenshot": "stats_after_read" }
+  ] }

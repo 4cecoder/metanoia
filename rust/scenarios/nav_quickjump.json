@@ -1,0 +1,19 @@
+{ "name": "nav_quickjump", "window": [1280, 800], "step_delay_ms": 400,
+  "steps": [
+    { "type": { "label": "Go to", "text": "Psal" } },
+    { "click": { "label": "Go to Psalms" } },
+    { "assert": { "path": "passage.book", "equals": "Psalms" } },
+    { "assert": { "path": "passage.chapter", "equals": 1 } },
+    { "type": { "label": "Go to", "text": "Jn 3:16" } },
+    { "click": { "label": "Go to John" } },
+    { "wait_for": { "path": "chapter", "variant": "ready" }, "timeout_ms": 5000 },
+    { "assert": { "path": "passage.book", "equals": "John" } },
+    { "assert": { "path": "passage.chapter", "equals": 3 } },
+    { "assert": { "path": "selection.0", "equals": 16 } },
+    { "type": { "label": "Go to", "text": "Ps 23 (Heb)" } },
+    { "click": { "label": "Go to Psalms" } },
+    { "wait_for": { "path": "chapter", "variant": "ready" }, "timeout_ms": 5000 },
+    { "assert": { "path": "passage.book", "equals": "Psalms" } },
+    { "assert": { "path": "passage.chapter", "equals": 22 } },
+    { "screenshot": "nav_quickjump_ps22" }
+  ] }

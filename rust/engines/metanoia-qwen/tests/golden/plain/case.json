@@ -1,0 +1,28 @@
+{
+ "case": "plain",
+ "codes_codebooks": 16,
+ "codes_frames": 34,
+ "output_audio_f32": {
+  "first8": [
+   1.472801341151353e-05,
+   1.6337338820449077e-05,
+   1.4370385542861186e-05,
+   1.8065873518935405e-05,
+   1.586050166224595e-05,
+   1.5979710951796733e-05,
+   1.651615275477525e-05,
+   1.574129237269517e-05
+  ],
+  "l2": 12.35735778538944,
+  "numel": 65280,
+  "sha256_bin": "88d0737793fb5f2fb11a637cb02a246c04977c540d56998bc2a8097ed205de8d"
+ },
+ "text": "In the beginning God created the heavens and the earth.",
+ "wav": {
+  "channels": 1,
+  "sample_rate": 24000,
+  "sample_width_bytes": 2,
+  "samples": 65280,
+  "sha256": "1f8e7874d3649c4d093e10a667c6c3ddfb9edafbf85f58e994ac1767c79281bb"
+ }
+}

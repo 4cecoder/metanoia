@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Metanoia icon: white Greek capital delta with a crossbar cut-out on a blue rounded tile.
+       Vector redraw of the original tools/gen_icon.py icon (founder's pick, 2026-11-29). -->
+  <rect x="0" y="0" width="1024" height="1024" rx="184" fill="#1a6cf5"/>
+  <path d="M512 178 L824 778 H200 Z" fill="#ffffff" stroke="#ffffff" stroke-width="8" stroke-linejoin="round"/>
+  <rect x="332" y="614" width="360" height="36" rx="6" fill="#1a6cf5"/>
+</svg>

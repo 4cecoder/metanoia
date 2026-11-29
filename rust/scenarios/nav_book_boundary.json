@@ -1,0 +1,19 @@
+{ "name": "nav_book_boundary", "window": [1280, 800], "step_delay_ms": 400,
+  "steps": [
+    { "dispatch": { "type": "navigate", "passage": { "version": "eng-web", "book": "Malachi", "chapter": 4, "verse": null } } },
+    { "wait_for": { "path": "chapter", "variant": "ready" }, "timeout_ms": 5000 },
+    { "assert": { "path": "passage.book", "equals": "Malachi" } },
+    { "assert": { "path": "passage.chapter", "equals": 4 } },
+    { "dispatch": { "type": "next_chapter" } },
+    { "assert": { "path": "passage.book", "equals": "Isaiah" } },
+    { "assert": { "path": "passage.chapter", "equals": 1 } },
+    { "dispatch": { "type": "navigate", "passage": { "version": "eng-web", "book": "Odes", "chapter": 14, "verse": null } } },
+    { "dispatch": { "type": "next_chapter" } },
+    { "wait_for": { "path": "chapter", "variant": "ready" }, "timeout_ms": 5000 },
+    { "assert": { "path": "passage.book", "equals": "Matthew" } },
+    { "assert": { "path": "passage.chapter", "equals": 1 } },
+    { "dispatch": { "type": "prev_chapter" } },
+    { "assert": { "path": "passage.book", "equals": "Odes" } },
+    { "assert": { "path": "passage.chapter", "equals": 14 } },
+    { "screenshot": "nav_book_boundary_odes_14" }
+  ] }

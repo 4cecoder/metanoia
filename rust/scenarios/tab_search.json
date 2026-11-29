@@ -1,0 +1,12 @@
+{ "name": "tab_search", "window": [1280, 800], "step_delay_ms": 400,
+  "steps": [
+    { "click": { "label": "Search" } },
+    { "assert": { "path": "active_tab", "equals": "search" } },
+    { "type": { "label": "Search scripture", "text": "love" } },
+    { "assert": { "path": "search_query", "equals": "love" } },
+    { "dispatch": { "type": "submit_search" } },
+    { "wait_for": { "path": "search", "variant": "ready" }, "timeout_ms": 5000 },
+    { "assert": { "path": "search.ready.0.text", "contains": "love" } },
+    { "dispatch": { "type": "set_search_query", "query": "" } },
+    { "screenshot": "search_love" }
+  ] }

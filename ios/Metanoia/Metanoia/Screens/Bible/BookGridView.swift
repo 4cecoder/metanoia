@@ -11,7 +11,7 @@ struct BookGridView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: MetanoiaTheme.Spacing.xl) {
-                ForEach(BibleSection.allCases) { section in
+                ForEach(BookSection.allCases, id: \.self) { section in
                     let books = BibleBook.books(for: section)
                     if !books.isEmpty {
                         sectionView(section: section, books: books)
@@ -22,9 +22,9 @@ struct BookGridView: View {
         }
     }
 
-    private func sectionView(section: BibleSection, books: [BibleBook]) -> some View {
+    private func sectionView(section: BookSection, books: [BibleBook]) -> some View {
         VStack(alignment: .leading, spacing: MetanoiaTheme.Spacing.md) {
-            Text(section.rawValue)
+            Text(section.displayName)
                 .font(.system(size: MetanoiaTheme.FontSize.title3, weight: .bold))
                 .foregroundStyle(MetanoiaTheme.accent)
                 .padding(.horizontal, MetanoiaTheme.Spacing.xs)

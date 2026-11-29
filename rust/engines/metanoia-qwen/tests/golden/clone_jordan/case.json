@@ -1,0 +1,29 @@
+{
+ "case": "clone_jordan",
+ "codes_codebooks": 16,
+ "codes_frames": 32,
+ "output_audio_f32": {
+  "first8": [
+   0.011650925502181053,
+   0.023060685023665428,
+   0.05758846551179886,
+   0.07536018639802933,
+   0.08004511147737503,
+   0.061813242733478546,
+   0.04578007012605667,
+   0.026078110560774803
+  ],
+  "l2": 32.44894097498686,
+  "numel": 61440,
+  "sha256_bin": "a9d6d3aaa3170e4c75a097115a1e4c8e926efad3186d04a7d7fdba7ded56beee"
+ },
+ "ref_text": "Look around and see what bugs you in your room.  Do I like this room?  No, it bugs me.  Why?  It's dusty there and the carpet's dirty  and that corner's kind of ugly  and the light there isn't very good.",
+ "text": "In the beginning God created the heavens and the earth.",
+ "wav": {
+  "channels": 1,
+  "sample_rate": 24000,
+  "sample_width_bytes": 2,
+  "samples": 61440,
+  "sha256": "c224886756666627f5fa3bb41d0fbebca6187bb9ebc1b701d04827bf3c0d4530"
+ }
+}

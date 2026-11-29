@@ -11,6 +11,8 @@ struct AudioSettingsView: View {
         .sorted { $0.name < $1.name }
     
     var body: some View {
+        @Bindable var settings = settings
+
         Form {
             Section("Voice") {
                 Picker("Voice", selection: $settings.selectedVoice) {

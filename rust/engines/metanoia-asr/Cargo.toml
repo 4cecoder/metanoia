@@ -1,0 +1,23 @@
+[package]
+name = "metanoia-asr"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+# Apple GPU via candle's Metal backend. Pure Rust + Metal framework; no C/C++ build step.
+metal = ["candle-core/metal"]
+
+[dependencies]
+candle-core = { version = "0.11.1", default-features = false }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

@@ -1,0 +1,23 @@
+{ "name": "nav_continuous_scroll", "window": [1280, 800], "step_delay_ms": 400,
+  "steps": [
+    { "dispatch": { "type": "navigate", "passage": { "version": "eng-web", "book": "John", "chapter": 20, "verse": null } } },
+    { "wait_for": { "path": "chapter", "variant": "ready" }, "timeout_ms": 5000 },
+    { "wait_for": { "path": "reader.after.0.verses", "variant": "ready" }, "timeout_ms": 5000 },
+    { "assert": { "path": "reader.after.0.passage.chapter", "equals": 21 } },
+    { "dispatch": { "type": "extend_window", "forward": true } },
+    { "wait_for": { "path": "reader.after.1.verses", "variant": "ready" }, "timeout_ms": 5000 },
+    { "assert": { "path": "reader.after.1.passage.book", "equals": "Acts" } },
+    { "assert": { "path": "reader.after.1.passage.chapter", "equals": 1 } },
+    { "screenshot": "nav_continuous_scroll_window" },
+    { "dispatch": { "type": "focus_chapter", "passage": { "version": "eng-web", "book": "John", "chapter": 21, "verse": null } } },
+    { "assert": { "path": "passage.chapter", "equals": 21 } },
+    { "assert": { "path": "reader.before.0.passage.chapter", "equals": 20 } },
+    { "dispatch": { "type": "focus_chapter", "passage": { "version": "eng-web", "book": "Acts", "chapter": 1, "verse": null } } },
+    { "assert": { "path": "passage.book", "equals": "Acts" } },
+    { "assert": { "path": "passage.chapter", "equals": 1 } },
+    { "assert": { "path": "chapter", "variant": "ready" } },
+    { "dispatch": { "type": "prev_chapter" } },
+    { "assert": { "path": "passage.book", "equals": "John" } },
+    { "assert": { "path": "passage.chapter", "equals": 21 } },
+    { "screenshot": "nav_continuous_scroll_back_in_john" }
+  ] }

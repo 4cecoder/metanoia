@@ -1,0 +1,17 @@
+{ "name": "tab_voice", "window": [1280, 800], "step_delay_ms": 400,
+  "steps": [
+    { "click": { "label": "Voice" } },
+    { "assert": { "path": "active_tab", "equals": "voice" } },
+    { "dispatch": { "type": "update_settings", "patch": { "selected_voice": "tommy" } } },
+    { "assert": { "path": "settings.selected_voice", "equals": "tommy" } },
+    { "dispatch": { "type": "update_settings", "patch": { "speech_speed": 1.25 } } },
+    { "assert": { "path": "settings.speech_speed", "equals": 1.25 } },
+    { "dispatch": { "type": "update_settings", "patch": { "speech_speed": 1.0 } } },
+    { "dispatch": { "type": "navigate", "passage": { "version": "eng-web", "book": "John", "chapter": 3, "verse": null } } },
+    { "wait_for": { "path": "chapter", "variant": "ready" }, "timeout_ms": 3000 },
+    { "dispatch": { "type": "tts_play" } },
+    { "wait_for": { "path": "tts.status", "variant": "synthesizing" }, "timeout_ms": 5000 },
+    { "dispatch": { "type": "tts_stop" } },
+    { "assert": { "path": "tts.status", "variant": "idle" } },
+    { "screenshot": "voice_john3" }
+  ] }

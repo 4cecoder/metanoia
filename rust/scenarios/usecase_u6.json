@@ -1,0 +1,14 @@
+{ "name": "usecase_u6", "window": [1280, 800], "step_delay_ms": 300,
+  "steps": [
+    { "click": { "label": "Voice" } },
+    { "assert": { "path": "active_tab", "equals": "voice" } },
+    { "dispatch": { "type": "update_settings", "patch": { "selected_voice": "jordan" } } },
+    { "assert": { "path": "settings.selected_voice", "equals": "jordan" } },
+    { "dispatch": { "type": "navigate", "passage": { "version": "eng-lxxe", "book": "Psalms", "chapter": 22, "verse": null } } },
+    { "wait_for": { "path": "chapter", "variant": "ready" }, "timeout_ms": 3000 },
+    { "dispatch": { "type": "tts_play" } },
+    { "wait_for": { "path": "tts.status", "variant": "synthesizing" }, "timeout_ms": 5000 },
+    { "dispatch": { "type": "tts_stop" } },
+    { "assert": { "path": "tts.status", "variant": "idle" } },
+    { "screenshot": "usecase_u6_cloned_voice" }
+  ] }

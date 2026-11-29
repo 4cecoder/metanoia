@@ -1,0 +1,13 @@
+{ "name": "reader_greek_bible", "window": [1280, 800], "step_delay_ms": 400,
+  "steps": [
+    { "dispatch": { "type": "navigate", "passage": { "version": "greek-bible", "book": "John", "chapter": 3, "verse": null } } },
+    { "wait_for": { "path": "chapter", "variant": "ready" }, "timeout_ms": 3000 },
+    { "assert": { "path": "chapter.ready.15.text", "contains": "Οὕτως" } },
+    { "click": { "label": "Parallel" } },
+    { "wait_for": { "path": "parallel", "variant": "ready" }, "timeout_ms": 3000 },
+    { "assert": { "path": "settings.parallel", "equals": true } },
+    { "assert": { "path": "parallel.ready.15.text", "contains": "For God so loved" } },
+    { "screenshot": "greek_bible_parallel" },
+    { "click": { "label": "Parallel" } },
+    { "assert": { "path": "settings.parallel", "equals": false } }
+  ] }

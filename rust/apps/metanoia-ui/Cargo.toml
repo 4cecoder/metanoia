@@ -1,0 +1,18 @@
+[package]
+name = "metanoia-ui"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+# eframe 0.37 needs Rust 1.95; keep in step with metanoia-desktop.
+rust-version = "1.95"
+
+[dependencies]
+egui = { version = "0.37.0", features = ["default_fonts"] }
+egui_extras = { version = "0.37.0", default-features = false, features = ["svg"] }
+resvg = { version = "0.45", default-features = false }
+
+[dev-dependencies]
+egui_kittest = "0.37.0"
+
+[lints]
+workspace = true

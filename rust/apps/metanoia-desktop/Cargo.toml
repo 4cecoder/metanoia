@@ -1,0 +1,42 @@
+[package]
+name = "metanoia-desktop"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+# eframe 0.37 needs Rust 1.95; this crate overrides the workspace MSRV (1.85).
+rust-version = "1.95"
+
+[[bin]]
+name = "metanoia"
+path = "src/main.rs"
+
+[dependencies]
+metanoia-core = { workspace = true }
+metanoia-db = { workspace = true }
+metanoia-state = { workspace = true }
+metanoia-runtime = { workspace = true }
+metanoia-telemetry = { workspace = true }
+metanoia-media = { workspace = true, features = ["net"] }
+metanoia-llm = { workspace = true }
+metanoia-update = { workspace = true }
+# Local time for reminders and labels (chrono is unmaintained: RUSTSEC-2026-0543).
+jiff = "0.2"
+metanoia-ui = { workspace = true }
+metanoia-glass = { workspace = true }
+metanoia-control = { workspace = true }
+metanoia-protocol = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+base64 = "0.22"
+cpal = "0.15"
+image = { version = "0.25", default-features = false, features = ["png"] }
+arboard = "3"
+eframe = { version = "0.37.0", default-features = false, features = ["wgpu", "accesskit", "default_fonts", "wayland", "x11"] }
+egui = "0.37.0"
+
+[dev-dependencies]
+egui_kittest = { version = "0.37.0", features = ["wgpu"] }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

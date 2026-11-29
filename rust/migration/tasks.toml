@@ -1,0 +1,649 @@
+# Migration task ledger. Single source of truth for who is doing what.
+# Read by `mh tasks` (board) and updated by the orchestrator at every wave boundary.
+# status: todo | active | review | done | blocked
+# owner: "orchestrator" or the worker label (one live worker per task, max 4 active).
+# accept: the command(s) that must pass before status = done.
+
+[[task]]
+id = "W1.core"
+title = "Canon, references, models"
+wave = 1
+status = "done"
+crate = "metanoia-core"
+accept = "cargo test -p metanoia-core"
+
+[[task]]
+id = "W1.db"
+title = "Content DB reads + search"
+wave = 1
+status = "done"
+crate = "metanoia-db"
+accept = "cargo test -p metanoia-db --test content"
+
+[[task]]
+id = "W1.assets"
+title = "Asset packs, OBB naming, metanoia-pack"
+wave = 1
+status = "done"
+crate = "metanoia-assets"
+accept = "cargo test -p metanoia-assets"
+
+[[task]]
+id = "W1.state"
+title = "State/Action/Effect reducer + Store"
+wave = 1
+status = "done"
+crate = "metanoia-state"
+accept = "cargo test -p metanoia-state"
+
+[[task]]
+id = "W2.deeplink-stats"
+title = "Deep links + reading stats"
+wave = 2
+status = "done"
+crate = "metanoia-core"
+accept = "cargo test -p metanoia-core --test deeplink --test stats"
+
+[[task]]
+id = "W2.userdb"
+title = "user.db + legacy import"
+wave = 2
+status = "done"
+crate = "metanoia-db"
+accept = "cargo test -p metanoia-db --test user"
+
+[[task]]
+id = "W2.study"
+title = "Interlinear, lexicon, xrefs"
+wave = 2
+status = "done"
+crate = "metanoia-db"
+accept = "cargo test -p metanoia-db --test study"
+
+[[task]]
+id = "W2.biblehub"
+title = "BibleHub scraper"
+wave = 2
+status = "done"
+crate = "metanoia-scrape"
+accept = "cargo test -p metanoia-scrape --test biblehub"
+
+[[task]]
+id = "W3.runtime"
+title = "Effect runtime"
+wave = 3
+status = "done"
+crate = "metanoia-runtime"
+accept = "cargo test -p metanoia-runtime"
+
+[[task]]
+id = "W3.harness"
+title = "mh: status/test/zig/ui"
+wave = 3
+status = "done"
+crate = "metanoia-harness"
+accept = "cargo test -p metanoia-harness"
+
+[[task]]
+id = "W3.hygiene"
+title = "lefthook, deny, CI, editorconfig, root cleanup"
+wave = 3
+status = "done"
+accept = "cargo fmt --all -- --check"
+
+[[task]]
+id = "W3.gateway-wikisource"
+title = "BibleGateway + Wikisource + routing"
+wave = 3
+status = "done"
+crate = "metanoia-scrape"
+accept = "cargo test -p metanoia-scrape"
+
+[[task]]
+id = "W3.tts-base"
+title = "TTS engine trait, voices, WAV, chunking, remote"
+wave = 3
+status = "done"
+crate = "metanoia-tts"
+accept = "cargo test -p metanoia-tts"
+
+[[task]]
+id = "W3.tiers"
+title = "Workspace volatility tiers"
+wave = 3
+status = "done"
+owner = "orchestrator"
+accept = "cargo test --workspace"
+
+# ---- wave 4 (active) ----
+
+[[task]]
+id = "W4.protocol"
+title = "Control protocol + scenario eval in foundation"
+wave = 4
+status = "done"
+owner = "W4 protocol: control + scenario"
+crate = "metanoia-protocol"
+accept = "cargo test -p metanoia-protocol -p metanoia-harness"
+
+[[task]]
+id = "W4.desktop-shell"
+title = "egui/wgpu desktop shell: reader, nav, labels"
+wave = 4
+status = "done"
+crate = "metanoia-desktop"
+accept = "cargo test -p metanoia-desktop && headed launch"
+
+[[task]]
+id = "W4.qwen-oracle"
+title = "qwentts.cpp oracle + goldens"
+wave = 4
+status = "done"
+accept = "goldens byte-identical across two runs"
+
+[[task]]
+id = "W4.qwen-bpe"
+title = "Qwen GGUF loader + BPE tokenizer"
+wave = 4
+status = "done"
+crate = "metanoia-qwen"
+accept = "cargo test -p metanoia-qwen -- --include-ignored (token ids == golden)"
+
+# ---- wave 5 (next) ----
+
+[[task]]
+id = "W5.control-server"
+title = "Control server inside headed app + mh app * + repl"
+wave = 5
+status = "done"
+deps = ["W4.protocol", "W4.desktop-shell"]
+crate = "metanoia-desktop"
+accept = "mh app launch; mh app click 'Next chapter'; mh app state passage.chapter"
+
+[[task]]
+id = "W5.mh-tasks"
+title = "mh tasks board + mh agents (live worker list) + mh deps (tier rule check)"
+wave = 5
+status = "done"
+crate = "metanoia-harness"
+accept = "mh tasks; mh deps"
+
+[[task]]
+id = "W5.mh-subsystems"
+title = "mh db/scrape/tts/pack/state subcommands (CLI for every layer)"
+wave = 5
+status = "blocked"
+note = "deferred until BASELINE ships (founder 2026-11-26)"
+deps = ["W4.protocol"]
+crate = "metanoia-harness"
+accept = "mh db chapter NKJV John 3; mh scrape route Tobit; mh state reduce"
+
+[[task]]
+id = "W5.desktop-tabs"
+title = "Desktop tabs/panels: Reader, Search, Notes, Study (interlinear+lexicon), Voice, Settings, Stats"
+wave = 5
+status = "done"
+deps = ["W4.desktop-shell"]
+crate = "metanoia-desktop"
+accept = "every tab reachable by label via mh app click"
+
+[[task]]
+id = "W5.qwen-sampling"
+title = "Philox PRNG + sampling chain"
+wave = 5
+status = "done"
+deps = ["W4.qwen-oracle"]
+crate = "metanoia-qwen"
+accept = "PRNG stream == golden"
+
+[[task]]
+id = "W6.qa-adversarial"
+title = "mh qa: headed adversarial UI/UX runs + invariants + regression capture"
+wave = 6
+status = "done"
+deps = ["W5.control-server", "W5.desktop-tabs"]
+crate = "metanoia-harness"
+accept = "mh qa --headed --minutes 5 produces report + regressions/"
+
+[[task]]
+id = "W6.qwen-talker"
+title = "KV cache + talker forward + decode; teacher-forced parity (>=98% code agreement)"
+wave = 6
+status = "done"
+deps = ["W4.qwen-bpe", "W4.qwen-oracle"]
+crate = "metanoia-qwen"
+
+[[task]]
+id = "W6.qwen-codepred"
+title = "Code predictor MTP head"
+wave = 6
+status = "done"
+deps = ["W6.qwen-talker"]
+crate = "metanoia-qwen"
+
+[[task]]
+id = "W6.qwen-speaker"
+title = "Mel + speaker encoder (x-vector)"
+wave = 6
+status = "done"
+deps = ["W4.qwen-oracle"]
+crate = "metanoia-qwen"
+
+[[task]]
+id = "W7.qwen-codec"
+title = "Codec encode (SEANet+transformer+RVQ) and decode (RVQ+transformer+ConvNeXt+transconv+DAC)"
+wave = 7
+status = "done"
+deps = ["W4.qwen-oracle"]
+crate = "metanoia-qwen"
+
+[[task]]
+id = "W7.qwen-pipeline"
+title = "TTS + clone pipeline, streaming, metanoia-tts worker binary"
+wave = 7
+status = "done"
+deps = ["W6.qwen-codepred", "W6.qwen-speaker", "W7.qwen-codec", "W5.qwen-sampling"]
+crate = "metanoia-qwen"
+
+[[task]]
+id = "W7.content-builder"
+title = "metanoia-content: replace tools/bible/*.py (imports, split, FTS, lexicon fix)"
+wave = 7
+status = "todo"
+crate = "metanoia-content"
+
+[[task]]
+id = "W8.zig-removal"
+title = "Remove Zig per legacy removal gate: per-feature-group commits only after mh legacy --check passes (mapped, verified, behaviour + knowledge captured, reviewed)"
+wave = 8
+status = "todo"
+deps = ["W6.qa-adversarial", "W7.qwen-pipeline"]
+
+[[task]]
+id = "W8.python-removal"
+title = "Remove Python per legacy removal gate (mh legacy --check); LESSONS.md entries for content pipeline, gateway, TTS servers"
+wave = 8
+status = "todo"
+note = "blocked by the gate: mh legacy --check reports 54 unmapped tools/**/*.py files at d490438. Map each group in parity.toml, port or justify, then git rm per group"
+deps = ["W7.qwen-pipeline", "W7.content-builder"]
+
+[[task]]
+id = "W9.android"
+title = "metanoia-jni + Compose bridge + OBB install"
+wave = 9
+status = "todo"
+deps = ["W8.zig-removal"]
+
+[[task]]
+id = "W5.telemetry"
+title = "metanoia-telemetry: tracing journal, ring buffer, panic crash files, redaction; runtime instrumentation"
+wave = 5
+status = "done"
+crate = "metanoia-telemetry"
+accept = "cargo test -p metanoia-telemetry; forced panic writes crash-*.json with last events"
+
+[[task]]
+id = "W6.inspect-cmds"
+title = "Control cmds events/crashes/crash/metrics/versions/logs + mh app --target"
+wave = 6
+status = "done"
+deps = ["W5.telemetry", "W5.control-server"]
+crate = "metanoia-telemetry"
+accept = "cargo test -p metanoia-telemetry --test inspect; cargo test -p metanoia-control --test server; cargo test -p metanoia-harness --lib app::"
+note = "desktop answers the commands from its telemetry journal; mh app --target android refuses until W9.android-inspect"
+
+[[task]]
+id = "W6.mh-doctor-build"
+title = "mh doctor, mh build desktop|android|packs, mh screenshot (macOS/Linux/Windows)"
+wave = 6
+status = "done"
+crate = "metanoia-harness"
+accept = "cargo test -p metanoia-harness --lib build::; cargo test -p metanoia-harness --lib doctor::; mh doctor"
+note = "screenshot captures the screen on macOS only; other OSes point at mh app screenshot (a Linux/Windows capture command is still to do)"
+
+[[task]]
+id = "W9.android-inspect"
+title = "Android abstract-socket control server + mh android attach (adb forward, tailnet adb)"
+wave = 9
+status = "todo"
+deps = ["W9.android", "W6.inspect-cmds"]
+
+[[task]]
+id = "W5.glass"
+title = "Liquid glass: GPU stable-fluids Navier-Stokes + refraction/frost glass panels (wgpu callback)"
+wave = 5
+status = "done"
+crate = "metanoia-glass"
+accept = "cargo test -p metanoia-glass; glass_demo headed screenshot"
+
+[[task]]
+id = "W5.ui-kit"
+title = "metanoia-ui: Tokyo Night Glass tokens, fonts (Inter/Literata/Noto Hebrew+Greek), components, left rail tabs"
+wave = 5
+status = "done"
+deps = ["W4.desktop-shell"]
+crate = "metanoia-ui"
+
+[[task]]
+id = "W5.parity-inventory"
+title = "Inventory every user-facing function in GTK (src/ui), Android (ui/screens) and iOS apps -> parity.toml rows + scenarios"
+wave = 5
+status = "done"
+
+[[task]]
+id = "W5.state-v2"
+title = "State+runtime v2: tabs, verse actions, study, notes, library, stats, persistence, settings"
+wave = 5
+status = "done"
+accept = "cargo test -p metanoia-state -p metanoia-runtime; desktop still builds"
+
+[[task]]
+id = "W5.android-bridge"
+title = "metanoia-jni + Kotlin NativeCore/CoreViewModel/AssetPacks (coded, not shipped)"
+wave = 5
+status = "done"
+accept = "cargo test -p metanoia-jni; cargo ndk check"
+
+[[task]]
+id = "W6.desktop-glass-tabs"
+title = "Desktop: metanoia-ui kit + glass background + left-rail tabs + control server wiring"
+wave = 6
+status = "done"
+deps = ["W5.state-v2", "W5.control-server", "W5.glass"]
+
+# ---- Python -> Rust (TDD against each script's real output) ----
+
+[[task]]
+id = "PY1.content-import"
+title = "metanoia-content: import_web.py + import_brenton_septuagint.py + modernize_brenton.py (golden: rows produced from the same source files)"
+wave = 6
+status = "done"
+crate = "metanoia-content"
+
+[[task]]
+id = "PY2.content-db"
+title = "metanoia-content: split_db.py + migrate_add_interlinear_source.py + FTS build + content pack build (via metanoia-assets)"
+wave = 6
+status = "done"
+deps = ["PY1.content-import"]
+crate = "metanoia-content"
+
+[[task]]
+id = "PY3.content-scrape"
+title = "metanoia-content: lexicon_scraper.py + interlinear_scraper.py + cache_lxx_interlinear.py + scraper.py on metanoia-scrape (fills the empty lexicon)"
+wave = 7
+status = "todo"
+crate = "metanoia-content"
+
+[[task]]
+id = "PY4.gateway-decision"
+title = "Audit tools/metanoia_server routes: port still-needed ones to a tiny Rust server or drop (per GATEWAY_DEPRECATION_REPORT)"
+wave = 7
+status = "done"
+accept = "docs/legacy/LESSONS.md section 3 route table; rust/engines/metanoia-tts/tests/remote.rs still passes"
+note = "decision: no server port. Only POST /generate is used (RemoteEngine client contract kept); the other routes are dropped with reasons in LESSONS.md"
+
+[[task]]
+id = "PY5.misc"
+title = "gen_icon.py -> Rust (resvg/tiny-skia) icon generator; port useful python tests to Rust; delete superseded test scripts"
+wave = 7
+status = "active"
+note = "icon ported as mh icon (goldens match gen_icon.py pixels). Open: independent review of gen_icon.py before git rm; python tests in tools/ not yet ported; no resvg/tiny-skia needed"
+
+[[task]]
+id = "SEC1.deps-advisories"
+title = "Fix cargo-deny advisories: zip 2.6 -> 9.x (7 advisories: symlink escape, perms, abort) and rusqlite 0.32 -> 0.43 (bundled SQLite CVE-2026-119375); then cargo deny check in CI"
+wave = 6
+status = "done"
+deps = ["PY2.content-db"]
+accept = "cargo deny check (advisories ok); cargo test --workspace"
+
+[[task]]
+id = "W6.control-wiring"
+title = "Wire metanoia-control into desktop (registry tree, injected clicks/keys, in-app screenshots) + offscreen kittest snapshots per tab"
+wave = 6
+status = "done"
+deps = ["W5.control-server", "W6.desktop-glass-tabs"]
+accept = "cargo mh app launch/ping/click/state/tree/screenshot/quit; screens/offscreen/*.png"
+
+# ---- Upgrades + performance (founder: "upgrade any packages", "really fast") ----
+
+[[task]]
+id = "UPG1.rust-deps"
+title = "Upgrade every Rust dependency to latest (cargo upgrade --incompatible), fix breakage, cargo deny clean"
+wave = 7
+status = "todo"
+deps = ["SEC1.deps-advisories"]
+accept = "cargo outdated shows none; cargo test --workspace; cargo deny check"
+
+[[task]]
+id = "UPG2.android-deps"
+title = "Upgrade Android toolchain: AGP, Kotlin, Compose BOM, androidx, OkHttp, jsoup, test libs in mobile/gradle/libs.versions.toml; compileSdk/targetSdk latest"
+wave = 7
+status = "todo"
+accept = "./gradlew testDebugUnitTest assembleDebug (JDK 21)"
+
+[[task]]
+id = "PERF1.engine"
+title = "Qwen speed: NEON/SIMD q8 kernel (safe std::arch via portable path), Metal backend for talker/codec, streaming decode; target RTF < 0.3 on M-series CPU"
+wave = 8
+status = "done"
+deps = ["W7.qwen-pipeline"]
+
+[[task]]
+id = "PERF2.app"
+title = "App speed: cold start < 300 ms, chapter switch < 16 ms, search < 50 ms (FTS), idle 0% CPU (no repaint loop), release profile LTO/PGO; mh bench"
+wave = 8
+status = "done"
+deps = ["W6.control-wiring"]
+accept = "cargo mh bench; cargo test -p metanoia-harness -p metanoia-desktop"
+
+[[task]]
+id = "QA1.gap-hunt-loop"
+title = "Recurring: run all scenarios + mh qa adversarial runs via mh app; every failure/gap -> regression scenario + TDD fix task; parity rows promoted to 'verified' only with passing headed scenario"
+wave = 7
+status = "blocked"
+note = "PARKED 2026-11-26 - resume per docs/HANDOFF-2026-11-26.md"
+deps = ["W6.control-wiring", "W6.qa-adversarial"]
+accept = "mh all green; mh status: 0 parity rows below 'ported' for in-scope features"
+
+[[task]]
+id = "UI2.sleek-panels"
+title = "Panels v2 per DESIGN_SYSTEM 'Panels v2': crisp glass core, specular edges, bevel-only refraction, depth levels, accent bars, Lucide icons, micro-interactions, grain; snapshot baselines"
+wave = 7
+status = "todo"
+deps = ["W6.control-wiring"]
+crate = "metanoia-ui, metanoia-glass, metanoia-desktop"
+accept = "offscreen snapshots of 8 tabs + checklist review; kittest snapshot baselines"
+
+[[task]]
+id = "UC.usecases"
+title = "Real-world use cases U1-U11 (docs/USE_CASES.md) as headed scenarios usecase_*.json + parity rows; all green = finished"
+wave = 8
+status = "review"
+note = "usecase_u1..u9 + u11 scenarios and desktop kittest (U1-U4, U7-U9, U11) pass; headed mh ui + U5/U6 audio + U10 Android remain"
+deps = ["W6.control-wiring", "W7.qwen-pipeline"]
+accept = "cargo mh ui usecase_* all pass headed; timing budgets met"
+
+[[task]]
+id = "SHIP.merge"
+title = "Rebase rust-core on origin/master, full gate, push, one squashed PR, squash-merge to master (founder approved 2026-11-26)"
+wave = 9
+status = "todo"
+deps = ["UC.usecases", "QA1.gap-hunt-loop", "UPG1.rust-deps"]
+
+[[task]]
+id = "LIB1.layers"
+title = "Layered library: Orthodox base, Ethiopian canon, Second Temple/Hellenistic, Early Church writers (to AD 1500); authors table, date axis, citations_of_scripture; Library sections + Timeline + 'Who quotes this verse'"
+wave = 8
+status = "blocked"
+note = "deferred until BASELINE ships (founder 2026-11-26)"
+deps = ["CONTENT.tierA"]
+
+[[task]]
+id = "LIB2.sources-research-2"
+title = "Verify sources for layers 2-4: Lightfoot Apostolic Fathers (Greek+Eng), Schaff ANF/NPNF (CCEL), Migne PG/PL scans, First1KGreek license, Philo (Yonge), Josephus (Whiston + Niese), Ge'ez Enoch/Jubilees (Dillmann), Meqabyan, Syriac fathers"
+wave = 7
+status = "blocked"
+note = "deferred until BASELINE ships (founder 2026-11-26)"
+
+[[task]]
+id = "CONTENT.tierA"
+title = "Corpus schema v2 + import tier-A: RP2018 NT Greek (CC0, tokens), WEB, Brenton USFM incl. deuterocanon; canon additions"
+wave = 7
+status = "done"
+
+[[task]]
+id = "CONTENT.swete-ocr"
+title = "Swete LXX OCR v2: margin-strip re-OCR for verse/chapter numerals, running-head anchoring, lacuna flags; full 3-volume OCR run; AI-assisted proofreading (vision model compares flagged words to page image, human confirms uncertain); per-book release gate (verse counts = Brenton, 0 validator hits, all proofread)"
+wave = 8
+status = "blocked"
+note = "PARKED 2026-11-26 - resume per docs/HANDOFF-2026-11-26.md"
+
+[[task]]
+id = "DSS.engine"
+title = "Dead Sea Scrolls engine: scroll/fragment/column/line model, browser UI, LXX parallels, extant/reconstructed tokens, user-side import of NC datasets (local_only)"
+wave = 8
+status = "blocked"
+note = "deferred until BASELINE ships (founder 2026-11-26)"
+deps = ["CONTENT.tierA"]
+
+[[task]]
+id = "PACK.shards"
+title = "Split content DBs by volatility: core.db, witness-<id>.db, lexicon-<id>.db, analysis.db, index.db, user.db, local-<id>.db; layer packs; runtime ATTACH-on-demand; manifest checksums"
+wave = 8
+status = "done"
+deps = ["CONTENT.tierA"]
+
+[[task]]
+id = "INS1.insights"
+title = "metanoia-insights: insights.db from journal; rings (read/breadth/depth), canon heatmap, layer/language mix, streaks, weekly recap, achievements; Stats tab redesign"
+wave = 8
+status = "done"
+
+[[task]]
+id = "SYNC1.core"
+title = "metanoia-sync: op-log + HLC + LWW/add-wins/tombstones + version vectors; convergence property tests; user.db ops table + migration"
+wave = 8
+status = "done"
+
+[[task]]
+id = "SYNC2.net"
+title = "metanoia-sync-net: pairing (QR/words), Noise XX (snow), mDNS LAN + tailnet discovery, auto background sync, pack transfer; loopback E2E; Mac<->Pixel tailnet E2E"
+wave = 9
+status = "blocked"
+note = "deferred until BASELINE ships (founder 2026-11-26)"
+deps = ["SYNC1.core"]
+
+[[task]]
+id = "LEG1.gate-tooling"
+title = "mh legacy [--check]: inventory Zig/Python/legacy Kotlin files, map to parity rows, report removable files per gate; docs/legacy/LESSONS.md skeleton seeded from docs/legacy/zig-gtk/*"
+wave = 7
+status = "done"
+
+[[task]]
+id = "UI3.polish"
+title = "Panels v2 follow-ups: light sweep, tab cross-fade, chapter slide (reduce-motion aware), Stats tile overflow, Day-mode shader tint, centered verse block, glass_panels kittest baseline, GPU-glass snapshot path"
+wave = 8
+status = "blocked"
+note = "deferred until BASELINE ships (founder 2026-11-26)"
+
+[[task]]
+id = "APP.v2-corpus"
+title = "App on shards: metanoia-db reads ShardSet (witness registry, parallel witnesses, canonical LXX keys), defaults Orthodox/LXXE+WEB+RP, NKJV/MT removed from UI, user-data key migration NKJV->LXX, search via index.db with Greek folding; desktop version picker = witness picker"
+wave = 8
+status = "done"
+
+[[task]]
+id = "PERF3.pack-size"
+title = "Shrink content packs: zstd-compressed shard entries for non-mmap shards, drop folded-text duplication in index.db (contentless FTS5 / external content), target orthodox pack < 60 MB"
+wave = 8
+status = "blocked"
+note = "deferred until BASELINE ships (founder 2026-11-26)"
+
+[[task]]
+id = "BASELINE"
+title = "BASELINE: one continuous Greek Bible - LXX (Swete OCR) + NT (RP2018) in Orthodox order, English (Brenton/WEB) as optional parallel pane; smooth navigation; fully offline"
+wave = 8
+status = "todo"
+deps = ["APP.v2-corpus", "CONTENT.swete-ocr"]
+accept = "U1-U4, U7, U9 use cases pass headed on the baseline corpus"
+
+[[task]]
+id = "INGEST.pipeline"
+title = "cargo mh content sync: one reproducible offline ingestion - download all sources (cache, sha256, rate limit, resume), run importers + Swete OCR, build shards + packs; local-only shards for non-redistributable data"
+wave = 8
+status = "done"
+deps = ["APP.v2-corpus"]
+
+[[task]]
+id = "READER.nav"
+title = "Smooth navigation: continuous scroll across chapters/books, quick-jump box (Gen 1, Jn 3:16, Greek abbreviations), book-grid popover, cmd-up/down books, position kept across Greek/English pane toggle; < 16 ms hops"
+wave = 8
+status = "done"
+deps = ["APP.v2-corpus"]
+
+[[task]]
+id = "VOICE.capture"
+title = "Voice capture & clip: in-app Grab-from-URL using metanoia-media (desktop + Android), share-sheet/file/direct-URL import, symphonia decode, mic recorder, waveform clip editor + Rust suggest_clip, optional transcript, consent checkbox, narrator library"
+wave = 9
+status = "done"
+deps = ["W7.qwen-pipeline"]
+
+[[task]]
+id = "VOICE.android-realtime"
+title = "Real-time Qwen clone on Pixel: sdot/i8mm safe-intrinsic q8 kernels, batched code predictor, streaming codec, AudioTrack streaming, big-core pool; bench over adb; first audio <= 1.5 s, RTF < 1.0"
+wave = 9
+status = "todo"
+deps = ["W7.qwen-pipeline", "PERF1.engine", "W9.android"]
+
+[[task]]
+id = "MEDIA.grab"
+title = "mediagrab: standalone library crate (no metanoia deps, own semver/README/LICENSE MIT-or-Apache, own CLI) - pure-Rust port of yt-dlp YouTube audio path (Unlicense source), boa JS for sig/n-param, stream selection, time-range download, direct media URLs; fixture tests + live smoke; thin adapters/metanoia-media wrapper (clip handoff, cache, JNI)"
+wave = 9
+status = "done"
+deps = ["W7.qwen-pipeline"]
+
+[[task]]
+id = "ASR1.engine"
+title = "engines/metanoia-asr: candle Whisper (GGUF quantized), mel exact vs oracle, greedy+beam decode, word timestamps (DTW), VAD chunking, streaming partials; oracle fixtures from whisper.cpp/openai-whisper; WER on LibriSpeech subset; RTF targets"
+wave = 9
+status = "done"
+
+[[task]]
+id = "ASR2.integrations"
+title = "ASR integrations: auto-transcript in clip editor (desktop + Android), word-snap clip handles, TTS self-QA WER gate in mh, Android JNI + model tiering; Moonshine evaluation"
+wave = 9
+status = "todo"
+deps = ["ASR1.engine", "VOICE.capture"]
+
+[[task]]
+id = "XPLAT.parity"
+title = "Cross-platform parity: Mac is the local bench; same scenarios + state-snapshot equality on macOS, Linux (CI + beasty headed), Windows (CI), Android (mh app --target android); engine determinism tests (TTS codes, speaker embedding, ASR transcript, search hits) identical across platforms; CI matrix adds windows-latest; packaging .app/DMG, MSI, AppImage"
+wave = 9
+status = "todo"
+
+[[task]]
+id = "ANDROID.content-dir"
+title = "Kotlin bridge: NativeCore.nativeInit passes content dir (shards) instead of content.db; AssetPacks extracts layer packs (content-orthodox, lexicon) into files/content; update CoreState for witness ids/greek-bible"
+wave = 9
+status = "done"
+
+[[task]]
+id = "QWEN.encoder-stream"
+title = "Codec encoder (WAV -> RVQ codes, == ref-codes.bin) for ICL from fresh clips + stateful streaming decoder (no re-decode per flush); first audio <= 2 frames"
+wave = 9
+status = "done"
+
+[[task]]
+id = "QWEN.speaker-exact"
+title = "Speaker encoder bit-exact vs oracle (2.2e-4 drift changes clone sampling) using the stage-dump method"
+wave = 9
+status = "done"
+
+[[task]]
+id = "DESKTOP.voice-tab"
+title = "Desktop narration: Play/Pause/Stop via metanoia-tts worker process (split binary), cpal streaming playback, verse-follow highlighting, voice picker (narrator library + clones); AudioSink in runtime"
+wave = 9
+status = "done"
+deps = ["W7.qwen-pipeline"]

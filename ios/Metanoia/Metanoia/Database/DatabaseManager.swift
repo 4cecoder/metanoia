@@ -23,11 +23,10 @@ final class DatabaseManager {
         config.readonly = readOnly
         config.foreignKeysEnabled = true
 
+        let db = try DatabaseQueue(path: destDB.path, configuration: config)
         if readOnly {
-            let db = try Database(path: destDB.path, configuration: config)
             return DatabaseManager(writer: db, reader: db)
         } else {
-            let db = try DatabaseQueue(path: destDB.path, configuration: config)
             try migrate(db)
             return DatabaseManager(writer: db, reader: db)
         }
@@ -88,7 +87,7 @@ final class DatabaseManager {
                 t.column("chapter", .integer).notNull()
                 t.column("verse", .integer).notNull()
                 t.column("content", .text).notNull()
-                t.column("timestamp", .datetime).defaults(to: SQL("CURRENT_TIMESTAMP"))
+                t.column("timestamp", .datetime).defaults(sql: "CURRENT_TIMESTAMP")
             }
 
             try db.create(table: "lexicon", ifNotExists: true) { t in

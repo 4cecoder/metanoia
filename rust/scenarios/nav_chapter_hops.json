@@ -1,0 +1,19 @@
+{ "name": "nav_chapter_hops", "window": [1280, 800], "step_delay_ms": 400,
+  "steps": [
+    { "dispatch": { "type": "navigate", "passage": { "version": "eng-web", "book": "John", "chapter": 3, "verse": null } } },
+    { "wait_for": { "path": "chapter", "variant": "ready" }, "timeout_ms": 5000 },
+    { "assert": { "path": "chapter.ready.15.text", "contains": "For God so loved" } },
+    { "dispatch": { "type": "move_verse", "delta": 1 } },
+    { "assert": { "path": "selection.0", "equals": 1 } },
+    { "dispatch": { "type": "move_verse", "delta": 1 } },
+    { "assert": { "path": "selection.0", "equals": 2 } },
+    { "dispatch": { "type": "move_verse", "delta": -1 } },
+    { "assert": { "path": "selection.0", "equals": 1 } },
+    { "click": { "label": "Next chapter" } },
+    { "wait_for": { "path": "chapter", "variant": "ready" }, "timeout_ms": 5000 },
+    { "assert": { "path": "passage.chapter", "equals": 4 } },
+    { "click": { "label": "Previous chapter" } },
+    { "wait_for": { "path": "chapter", "variant": "ready" }, "timeout_ms": 5000 },
+    { "assert": { "path": "passage.chapter", "equals": 3 } },
+    { "screenshot": "nav_chapter_hops_john3" }
+  ] }

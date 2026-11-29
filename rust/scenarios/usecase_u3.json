@@ -1,0 +1,17 @@
+{ "name": "usecase_u3", "window": [1280, 800], "step_delay_ms": 300,
+  "steps": [
+    { "dispatch": { "type": "navigate", "passage": { "version": "eng-web", "book": "John", "chapter": 3, "verse": null } } },
+    { "wait_for": { "path": "chapter", "variant": "ready" }, "timeout_ms": 3000 },
+    { "dispatch": { "type": "select_verse", "number": 16 } },
+    { "assert": { "path": "selection.0", "equals": 16 } },
+    { "dispatch": { "type": "highlight_verse", "color": "gold" } },
+    { "dispatch": { "type": "save_note", "text": "for Sunday" } },
+    { "dispatch": { "type": "toggle_bookmark" } },
+    { "click": { "label": "Notes" } },
+    { "assert": { "path": "active_tab", "equals": "notes" } },
+    { "wait_for": { "path": "notes_list", "variant": "ready" }, "timeout_ms": 3000 },
+    { "click": { "label": "Library" } },
+    { "assert": { "path": "active_tab", "equals": "library" } },
+    { "wait_for": { "path": "library", "variant": "ready" }, "timeout_ms": 3000 },
+    { "screenshot": "usecase_u3_markup" }
+  ] }

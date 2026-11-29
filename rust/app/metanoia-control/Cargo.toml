@@ -1,0 +1,18 @@
+[package]
+name = "metanoia-control"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+metanoia-protocol = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+crossbeam-channel = "0.5"
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

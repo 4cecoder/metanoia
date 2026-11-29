@@ -1,0 +1,23 @@
+[package]
+name = "metanoia-qwen"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+# Apple GPU via candle's Metal backend. Pure Rust + Metal framework; no C/C++ build step.
+metal = ["candle-core/metal"]
+
+[dependencies]
+candle-core = { version = "0.11.1", default-features = false }
+memmap2 = "0.9"
+rayon = "1"
+libm = "0.2"
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

@@ -4,9 +4,10 @@ name: release-unix
 # at .github/workflows/release.yml — untouched, not affected by this file.
 # Same tag trigger as release.yml so one tag push fires both workflows and
 # all jobs upload to the same GitHub Release.
+# Legacy Zig/GTK pipeline: manual only since the all-Rust release (2026.11.29).
+# Removed with the Zig sources in W8.zig-removal (docs/ROADMAP.md #7).
 on:
-  push:
-    tags: ["20*.*.*"]
+  workflow_dispatch:
 
 jobs:
   build-macos:

@@ -1,0 +1,16 @@
+{ "name": "usecase_u2", "window": [1280, 800], "step_delay_ms": 300,
+  "steps": [
+    { "dispatch": { "type": "navigate", "passage": { "version": "eng-web", "book": "Genesis", "chapter": 1, "verse": null } } },
+    { "wait_for": { "path": "chapter", "variant": "ready" }, "timeout_ms": 3000 },
+    { "click": { "label": "Search" } },
+    { "assert": { "path": "active_tab", "equals": "search" } },
+    { "type": { "label": "Search scripture", "text": "living water" } },
+    { "assert": { "path": "search_query", "equals": "living water" } },
+    { "dispatch": { "type": "submit_search" } },
+    { "wait_for": { "path": "search", "variant": "ready" }, "timeout_ms": 5000 },
+    { "assert": { "path": "search.ready.0.text", "contains": "living water" } },
+    { "dispatch": { "type": "open_search_hit", "index": 0 } },
+    { "wait_for": { "path": "chapter", "variant": "ready" }, "timeout_ms": 3000 },
+    { "assert": { "path": "active_tab", "equals": "reader" } },
+    { "screenshot": "usecase_u2_living_water" }
+  ] }

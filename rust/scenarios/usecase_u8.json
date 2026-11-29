@@ -1,0 +1,12 @@
+{ "name": "usecase_u8", "window": [1280, 800], "step_delay_ms": 300,
+  "steps": [
+    { "dispatch": { "type": "navigate", "passage": { "version": "eng-web", "book": "John", "chapter": 3, "verse": null } } },
+    { "wait_for": { "path": "chapter", "variant": "ready" }, "timeout_ms": 3000 },
+    { "dispatch": { "type": "tick", "now_ms": 4000000000000 } },
+    { "dispatch": { "type": "tick", "now_ms": 4000000035000 } },
+    { "assert": { "path": "reading.recorded", "equals": true } },
+    { "click": { "label": "Stats" } },
+    { "assert": { "path": "active_tab", "equals": "stats" } },
+    { "wait_for": { "path": "stats", "variant": "ready" }, "timeout_ms": 3000 },
+    { "screenshot": "usecase_u8_stats" }
+  ] }

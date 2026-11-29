@@ -1,0 +1,35 @@
+# cargo-deny policy: `cargo deny check` (from rust/).
+# Licenses: permissive only. GPL/AGPL/BSL are not allowed in the core.
+
+[advisories]
+version = 2
+
+[licenses]
+version = 2
+allow = [
+    # Boost (permissive). NOT the Business Source License (BUSL-1.1), which stays banned.
+    "BSL-1.0",
+    # Fonts bundled by egui / our UI kit
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    "MPL-2.0",
+    # webpki-roots (Mozilla CA bundle via mediagrab's TLS). Permissive data licence, no copyleft.
+    "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "warn"
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

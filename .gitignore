@@ -43,7 +43,7 @@ mobile/models/
 # data/voices.json — those are tracked as an explicit exception below so
 # release packaging doesn't need a separate data-fetch step. Everything else
 # under data/ (raw/unused dev recordings, scraped html/txt fixtures) stays
-# ignored. See docs/MAINTENANCE.md and docs/PACKAGING.md.
+# ignored. See docs/legacy/zig-gtk/MAINTENANCE.md and docs/PACKAGING.md.
 data/*.db
 !data/bible.db
 data/*.wav
@@ -70,6 +70,8 @@ mobile/app/src/main/assets/bible.db.gz
 
 # Large binary files
 *.bin
+# Except the small (~94 KB) Qwen oracle goldens the tests read; CI needs them.
+!rust/engines/metanoia-qwen/tests/golden/**/*.bin
 *.onnx
 *.data
 *.pt
@@ -104,6 +106,9 @@ build/
 .idea/
 *.swp
 *.swo
+
+# iOS project generated from ios/Metanoia/project.yml
+ios/Metanoia/Metanoia.xcodeproj/
 
 # Scratch files (gitignored for personal experimentation)
 check_allocator.zig
@@ -147,3 +152,9 @@ site/tsconfig.tsbuildinfo
 # for `zig build run-example` to actually run, same reasoning as the main
 # repo's data/*.wav exceptions above.
 !aikit/testdata/tommy.wav
+
+# Rust build output (workspace target dir)
+rust/target/
+
+# Built by cargo-ndk (mh build android); never commit .so
+mobile/app/src/main/jniLibs/

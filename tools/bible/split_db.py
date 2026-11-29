@@ -11,7 +11,7 @@ Idempotent & backward-compatible:
   - Zig layer (src/bible_db.zig:openShardedDb) prefers shards if manifest exists,
     otherwise falls back to data/bible.db.
 
-Shards mirror docs/DB_SHARDING.md manifest. See that doc for primacy/bundle rationale.
+Shards mirror docs/legacy/zig-gtk/DB_SHARDING.md manifest. See that doc for primacy/bundle rationale.
 """
 
 from __future__ import annotations
@@ -174,7 +174,7 @@ def create_shard(source: pathlib.Path, out_dir: pathlib.Path, shard: dict) -> di
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Split data/bible.db into sharded files (see docs/DB_SHARDING.md)")
+    ap = argparse.ArgumentParser(description="Split data/bible.db into sharded files (see docs/legacy/zig-gtk/DB_SHARDING.md)")
     ap.add_argument("--source", default="data/bible.db", help="monolithic source DB")
     ap.add_argument("--out", default="data/db", help="output directory for shards")
     ap.add_argument("--manifest", default=None, help="manifest.json path (default: <out>/manifest.json)")

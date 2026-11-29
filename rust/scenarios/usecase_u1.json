@@ -1,0 +1,13 @@
+{ "name": "usecase_u1", "window": [1280, 800], "step_delay_ms": 300,
+  "steps": [
+    { "dispatch": { "type": "navigate", "passage": { "version": "greek-bible", "book": "John", "chapter": 3, "verse": null } } },
+    { "wait_for": { "path": "chapter", "variant": "ready" }, "timeout_ms": 3000 },
+    { "assert": { "path": "passage.version", "equals": "greek-bible" } },
+    { "assert": { "path": "passage.book", "equals": "John" } },
+    { "assert": { "path": "passage.chapter", "equals": 3 } },
+    { "assert": { "path": "chapter.ready.15.text", "contains": "Οὕτως" } },
+    { "click": { "label": "Next chapter" } },
+    { "wait_for": { "path": "chapter", "variant": "ready" }, "timeout_ms": 3000 },
+    { "assert": { "path": "passage.chapter", "equals": 4 } },
+    { "screenshot": "usecase_u1_john4" }
+  ] }

@@ -1,0 +1,14 @@
+{ "name": "tab_notes", "window": [1280, 800], "step_delay_ms": 400,
+  "steps": [
+    { "click": { "label": "Notes" } },
+    { "assert": { "path": "active_tab", "equals": "notes" } },
+    { "dispatch": { "type": "navigate", "passage": { "version": "eng-web", "book": "John", "chapter": 3, "verse": null } } },
+    { "wait_for": { "path": "chapter", "variant": "ready" }, "timeout_ms": 3000 },
+    { "dispatch": { "type": "select_verse", "number": 16 } },
+    { "assert": { "path": "selection.0", "equals": 16 } },
+    { "dispatch": { "type": "toggle_panel", "panel": "notes" } },
+    { "assert": { "path": "panels.notes", "equals": true } },
+    { "type": { "label": "Verse note", "text": "Gift of love" } },
+    { "click": { "label": "Save note" } },
+    { "screenshot": "notes_john3_16" }
+  ] }

@@ -1,0 +1,263 @@
+{
+ "stdout": "bookmarks: copied 0 row(s) to data/library.db\nnotes: copied 4 row(s) to data/library.db\nhighlights: copied 4 row(s) to data/library.db\nlexical_favorites: copied 0 row(s) to data/library.db\nvocab_list: copied 0 row(s) to data/library.db\n\nDone. data/bible.db is now content-only; personal data lives in data/library.db.\n",
+ "library": {
+  "schema": [
+   "CREATE TABLE bookmarks (id INTEGER PRIMARY KEY, book TEXT, chapter INTEGER, verse INTEGER, note TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)",
+   "CREATE TABLE highlights (book TEXT, chapter INTEGER, verse INTEGER, color TEXT, PRIMARY KEY(book, chapter, verse))",
+   "CREATE TABLE lexical_favorites (strongs TEXT PRIMARY KEY, lemma TEXT, definition TEXT)",
+   "CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, book TEXT, chapter INTEGER, verse INTEGER, content TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)",
+   "CREATE TABLE sqlite_sequence(name,seq)",
+   "CREATE TABLE vocab_list (id INTEGER PRIMARY KEY, word TEXT, language TEXT, strongs TEXT, definition TEXT)"
+  ],
+  "tables": {
+   "bookmarks": {
+    "count": 0,
+    "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "first": [],
+    "last": []
+   },
+   "highlights": {
+    "count": 4,
+    "digest": "466b9c92c2d989d4d79604bc853907b7cc19f0348e3de501cce19c3b5e56b6c2",
+    "first": [
+     [
+      "John",
+      3,
+      5,
+      "#ff7a9344"
+     ],
+     [
+      "John",
+      8,
+      12,
+      "#ffdfa344"
+     ]
+    ],
+    "last": [
+     [
+      "Matthew",
+      5,
+      1,
+      "#b9f27c44"
+     ]
+    ]
+   },
+   "lexical_favorites": {
+    "count": 0,
+    "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "first": [],
+    "last": []
+   },
+   "notes": {
+    "count": 4,
+    "digest": "5a3c43352d5f47456702f89be9472439d9f981f5a7c0e98d135b03d3cb77d8b1",
+    "first": [
+     [
+      1,
+      "John",
+      3,
+      1,
+      "Testing this verse is cool...",
+      "2026-02-28 23:56:34"
+     ],
+     [
+      2,
+      "John",
+      3,
+      1,
+      "Testing this verse is cool...",
+      "2026-02-28 23:56:36"
+     ]
+    ],
+    "last": [
+     [
+      4,
+      "John",
+      3,
+      1,
+      "Testing this verse is cool...",
+      "2026-03-01 01:17:11"
+     ]
+    ]
+   },
+   "vocab_list": {
+    "count": 0,
+    "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "first": [],
+    "last": []
+   }
+  }
+ },
+ "content_after": {
+  "schema": [
+   "CREATE TABLE book_metadata (book TEXT PRIMARY KEY, author TEXT, date TEXT, audience TEXT, context TEXT)",
+   "CREATE TABLE chapter_summaries (book TEXT, chapter INTEGER, summary TEXT, PRIMARY KEY(book, chapter))",
+   "CREATE TABLE cross_references (id INTEGER PRIMARY KEY, from_book TEXT, from_chapter INTEGER, from_verse INTEGER, to_book TEXT, to_chapter INTEGER, to_verse INTEGER)",
+   "CREATE INDEX idx_interlinear_lookup ON interlinear (book, chapter, verse)",
+   "CREATE INDEX idx_interlinear_source ON interlinear (book, chapter, verse, source)",
+   "CREATE INDEX idx_interlinear_strongs ON interlinear (strongs)",
+   "CREATE UNIQUE INDEX idx_interlinear_unique ON interlinear (book, chapter, verse, word_index, source)",
+   "CREATE INDEX idx_lexicon_lang ON lexicon (language)",
+   "CREATE UNIQUE INDEX idx_verse_lookup ON verses (book, chapter, verse, version)",
+   "CREATE INDEX idx_xref_lookup ON cross_references (from_book, from_chapter, from_verse)",
+   "CREATE TABLE interlinear (id INTEGER PRIMARY KEY, book TEXT, chapter INTEGER, verse INTEGER, word_index INTEGER, original_text TEXT, translation TEXT, strongs TEXT, morphology TEXT, source TEXT NOT NULL DEFAULT '')",
+   "CREATE TABLE lexicon (strongs TEXT PRIMARY KEY, language TEXT, lemma TEXT, transliteration TEXT, definition TEXT, usage TEXT)",
+   "CREATE TABLE verses (id INTEGER PRIMARY KEY, book TEXT, chapter INTEGER, verse INTEGER, text TEXT, version TEXT, footnotes TEXT)",
+   "CREATE TABLE versions (id INTEGER PRIMARY KEY, slug TEXT UNIQUE, name TEXT)"
+  ],
+  "tables": {
+   "book_metadata": {
+    "count": 0,
+    "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "first": [],
+    "last": []
+   },
+   "chapter_summaries": {
+    "count": 0,
+    "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "first": [],
+    "last": []
+   },
+   "cross_references": {
+    "count": 0,
+    "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "first": [],
+    "last": []
+   },
+   "interlinear": {
+    "count": 1601,
+    "digest": "6fecde30cc04f8dba75dc9035bbae47d139d45f1a9663793556b47a619e7c790",
+    "first": [
+     [
+      1,
+      "John",
+      3,
+      1,
+      0,
+      "Ἦν",
+      "There was",
+      "1510",
+      "V-IIA-3S",
+      "GNT"
+     ],
+     [
+      2,
+      "John",
+      3,
+      1,
+      1,
+      "δὲ",
+      "now",
+      "1161",
+      "Conj",
+      "GNT"
+     ]
+    ],
+    "last": [
+     [
+      238080,
+      "John",
+      4,
+      54,
+      14,
+      "Γαλιλαίαν",
+      "Galilee",
+      "G1056",
+      "N-AFS",
+      "GNT"
+     ]
+    ]
+   },
+   "lexicon": {
+    "count": 6338,
+    "digest": "b32368bcbe48ce45173c3dfb8f541d184a98e2163db0abd2a88a536531af1342",
+    "first": [
+     [
+      "H8219",
+      "hebrew",
+      "",
+      "",
+      "",
+      ""
+     ],
+     [
+      "G1049",
+      "greek",
+      "",
+      "",
+      "",
+      ""
+     ]
+    ],
+    "last": [
+     [
+      "G975",
+      "greek",
+      "",
+      "",
+      "",
+      ""
+     ]
+    ]
+   },
+   "verses": {
+    "count": 115,
+    "digest": "a059677df9f0bbd091f5868309652eab4597b19cf66a2a0d2a7637447a4480c0",
+    "first": [
+     [
+      52,
+      "John",
+      3,
+      1,
+      "There was a man of the Pharisees named Nicodemus, a ruler of the Jews.",
+      "NKJV",
+      null
+     ],
+     [
+      53,
+      "John",
+      3,
+      2,
+      "This man came to Jesus by night and said to Him, “Rabbi, we know that You are a teacher come from God; for no one can do these signs that You do unless God is with him.”",
+      "NKJV",
+      null
+     ]
+    ],
+    "last": [
+     [
+      30729,
+      "Jude",
+      1,
+      25,
+      "To God our Savior, Who alone is wise, Be glory and majesty, Dominion and power, Both now and forever. Amen.",
+      "NKJV",
+      null
+     ]
+    ]
+   },
+   "versions": {
+    "count": 4,
+    "digest": "29990e9051486293a02c31e716bea8ceca95d07ed28471657165fa0e901ecf6e",
+    "first": [
+     [
+      1,
+      "NKJV",
+      "New King James Version"
+     ],
+     [
+      2,
+      "GRK",
+      "Greek Interlinear"
+     ]
+    ],
+    "last": [
+     [
+      4,
+      "LXXE",
+      "Brenton's English Septuagint (1851)"
+     ]
+    ]
+   }
+  }
+ }
+}

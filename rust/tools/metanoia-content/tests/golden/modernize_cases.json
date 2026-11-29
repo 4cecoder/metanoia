@@ -1,0 +1,70 @@
+[
+  {
+    "input": "Thou shalt not, thee and thy thine, and ye.",
+    "output": "You shall not, you and your your, and you."
+  },
+  {
+    "input": "THOU ART THE LORD. Thou art. THY house. Thy house. Thine eyes.",
+    "output": "YOU ARE THE LORD. You are. YOUR house. Your house. Your eyes."
+  },
+  {
+    "input": "'Tis true, 'twas done, 'twere so, 'twill be. 'TIS 'TWAS 'Tis 'Twas",
+    "output": "it is true, it was done, it were so, it will be. IT IS IT WAS it is it was"
+  },
+  {
+    "input": "hath hast hadst doth dost didst wast wert wilt wouldst shalt shouldst canst couldst mayest mightst",
+    "output": "has have had does do did were were will would shall should can could may might"
+  },
+  {
+    "input": "Hath Hast Hadst Doth Dost Didst Wast Wert Wilt Wouldst Shalt Shouldst Canst Couldst Mayest Mightst",
+    "output": "Has Have Had Does Do Did Were Were Will Would Shall Should Can Could May Might"
+  },
+  {
+    "input": "He saith, she maketh, it cometh, SAITH Cometh beholdeth knoweth thinketh",
+    "output": "He says, she makes, it comes, SAYS Comes beholds knows thinks"
+  },
+  {
+    "input": "goeth doeth giveth loveth seeth standeth sitteth heareth speaketh seemeth dwelleth taketh becometh",
+    "output": "goes does gives loves sees stands sits hears speaks seems dwells takes becomes"
+  },
+  {
+    "input": "Crosseth touccheth waxeth boxeth echoeth passeth cryeth hopeth",
+    "output": "Crosses toucches waxes boxes echoes passes crys hops"
+  },
+  {
+    "input": "Ashbeth Nazareth Bethel Seth Gath Bethlehem abeth ab eth",
+    "output": "Ashbs Nazars Bethel Seth Gath Bethlehem abeth ab eth"
+  },
+  {
+    "input": "lighthouse eye they thyself Ye yes eye's",
+    "output": "lighthouse eye they thyself You yes eye's"
+  },
+  {
+    "input": "bos'tis o'thou thou'rt thee's Art ART",
+    "output": "bos'tis o'you you'rt you's Are ARE"
+  },
+  {
+    "input": "  a   b \t c \n d  ",
+    "output": "a b c d"
+  },
+  {
+    "input": "",
+    "output": ""
+  },
+  {
+    "input": "no archaic words here at all",
+    "output": "no archaic words here at all"
+  },
+  {
+    "input": "Thou, thou; thee. thee! ye? Ye: THEE thY",
+    "output": "You, you; you. you! you? You: YOU your"
+  },
+  {
+    "input": "'tis's 'twas's 'tis-thou",
+    "output": "it is's it was's it is-you"
+  },
+  {
+    "input": "Blessed is the man that walketh not in the counsel of the ungodly, nor standeth in the way of sinners.",
+    "output": "Blessed is the man that walks not in the counsel of the ungodly, nor stands in the way of sinners."
+  }
+]

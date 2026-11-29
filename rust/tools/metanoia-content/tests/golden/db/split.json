@@ -1,0 +1,1344 @@
+{
+ "manifest": {
+  "version": 1,
+  "source_sha256": "c4127ea721664d9225ebb1495e69711e19d8844208ca2ac2842bbd1aad9c7011",
+  "shards": [
+   {
+    "file": "core.db",
+    "counts": {
+     "verses": 0,
+     "interlinear": 0,
+     "lexicon": 0,
+     "book_metadata": 0,
+     "chapter_summaries": 0,
+     "cross_references": 0,
+     "versions": 4
+    },
+    "schema": "core",
+    "primacy": "core",
+    "license": "Mixed (PD + CC BY-SA where noted)",
+    "tables": [
+     "versions",
+     "book_metadata",
+     "chapter_summaries",
+     "cross_references"
+    ],
+    "keep_sql": null
+   },
+   {
+    "file": "verses.lxxe.db",
+    "counts": {
+     "verses": 0,
+     "interlinear": 0,
+     "lexicon": 0,
+     "book_metadata": 0,
+     "chapter_summaries": 0,
+     "cross_references": 0,
+     "versions": 4
+    },
+    "schema": "en_lxxe",
+    "primacy": "primary",
+    "license": "PD (Brenton 1851) via eBible.org/eng-Brenton_usfm.zip",
+    "source": "import_brenton_septuagint.py",
+    "keep_sql": "verses.version='LXXE'",
+    "tables": [
+     "verses",
+     "versions"
+    ]
+   },
+   {
+    "file": "verses.nkjv.db",
+    "counts": {
+     "verses": 115,
+     "interlinear": 0,
+     "lexicon": 0,
+     "book_metadata": 0,
+     "chapter_summaries": 0,
+     "cross_references": 0,
+     "versions": 4
+    },
+    "schema": "en_nkjv",
+    "primacy": "buried",
+    "license": "Copyrighted (Thomas Nelson) — will be replaced by verses.web.db",
+    "keep_sql": "verses.version='NKJV'",
+    "tables": [
+     "verses",
+     "versions"
+    ],
+    "bundle": false,
+    "replaced_by": "verses.web.db"
+   },
+   {
+    "file": "interlinear.lxx.db",
+    "counts": {
+     "verses": 0,
+     "interlinear": 0,
+     "lexicon": 0,
+     "book_metadata": 0,
+     "chapter_summaries": 0,
+     "cross_references": 0,
+     "versions": 0
+    },
+    "schema": "el_lxx",
+    "primacy": "primary",
+    "license": "Apostolic Polyglot via biblehub scrape (cache_lxx_interlinear.py)",
+    "keep_sql": "interlinear.source='LXX'",
+    "tables": [
+     "interlinear"
+    ]
+   },
+   {
+    "file": "interlinear.gnt.db",
+    "counts": {
+     "verses": 0,
+     "interlinear": 1601,
+     "lexicon": 0,
+     "book_metadata": 0,
+     "chapter_summaries": 0,
+     "cross_references": 0,
+     "versions": 0
+    },
+    "schema": "el_gnt",
+    "primacy": "primary",
+    "license": "SBLGNT-adjacent GNT",
+    "keep_sql": "interlinear.source='GNT'",
+    "tables": [
+     "interlinear"
+    ]
+   },
+   {
+    "file": "interlinear.mt.db",
+    "counts": {
+     "verses": 0,
+     "interlinear": 0,
+     "lexicon": 0,
+     "book_metadata": 0,
+     "chapter_summaries": 0,
+     "cross_references": 0,
+     "versions": 0
+    },
+    "schema": "he_mt",
+    "primacy": "buried",
+    "license": "WLC Free via tanach.us",
+    "keep_sql": "interlinear.source='MT'",
+    "tables": [
+     "interlinear"
+    ],
+    "bundle": false
+   },
+   {
+    "file": "lexicon.db",
+    "counts": {
+     "verses": 0,
+     "interlinear": 0,
+     "lexicon": 6338,
+     "book_metadata": 0,
+     "chapter_summaries": 0,
+     "cross_references": 0,
+     "versions": 0
+    },
+    "schema": "lex",
+    "primacy": "shared",
+    "license": "Strong's / lexicon composite",
+    "tables": [
+     "lexicon"
+    ],
+    "keep_sql": null
+   }
+  ],
+  "default_bundle": [
+   "core.db",
+   "verses.lxxe.db",
+   "interlinear.lxx.db",
+   "interlinear.gnt.db",
+   "lexicon.db"
+  ],
+  "notes": "NKJV shard is buried (bundle:false) and will be replaced by verses.web.db (WEB PD). See site/src/app/learn/english.",
+  "source_name": "bible_fixture.db"
+ },
+ "shards": {
+  "core.db": {
+   "schema": [
+    "CREATE TABLE book_metadata (book TEXT PRIMARY KEY, author TEXT, date TEXT, audience TEXT, context TEXT)",
+    "CREATE TABLE bookmarks (id INTEGER PRIMARY KEY, book TEXT, chapter INTEGER, verse INTEGER, note TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)",
+    "CREATE TABLE chapter_summaries (book TEXT, chapter INTEGER, summary TEXT, PRIMARY KEY(book, chapter))",
+    "CREATE TABLE cross_references (id INTEGER PRIMARY KEY, from_book TEXT, from_chapter INTEGER, from_verse INTEGER, to_book TEXT, to_chapter INTEGER, to_verse INTEGER)",
+    "CREATE TABLE highlights (book TEXT, chapter INTEGER, verse INTEGER, color TEXT, PRIMARY KEY(book, chapter, verse))",
+    "CREATE INDEX idx_interlinear_lookup ON interlinear (book, chapter, verse)",
+    "CREATE INDEX idx_interlinear_source ON interlinear (book, chapter, verse, source)",
+    "CREATE INDEX idx_interlinear_strongs ON interlinear (strongs)",
+    "CREATE UNIQUE INDEX idx_interlinear_unique ON interlinear (book, chapter, verse, word_index, source)",
+    "CREATE INDEX idx_lexicon_lang ON lexicon (language)",
+    "CREATE UNIQUE INDEX idx_verse_lookup ON verses (book, chapter, verse, version)",
+    "CREATE INDEX idx_xref_lookup ON cross_references (from_book, from_chapter, from_verse)",
+    "CREATE TABLE interlinear (id INTEGER PRIMARY KEY, book TEXT, chapter INTEGER, verse INTEGER, word_index INTEGER, original_text TEXT, translation TEXT, strongs TEXT, morphology TEXT, source TEXT NOT NULL DEFAULT '')",
+    "CREATE TABLE lexical_favorites (strongs TEXT PRIMARY KEY, lemma TEXT, definition TEXT)",
+    "CREATE TABLE lexicon (strongs TEXT PRIMARY KEY, language TEXT, lemma TEXT, transliteration TEXT, definition TEXT, usage TEXT)",
+    "CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, book TEXT, chapter INTEGER, verse INTEGER, content TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)",
+    "CREATE TABLE sqlite_sequence(name,seq)",
+    "CREATE TABLE verses (id INTEGER PRIMARY KEY, book TEXT, chapter INTEGER, verse INTEGER, text TEXT, version TEXT, footnotes TEXT)",
+    "CREATE TABLE versions (id INTEGER PRIMARY KEY, slug TEXT UNIQUE, name TEXT)",
+    "CREATE TABLE vocab_list (id INTEGER PRIMARY KEY, word TEXT, language TEXT, strongs TEXT, definition TEXT)"
+   ],
+   "tables": {
+    "book_metadata": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "bookmarks": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "chapter_summaries": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "cross_references": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "highlights": {
+     "count": 4,
+     "digest": "466b9c92c2d989d4d79604bc853907b7cc19f0348e3de501cce19c3b5e56b6c2",
+     "first": [
+      [
+       "John",
+       3,
+       5,
+       "#ff7a9344"
+      ],
+      [
+       "John",
+       8,
+       12,
+       "#ffdfa344"
+      ]
+     ],
+     "last": [
+      [
+       "Matthew",
+       5,
+       1,
+       "#b9f27c44"
+      ]
+     ]
+    },
+    "interlinear": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "lexical_favorites": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "lexicon": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "notes": {
+     "count": 4,
+     "digest": "5a3c43352d5f47456702f89be9472439d9f981f5a7c0e98d135b03d3cb77d8b1",
+     "first": [
+      [
+       1,
+       "John",
+       3,
+       1,
+       "Testing this verse is cool...",
+       "2026-02-28 23:56:34"
+      ],
+      [
+       2,
+       "John",
+       3,
+       1,
+       "Testing this verse is cool...",
+       "2026-02-28 23:56:36"
+      ]
+     ],
+     "last": [
+      [
+       4,
+       "John",
+       3,
+       1,
+       "Testing this verse is cool...",
+       "2026-03-01 01:17:11"
+      ]
+     ]
+    },
+    "verses": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "versions": {
+     "count": 4,
+     "digest": "29990e9051486293a02c31e716bea8ceca95d07ed28471657165fa0e901ecf6e",
+     "first": [
+      [
+       1,
+       "NKJV",
+       "New King James Version"
+      ],
+      [
+       2,
+       "GRK",
+       "Greek Interlinear"
+      ]
+     ],
+     "last": [
+      [
+       4,
+       "LXXE",
+       "Brenton's English Septuagint (1851)"
+      ]
+     ]
+    },
+    "vocab_list": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    }
+   }
+  },
+  "verses.lxxe.db": {
+   "schema": [
+    "CREATE TABLE book_metadata (book TEXT PRIMARY KEY, author TEXT, date TEXT, audience TEXT, context TEXT)",
+    "CREATE TABLE bookmarks (id INTEGER PRIMARY KEY, book TEXT, chapter INTEGER, verse INTEGER, note TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)",
+    "CREATE TABLE chapter_summaries (book TEXT, chapter INTEGER, summary TEXT, PRIMARY KEY(book, chapter))",
+    "CREATE TABLE cross_references (id INTEGER PRIMARY KEY, from_book TEXT, from_chapter INTEGER, from_verse INTEGER, to_book TEXT, to_chapter INTEGER, to_verse INTEGER)",
+    "CREATE TABLE highlights (book TEXT, chapter INTEGER, verse INTEGER, color TEXT, PRIMARY KEY(book, chapter, verse))",
+    "CREATE INDEX idx_interlinear_lookup ON interlinear (book, chapter, verse)",
+    "CREATE INDEX idx_interlinear_source ON interlinear (book, chapter, verse, source)",
+    "CREATE INDEX idx_interlinear_strongs ON interlinear (strongs)",
+    "CREATE UNIQUE INDEX idx_interlinear_unique ON interlinear (book, chapter, verse, word_index, source)",
+    "CREATE INDEX idx_lexicon_lang ON lexicon (language)",
+    "CREATE UNIQUE INDEX idx_verse_lookup ON verses (book, chapter, verse, version)",
+    "CREATE INDEX idx_xref_lookup ON cross_references (from_book, from_chapter, from_verse)",
+    "CREATE TABLE interlinear (id INTEGER PRIMARY KEY, book TEXT, chapter INTEGER, verse INTEGER, word_index INTEGER, original_text TEXT, translation TEXT, strongs TEXT, morphology TEXT, source TEXT NOT NULL DEFAULT '')",
+    "CREATE TABLE lexical_favorites (strongs TEXT PRIMARY KEY, lemma TEXT, definition TEXT)",
+    "CREATE TABLE lexicon (strongs TEXT PRIMARY KEY, language TEXT, lemma TEXT, transliteration TEXT, definition TEXT, usage TEXT)",
+    "CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, book TEXT, chapter INTEGER, verse INTEGER, content TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)",
+    "CREATE TABLE sqlite_sequence(name,seq)",
+    "CREATE TABLE verses (id INTEGER PRIMARY KEY, book TEXT, chapter INTEGER, verse INTEGER, text TEXT, version TEXT, footnotes TEXT)",
+    "CREATE TABLE versions (id INTEGER PRIMARY KEY, slug TEXT UNIQUE, name TEXT)",
+    "CREATE TABLE vocab_list (id INTEGER PRIMARY KEY, word TEXT, language TEXT, strongs TEXT, definition TEXT)"
+   ],
+   "tables": {
+    "book_metadata": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "bookmarks": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "chapter_summaries": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "cross_references": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "highlights": {
+     "count": 4,
+     "digest": "466b9c92c2d989d4d79604bc853907b7cc19f0348e3de501cce19c3b5e56b6c2",
+     "first": [
+      [
+       "John",
+       3,
+       5,
+       "#ff7a9344"
+      ],
+      [
+       "John",
+       8,
+       12,
+       "#ffdfa344"
+      ]
+     ],
+     "last": [
+      [
+       "Matthew",
+       5,
+       1,
+       "#b9f27c44"
+      ]
+     ]
+    },
+    "interlinear": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "lexical_favorites": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "lexicon": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "notes": {
+     "count": 4,
+     "digest": "5a3c43352d5f47456702f89be9472439d9f981f5a7c0e98d135b03d3cb77d8b1",
+     "first": [
+      [
+       1,
+       "John",
+       3,
+       1,
+       "Testing this verse is cool...",
+       "2026-02-28 23:56:34"
+      ],
+      [
+       2,
+       "John",
+       3,
+       1,
+       "Testing this verse is cool...",
+       "2026-02-28 23:56:36"
+      ]
+     ],
+     "last": [
+      [
+       4,
+       "John",
+       3,
+       1,
+       "Testing this verse is cool...",
+       "2026-03-01 01:17:11"
+      ]
+     ]
+    },
+    "verses": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "versions": {
+     "count": 4,
+     "digest": "29990e9051486293a02c31e716bea8ceca95d07ed28471657165fa0e901ecf6e",
+     "first": [
+      [
+       1,
+       "NKJV",
+       "New King James Version"
+      ],
+      [
+       2,
+       "GRK",
+       "Greek Interlinear"
+      ]
+     ],
+     "last": [
+      [
+       4,
+       "LXXE",
+       "Brenton's English Septuagint (1851)"
+      ]
+     ]
+    },
+    "vocab_list": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    }
+   }
+  },
+  "verses.nkjv.db": {
+   "schema": [
+    "CREATE TABLE book_metadata (book TEXT PRIMARY KEY, author TEXT, date TEXT, audience TEXT, context TEXT)",
+    "CREATE TABLE bookmarks (id INTEGER PRIMARY KEY, book TEXT, chapter INTEGER, verse INTEGER, note TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)",
+    "CREATE TABLE chapter_summaries (book TEXT, chapter INTEGER, summary TEXT, PRIMARY KEY(book, chapter))",
+    "CREATE TABLE cross_references (id INTEGER PRIMARY KEY, from_book TEXT, from_chapter INTEGER, from_verse INTEGER, to_book TEXT, to_chapter INTEGER, to_verse INTEGER)",
+    "CREATE TABLE highlights (book TEXT, chapter INTEGER, verse INTEGER, color TEXT, PRIMARY KEY(book, chapter, verse))",
+    "CREATE INDEX idx_interlinear_lookup ON interlinear (book, chapter, verse)",
+    "CREATE INDEX idx_interlinear_source ON interlinear (book, chapter, verse, source)",
+    "CREATE INDEX idx_interlinear_strongs ON interlinear (strongs)",
+    "CREATE UNIQUE INDEX idx_interlinear_unique ON interlinear (book, chapter, verse, word_index, source)",
+    "CREATE INDEX idx_lexicon_lang ON lexicon (language)",
+    "CREATE UNIQUE INDEX idx_verse_lookup ON verses (book, chapter, verse, version)",
+    "CREATE INDEX idx_xref_lookup ON cross_references (from_book, from_chapter, from_verse)",
+    "CREATE TABLE interlinear (id INTEGER PRIMARY KEY, book TEXT, chapter INTEGER, verse INTEGER, word_index INTEGER, original_text TEXT, translation TEXT, strongs TEXT, morphology TEXT, source TEXT NOT NULL DEFAULT '')",
+    "CREATE TABLE lexical_favorites (strongs TEXT PRIMARY KEY, lemma TEXT, definition TEXT)",
+    "CREATE TABLE lexicon (strongs TEXT PRIMARY KEY, language TEXT, lemma TEXT, transliteration TEXT, definition TEXT, usage TEXT)",
+    "CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, book TEXT, chapter INTEGER, verse INTEGER, content TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)",
+    "CREATE TABLE sqlite_sequence(name,seq)",
+    "CREATE TABLE verses (id INTEGER PRIMARY KEY, book TEXT, chapter INTEGER, verse INTEGER, text TEXT, version TEXT, footnotes TEXT)",
+    "CREATE TABLE versions (id INTEGER PRIMARY KEY, slug TEXT UNIQUE, name TEXT)",
+    "CREATE TABLE vocab_list (id INTEGER PRIMARY KEY, word TEXT, language TEXT, strongs TEXT, definition TEXT)"
+   ],
+   "tables": {
+    "book_metadata": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "bookmarks": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "chapter_summaries": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "cross_references": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "highlights": {
+     "count": 4,
+     "digest": "466b9c92c2d989d4d79604bc853907b7cc19f0348e3de501cce19c3b5e56b6c2",
+     "first": [
+      [
+       "John",
+       3,
+       5,
+       "#ff7a9344"
+      ],
+      [
+       "John",
+       8,
+       12,
+       "#ffdfa344"
+      ]
+     ],
+     "last": [
+      [
+       "Matthew",
+       5,
+       1,
+       "#b9f27c44"
+      ]
+     ]
+    },
+    "interlinear": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "lexical_favorites": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "lexicon": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "notes": {
+     "count": 4,
+     "digest": "5a3c43352d5f47456702f89be9472439d9f981f5a7c0e98d135b03d3cb77d8b1",
+     "first": [
+      [
+       1,
+       "John",
+       3,
+       1,
+       "Testing this verse is cool...",
+       "2026-02-28 23:56:34"
+      ],
+      [
+       2,
+       "John",
+       3,
+       1,
+       "Testing this verse is cool...",
+       "2026-02-28 23:56:36"
+      ]
+     ],
+     "last": [
+      [
+       4,
+       "John",
+       3,
+       1,
+       "Testing this verse is cool...",
+       "2026-03-01 01:17:11"
+      ]
+     ]
+    },
+    "verses": {
+     "count": 115,
+     "digest": "a059677df9f0bbd091f5868309652eab4597b19cf66a2a0d2a7637447a4480c0",
+     "first": [
+      [
+       52,
+       "John",
+       3,
+       1,
+       "There was a man of the Pharisees named Nicodemus, a ruler of the Jews.",
+       "NKJV",
+       null
+      ],
+      [
+       53,
+       "John",
+       3,
+       2,
+       "This man came to Jesus by night and said to Him, “Rabbi, we know that You are a teacher come from God; for no one can do these signs that You do unless God is with him.”",
+       "NKJV",
+       null
+      ]
+     ],
+     "last": [
+      [
+       30729,
+       "Jude",
+       1,
+       25,
+       "To God our Savior, Who alone is wise, Be glory and majesty, Dominion and power, Both now and forever. Amen.",
+       "NKJV",
+       null
+      ]
+     ]
+    },
+    "versions": {
+     "count": 4,
+     "digest": "29990e9051486293a02c31e716bea8ceca95d07ed28471657165fa0e901ecf6e",
+     "first": [
+      [
+       1,
+       "NKJV",
+       "New King James Version"
+      ],
+      [
+       2,
+       "GRK",
+       "Greek Interlinear"
+      ]
+     ],
+     "last": [
+      [
+       4,
+       "LXXE",
+       "Brenton's English Septuagint (1851)"
+      ]
+     ]
+    },
+    "vocab_list": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    }
+   }
+  },
+  "interlinear.lxx.db": {
+   "schema": [
+    "CREATE TABLE book_metadata (book TEXT PRIMARY KEY, author TEXT, date TEXT, audience TEXT, context TEXT)",
+    "CREATE TABLE bookmarks (id INTEGER PRIMARY KEY, book TEXT, chapter INTEGER, verse INTEGER, note TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)",
+    "CREATE TABLE chapter_summaries (book TEXT, chapter INTEGER, summary TEXT, PRIMARY KEY(book, chapter))",
+    "CREATE TABLE cross_references (id INTEGER PRIMARY KEY, from_book TEXT, from_chapter INTEGER, from_verse INTEGER, to_book TEXT, to_chapter INTEGER, to_verse INTEGER)",
+    "CREATE TABLE highlights (book TEXT, chapter INTEGER, verse INTEGER, color TEXT, PRIMARY KEY(book, chapter, verse))",
+    "CREATE INDEX idx_interlinear_lookup ON interlinear (book, chapter, verse)",
+    "CREATE INDEX idx_interlinear_source ON interlinear (book, chapter, verse, source)",
+    "CREATE INDEX idx_interlinear_strongs ON interlinear (strongs)",
+    "CREATE UNIQUE INDEX idx_interlinear_unique ON interlinear (book, chapter, verse, word_index, source)",
+    "CREATE INDEX idx_lexicon_lang ON lexicon (language)",
+    "CREATE UNIQUE INDEX idx_verse_lookup ON verses (book, chapter, verse, version)",
+    "CREATE INDEX idx_xref_lookup ON cross_references (from_book, from_chapter, from_verse)",
+    "CREATE TABLE interlinear (id INTEGER PRIMARY KEY, book TEXT, chapter INTEGER, verse INTEGER, word_index INTEGER, original_text TEXT, translation TEXT, strongs TEXT, morphology TEXT, source TEXT NOT NULL DEFAULT '')",
+    "CREATE TABLE lexical_favorites (strongs TEXT PRIMARY KEY, lemma TEXT, definition TEXT)",
+    "CREATE TABLE lexicon (strongs TEXT PRIMARY KEY, language TEXT, lemma TEXT, transliteration TEXT, definition TEXT, usage TEXT)",
+    "CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, book TEXT, chapter INTEGER, verse INTEGER, content TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)",
+    "CREATE TABLE sqlite_sequence(name,seq)",
+    "CREATE TABLE verses (id INTEGER PRIMARY KEY, book TEXT, chapter INTEGER, verse INTEGER, text TEXT, version TEXT, footnotes TEXT)",
+    "CREATE TABLE versions (id INTEGER PRIMARY KEY, slug TEXT UNIQUE, name TEXT)",
+    "CREATE TABLE vocab_list (id INTEGER PRIMARY KEY, word TEXT, language TEXT, strongs TEXT, definition TEXT)"
+   ],
+   "tables": {
+    "book_metadata": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "bookmarks": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "chapter_summaries": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "cross_references": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "highlights": {
+     "count": 4,
+     "digest": "466b9c92c2d989d4d79604bc853907b7cc19f0348e3de501cce19c3b5e56b6c2",
+     "first": [
+      [
+       "John",
+       3,
+       5,
+       "#ff7a9344"
+      ],
+      [
+       "John",
+       8,
+       12,
+       "#ffdfa344"
+      ]
+     ],
+     "last": [
+      [
+       "Matthew",
+       5,
+       1,
+       "#b9f27c44"
+      ]
+     ]
+    },
+    "interlinear": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "lexical_favorites": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "lexicon": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "notes": {
+     "count": 4,
+     "digest": "5a3c43352d5f47456702f89be9472439d9f981f5a7c0e98d135b03d3cb77d8b1",
+     "first": [
+      [
+       1,
+       "John",
+       3,
+       1,
+       "Testing this verse is cool...",
+       "2026-02-28 23:56:34"
+      ],
+      [
+       2,
+       "John",
+       3,
+       1,
+       "Testing this verse is cool...",
+       "2026-02-28 23:56:36"
+      ]
+     ],
+     "last": [
+      [
+       4,
+       "John",
+       3,
+       1,
+       "Testing this verse is cool...",
+       "2026-03-01 01:17:11"
+      ]
+     ]
+    },
+    "verses": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "versions": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "vocab_list": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    }
+   }
+  },
+  "interlinear.gnt.db": {
+   "schema": [
+    "CREATE TABLE book_metadata (book TEXT PRIMARY KEY, author TEXT, date TEXT, audience TEXT, context TEXT)",
+    "CREATE TABLE bookmarks (id INTEGER PRIMARY KEY, book TEXT, chapter INTEGER, verse INTEGER, note TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)",
+    "CREATE TABLE chapter_summaries (book TEXT, chapter INTEGER, summary TEXT, PRIMARY KEY(book, chapter))",
+    "CREATE TABLE cross_references (id INTEGER PRIMARY KEY, from_book TEXT, from_chapter INTEGER, from_verse INTEGER, to_book TEXT, to_chapter INTEGER, to_verse INTEGER)",
+    "CREATE TABLE highlights (book TEXT, chapter INTEGER, verse INTEGER, color TEXT, PRIMARY KEY(book, chapter, verse))",
+    "CREATE INDEX idx_interlinear_lookup ON interlinear (book, chapter, verse)",
+    "CREATE INDEX idx_interlinear_source ON interlinear (book, chapter, verse, source)",
+    "CREATE INDEX idx_interlinear_strongs ON interlinear (strongs)",
+    "CREATE UNIQUE INDEX idx_interlinear_unique ON interlinear (book, chapter, verse, word_index, source)",
+    "CREATE INDEX idx_lexicon_lang ON lexicon (language)",
+    "CREATE UNIQUE INDEX idx_verse_lookup ON verses (book, chapter, verse, version)",
+    "CREATE INDEX idx_xref_lookup ON cross_references (from_book, from_chapter, from_verse)",
+    "CREATE TABLE interlinear (id INTEGER PRIMARY KEY, book TEXT, chapter INTEGER, verse INTEGER, word_index INTEGER, original_text TEXT, translation TEXT, strongs TEXT, morphology TEXT, source TEXT NOT NULL DEFAULT '')",
+    "CREATE TABLE lexical_favorites (strongs TEXT PRIMARY KEY, lemma TEXT, definition TEXT)",
+    "CREATE TABLE lexicon (strongs TEXT PRIMARY KEY, language TEXT, lemma TEXT, transliteration TEXT, definition TEXT, usage TEXT)",
+    "CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, book TEXT, chapter INTEGER, verse INTEGER, content TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)",
+    "CREATE TABLE sqlite_sequence(name,seq)",
+    "CREATE TABLE verses (id INTEGER PRIMARY KEY, book TEXT, chapter INTEGER, verse INTEGER, text TEXT, version TEXT, footnotes TEXT)",
+    "CREATE TABLE versions (id INTEGER PRIMARY KEY, slug TEXT UNIQUE, name TEXT)",
+    "CREATE TABLE vocab_list (id INTEGER PRIMARY KEY, word TEXT, language TEXT, strongs TEXT, definition TEXT)"
+   ],
+   "tables": {
+    "book_metadata": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "bookmarks": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "chapter_summaries": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "cross_references": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "highlights": {
+     "count": 4,
+     "digest": "466b9c92c2d989d4d79604bc853907b7cc19f0348e3de501cce19c3b5e56b6c2",
+     "first": [
+      [
+       "John",
+       3,
+       5,
+       "#ff7a9344"
+      ],
+      [
+       "John",
+       8,
+       12,
+       "#ffdfa344"
+      ]
+     ],
+     "last": [
+      [
+       "Matthew",
+       5,
+       1,
+       "#b9f27c44"
+      ]
+     ]
+    },
+    "interlinear": {
+     "count": 1601,
+     "digest": "6fecde30cc04f8dba75dc9035bbae47d139d45f1a9663793556b47a619e7c790",
+     "first": [
+      [
+       1,
+       "John",
+       3,
+       1,
+       0,
+       "Ἦν",
+       "There was",
+       "1510",
+       "V-IIA-3S",
+       "GNT"
+      ],
+      [
+       2,
+       "John",
+       3,
+       1,
+       1,
+       "δὲ",
+       "now",
+       "1161",
+       "Conj",
+       "GNT"
+      ]
+     ],
+     "last": [
+      [
+       238080,
+       "John",
+       4,
+       54,
+       14,
+       "Γαλιλαίαν",
+       "Galilee",
+       "G1056",
+       "N-AFS",
+       "GNT"
+      ]
+     ]
+    },
+    "lexical_favorites": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "lexicon": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "notes": {
+     "count": 4,
+     "digest": "5a3c43352d5f47456702f89be9472439d9f981f5a7c0e98d135b03d3cb77d8b1",
+     "first": [
+      [
+       1,
+       "John",
+       3,
+       1,
+       "Testing this verse is cool...",
+       "2026-02-28 23:56:34"
+      ],
+      [
+       2,
+       "John",
+       3,
+       1,
+       "Testing this verse is cool...",
+       "2026-02-28 23:56:36"
+      ]
+     ],
+     "last": [
+      [
+       4,
+       "John",
+       3,
+       1,
+       "Testing this verse is cool...",
+       "2026-03-01 01:17:11"
+      ]
+     ]
+    },
+    "verses": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "versions": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "vocab_list": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    }
+   }
+  },
+  "interlinear.mt.db": {
+   "schema": [
+    "CREATE TABLE book_metadata (book TEXT PRIMARY KEY, author TEXT, date TEXT, audience TEXT, context TEXT)",
+    "CREATE TABLE bookmarks (id INTEGER PRIMARY KEY, book TEXT, chapter INTEGER, verse INTEGER, note TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)",
+    "CREATE TABLE chapter_summaries (book TEXT, chapter INTEGER, summary TEXT, PRIMARY KEY(book, chapter))",
+    "CREATE TABLE cross_references (id INTEGER PRIMARY KEY, from_book TEXT, from_chapter INTEGER, from_verse INTEGER, to_book TEXT, to_chapter INTEGER, to_verse INTEGER)",
+    "CREATE TABLE highlights (book TEXT, chapter INTEGER, verse INTEGER, color TEXT, PRIMARY KEY(book, chapter, verse))",
+    "CREATE INDEX idx_interlinear_lookup ON interlinear (book, chapter, verse)",
+    "CREATE INDEX idx_interlinear_source ON interlinear (book, chapter, verse, source)",
+    "CREATE INDEX idx_interlinear_strongs ON interlinear (strongs)",
+    "CREATE UNIQUE INDEX idx_interlinear_unique ON interlinear (book, chapter, verse, word_index, source)",
+    "CREATE INDEX idx_lexicon_lang ON lexicon (language)",
+    "CREATE UNIQUE INDEX idx_verse_lookup ON verses (book, chapter, verse, version)",
+    "CREATE INDEX idx_xref_lookup ON cross_references (from_book, from_chapter, from_verse)",
+    "CREATE TABLE interlinear (id INTEGER PRIMARY KEY, book TEXT, chapter INTEGER, verse INTEGER, word_index INTEGER, original_text TEXT, translation TEXT, strongs TEXT, morphology TEXT, source TEXT NOT NULL DEFAULT '')",
+    "CREATE TABLE lexical_favorites (strongs TEXT PRIMARY KEY, lemma TEXT, definition TEXT)",
+    "CREATE TABLE lexicon (strongs TEXT PRIMARY KEY, language TEXT, lemma TEXT, transliteration TEXT, definition TEXT, usage TEXT)",
+    "CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, book TEXT, chapter INTEGER, verse INTEGER, content TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)",
+    "CREATE TABLE sqlite_sequence(name,seq)",
+    "CREATE TABLE verses (id INTEGER PRIMARY KEY, book TEXT, chapter INTEGER, verse INTEGER, text TEXT, version TEXT, footnotes TEXT)",
+    "CREATE TABLE versions (id INTEGER PRIMARY KEY, slug TEXT UNIQUE, name TEXT)",
+    "CREATE TABLE vocab_list (id INTEGER PRIMARY KEY, word TEXT, language TEXT, strongs TEXT, definition TEXT)"
+   ],
+   "tables": {
+    "book_metadata": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "bookmarks": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "chapter_summaries": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "cross_references": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "highlights": {
+     "count": 4,
+     "digest": "466b9c92c2d989d4d79604bc853907b7cc19f0348e3de501cce19c3b5e56b6c2",
+     "first": [
+      [
+       "John",
+       3,
+       5,
+       "#ff7a9344"
+      ],
+      [
+       "John",
+       8,
+       12,
+       "#ffdfa344"
+      ]
+     ],
+     "last": [
+      [
+       "Matthew",
+       5,
+       1,
+       "#b9f27c44"
+      ]
+     ]
+    },
+    "interlinear": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "lexical_favorites": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "lexicon": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "notes": {
+     "count": 4,
+     "digest": "5a3c43352d5f47456702f89be9472439d9f981f5a7c0e98d135b03d3cb77d8b1",
+     "first": [
+      [
+       1,
+       "John",
+       3,
+       1,
+       "Testing this verse is cool...",
+       "2026-02-28 23:56:34"
+      ],
+      [
+       2,
+       "John",
+       3,
+       1,
+       "Testing this verse is cool...",
+       "2026-02-28 23:56:36"
+      ]
+     ],
+     "last": [
+      [
+       4,
+       "John",
+       3,
+       1,
+       "Testing this verse is cool...",
+       "2026-03-01 01:17:11"
+      ]
+     ]
+    },
+    "verses": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "versions": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "vocab_list": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    }
+   }
+  },
+  "lexicon.db": {
+   "schema": [
+    "CREATE TABLE book_metadata (book TEXT PRIMARY KEY, author TEXT, date TEXT, audience TEXT, context TEXT)",
+    "CREATE TABLE bookmarks (id INTEGER PRIMARY KEY, book TEXT, chapter INTEGER, verse INTEGER, note TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)",
+    "CREATE TABLE chapter_summaries (book TEXT, chapter INTEGER, summary TEXT, PRIMARY KEY(book, chapter))",
+    "CREATE TABLE cross_references (id INTEGER PRIMARY KEY, from_book TEXT, from_chapter INTEGER, from_verse INTEGER, to_book TEXT, to_chapter INTEGER, to_verse INTEGER)",
+    "CREATE TABLE highlights (book TEXT, chapter INTEGER, verse INTEGER, color TEXT, PRIMARY KEY(book, chapter, verse))",
+    "CREATE INDEX idx_interlinear_lookup ON interlinear (book, chapter, verse)",
+    "CREATE INDEX idx_interlinear_source ON interlinear (book, chapter, verse, source)",
+    "CREATE INDEX idx_interlinear_strongs ON interlinear (strongs)",
+    "CREATE UNIQUE INDEX idx_interlinear_unique ON interlinear (book, chapter, verse, word_index, source)",
+    "CREATE INDEX idx_lexicon_lang ON lexicon (language)",
+    "CREATE UNIQUE INDEX idx_verse_lookup ON verses (book, chapter, verse, version)",
+    "CREATE INDEX idx_xref_lookup ON cross_references (from_book, from_chapter, from_verse)",
+    "CREATE TABLE interlinear (id INTEGER PRIMARY KEY, book TEXT, chapter INTEGER, verse INTEGER, word_index INTEGER, original_text TEXT, translation TEXT, strongs TEXT, morphology TEXT, source TEXT NOT NULL DEFAULT '')",
+    "CREATE TABLE lexical_favorites (strongs TEXT PRIMARY KEY, lemma TEXT, definition TEXT)",
+    "CREATE TABLE lexicon (strongs TEXT PRIMARY KEY, language TEXT, lemma TEXT, transliteration TEXT, definition TEXT, usage TEXT)",
+    "CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, book TEXT, chapter INTEGER, verse INTEGER, content TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)",
+    "CREATE TABLE sqlite_sequence(name,seq)",
+    "CREATE TABLE verses (id INTEGER PRIMARY KEY, book TEXT, chapter INTEGER, verse INTEGER, text TEXT, version TEXT, footnotes TEXT)",
+    "CREATE TABLE versions (id INTEGER PRIMARY KEY, slug TEXT UNIQUE, name TEXT)",
+    "CREATE TABLE vocab_list (id INTEGER PRIMARY KEY, word TEXT, language TEXT, strongs TEXT, definition TEXT)"
+   ],
+   "tables": {
+    "book_metadata": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "bookmarks": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "chapter_summaries": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "cross_references": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "highlights": {
+     "count": 4,
+     "digest": "466b9c92c2d989d4d79604bc853907b7cc19f0348e3de501cce19c3b5e56b6c2",
+     "first": [
+      [
+       "John",
+       3,
+       5,
+       "#ff7a9344"
+      ],
+      [
+       "John",
+       8,
+       12,
+       "#ffdfa344"
+      ]
+     ],
+     "last": [
+      [
+       "Matthew",
+       5,
+       1,
+       "#b9f27c44"
+      ]
+     ]
+    },
+    "interlinear": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "lexical_favorites": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "lexicon": {
+     "count": 6338,
+     "digest": "b32368bcbe48ce45173c3dfb8f541d184a98e2163db0abd2a88a536531af1342",
+     "first": [
+      [
+       "H8219",
+       "hebrew",
+       "",
+       "",
+       "",
+       ""
+      ],
+      [
+       "G1049",
+       "greek",
+       "",
+       "",
+       "",
+       ""
+      ]
+     ],
+     "last": [
+      [
+       "G975",
+       "greek",
+       "",
+       "",
+       "",
+       ""
+      ]
+     ]
+    },
+    "notes": {
+     "count": 4,
+     "digest": "5a3c43352d5f47456702f89be9472439d9f981f5a7c0e98d135b03d3cb77d8b1",
+     "first": [
+      [
+       1,
+       "John",
+       3,
+       1,
+       "Testing this verse is cool...",
+       "2026-02-28 23:56:34"
+      ],
+      [
+       2,
+       "John",
+       3,
+       1,
+       "Testing this verse is cool...",
+       "2026-02-28 23:56:36"
+      ]
+     ],
+     "last": [
+      [
+       4,
+       "John",
+       3,
+       1,
+       "Testing this verse is cool...",
+       "2026-03-01 01:17:11"
+      ]
+     ]
+    },
+    "verses": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "versions": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    },
+    "vocab_list": {
+     "count": 0,
+     "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "first": [],
+     "last": []
+    }
+   }
+  }
+ },
+ "fixture_sha256": "c4127ea721664d9225ebb1495e69711e19d8844208ca2ac2842bbd1aad9c7011",
+ "shard_bytes_sha256_python": {
+  "core.db": {
+   "bytes": 110592,
+   "sha256": "40c12fb82322e2c95042c2e049d287a74adf8072997772801d1f98dad3f7bfae"
+  },
+  "verses.lxxe.db": {
+   "bytes": 110592,
+   "sha256": "40c12fb82322e2c95042c2e049d287a74adf8072997772801d1f98dad3f7bfae"
+  },
+  "verses.nkjv.db": {
+   "bytes": 126976,
+   "sha256": "ac8fd21c05fc15f550d16cf1efbe62389811c1a8e8068627d267efb81e3f5807"
+  },
+  "interlinear.lxx.db": {
+   "bytes": 110592,
+   "sha256": "21da2d7142f63a6ba7a8e1086bcb75707c3a203382e1dec6d9d06bd03a2e31a1"
+  },
+  "interlinear.gnt.db": {
+   "bytes": 323584,
+   "sha256": "8a70aa8b9f953004e892a3b9b38b19fb01ff3ae1364aa78674e0ed77b2fb378f"
+  },
+  "interlinear.mt.db": {
+   "bytes": 110592,
+   "sha256": "21da2d7142f63a6ba7a8e1086bcb75707c3a203382e1dec6d9d06bd03a2e31a1"
+  },
+  "lexicon.db": {
+   "bytes": 454656,
+   "sha256": "f7d3ac3dbd42194d3f0ca0413638257c2cad6237b90b19f59c5642b0e212e54e"
+  }
+ }
+}

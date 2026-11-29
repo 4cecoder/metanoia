@@ -5,20 +5,10 @@ name: test
 # and release-unix.yml only build release artifacts on a tag push, so the tests
 # added alongside a change were never actually enforced anywhere. This is the
 # thing that turns "we wrote a test" into "the test caught something."
+# Legacy Zig/GTK pipeline: manual only since the all-Rust release (2026.11.29).
+# Removed with the Zig sources in W8.zig-removal (docs/ROADMAP.md #7).
 on:
-  push:
-    branches: ["master"]
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - 'LICENSE'
-      - '.gitignore'
-  pull_request:
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - 'LICENSE'
-      - '.gitignore'
+  workflow_dispatch:
 
 jobs:
   zig-test:

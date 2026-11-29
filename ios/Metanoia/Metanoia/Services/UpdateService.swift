@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 @Observable
 class UpdateService {
@@ -126,14 +127,14 @@ class UpdateService {
     }
     
     func shouldShowUpdateBanner() -> Bool {
-        guard updateAvailable, let release else { return false }
+        guard updateAvailable, let release = latestRelease else { return false }
         
         let dismissedVersion = UserDefaults.standard.string(forKey: "\(storageKey)_dismissed")
         return dismissedVersion != release.tagName
     }
     
     func dismissUpdateBanner() {
-        if let release {
+        if let release = latestRelease {
             UserDefaults.standard.set(release.tagName, forKey: "\(storageKey)_dismissed")
         }
     }

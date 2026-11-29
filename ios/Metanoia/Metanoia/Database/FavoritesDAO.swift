@@ -19,7 +19,13 @@ struct FavoritesDAO {
 
     func getFavorites() throws -> [Favorite] {
         try db.read { db in
-            try Favorite.fetchAll(db, sql: "SELECT strongs, lemma, definition FROM favorites")
+            try Row.fetchAll(db, sql: "SELECT strongs, lemma, definition FROM favorites").map { row in
+                Favorite(
+                    strongs: row["strongs"],
+                    lemma: row["lemma"] ?? "",
+                    definition: row["definition"] ?? ""
+                )
+            }
         }
     }
 

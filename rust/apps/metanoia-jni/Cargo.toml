@@ -1,0 +1,22 @@
+[package]
+name = "metanoia-jni"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+jni = "0.21"
+metanoia-runtime = { workspace = true }
+metanoia-assets = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+metanoia-db = { workspace = true }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

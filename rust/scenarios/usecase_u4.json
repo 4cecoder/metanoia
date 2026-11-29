@@ -1,0 +1,14 @@
+{ "name": "usecase_u4", "window": [1280, 800], "step_delay_ms": 300,
+  "steps": [
+    { "dispatch": { "type": "navigate", "passage": { "version": "greek-bible", "book": "John", "chapter": 3, "verse": null } } },
+    { "wait_for": { "path": "chapter", "variant": "ready" }, "timeout_ms": 3000 },
+    { "dispatch": { "type": "select_verse", "number": 16 } },
+    { "assert": { "path": "selection.0", "equals": 16 } },
+    { "click": { "label": "Study" } },
+    { "assert": { "path": "active_tab", "equals": "study" } },
+    { "wait_for": { "path": "study", "variant": "ready" }, "timeout_ms": 3000 },
+    { "wait_for": { "path": "study.ready.words.0.surface" }, "timeout_ms": 3000 },
+    { "dispatch": { "type": "select_word", "index": 2 } },
+    { "wait_for": { "path": "study.ready.lexicon" }, "timeout_ms": 3000 },
+    { "screenshot": "usecase_u4_word_study" }
+  ] }

@@ -4,6 +4,8 @@ struct ReaderSettingsView: View {
     @Environment(AppSettings.self) private var settings
     
     var body: some View {
+        @Bindable var settings = settings
+
         Form {
             Section("English Text") {
                 VStack(alignment: .leading, spacing: 8) {

@@ -1,0 +1,12 @@
+{ "name": "usecase_u9", "window": [1280, 800], "step_delay_ms": 300,
+  "steps": [
+    { "click": { "label": "Settings" } },
+    { "assert": { "path": "active_tab", "equals": "settings" } },
+    { "dispatch": { "type": "update_settings", "patch": { "theme_mode": "day", "english_font_size": 24, "reduce_motion": true, "glass_quality": "static" } } },
+    { "assert": { "path": "settings.theme_mode", "equals": "day" } },
+    { "assert": { "path": "settings.english_font_size", "equals": 24 } },
+    { "assert": { "path": "settings.reduce_motion", "equals": true } },
+    { "assert": { "path": "settings.glass_quality", "equals": "static" } },
+    { "screenshot": "usecase_u9_settings" },
+    { "dispatch": { "type": "update_settings", "patch": { "theme_mode": "system", "english_font_size": 20, "reduce_motion": false, "glass_quality": "fluid" } } }
+  ] }
