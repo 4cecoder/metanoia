@@ -21,5 +21,5 @@ pub use model::{
 };
 pub use reducer::{reduce, Canon, CHAPTER_READ_AFTER_MS, PREFETCH_REACH};
 pub use session::Session;
-pub use settings::{GlassQuality, Settings, SettingsPatch};
+pub use settings::{GlassQuality, Settings, SettingsPatch, WindowGeometry};
 pub use store::Store;

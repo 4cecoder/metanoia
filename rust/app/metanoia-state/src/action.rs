@@ -77,6 +77,12 @@ pub enum Action {
     UpdateSettings {
         patch: SettingsPatch,
     },
+    /// Every editable setting back to its default; device state is kept.
+    RestoreDefaultSettings,
+    /// Discards every settings change made since the settings tab was opened.
+    CancelSettings,
+    /// Keeps the current settings and forgets the cancel point.
+    SaveSettings,
     TogglePanel {
         panel: Panel,
     },

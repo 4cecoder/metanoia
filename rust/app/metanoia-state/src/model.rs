@@ -306,6 +306,8 @@ pub struct State {
     pub panels: Panels,
     pub tts: Tts,
     pub settings: Settings,
+    /// Settings as they were when the settings tab was opened; `CancelSettings` restores them.
+    pub settings_draft: Option<Settings>,
     pub active_tab: Tab,
     /// Right-hand inspector (study context) open or closed.
     pub inspector_open: bool,
@@ -334,6 +336,7 @@ impl Default for State {
             panels: Panels::default(),
             tts: Tts::default(),
             settings: Settings::default(),
+            settings_draft: None,
             active_tab: Tab::default(),
             inspector_open: false,
             search_open: false,

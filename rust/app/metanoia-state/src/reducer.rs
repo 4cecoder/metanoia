@@ -151,6 +151,23 @@ pub fn reduce(state: &mut State, action: Action, canon: &dyn Canon) -> Vec<Effec
             }
             effects
         }
+        Action::RestoreDefaultSettings => {
+            state.settings = state.settings.restored_defaults();
+            state.tts.voice = state.settings.selected_voice.clone();
+            vec![Effect::PersistSettings(state.settings.clone())]
+        }
+        Action::CancelSettings => match state.settings_draft.take() {
+            Some(draft) => {
+                state.settings = draft;
+                state.tts.voice = state.settings.selected_voice.clone();
+                vec![Effect::PersistSettings(state.settings.clone())]
+            }
+            None => vec![],
+        },
+        Action::SaveSettings => {
+            state.settings_draft = None;
+            vec![]
+        }
         Action::TogglePanel { panel } => {
             let slot = match panel {
                 Panel::Interlinear => &mut state.panels.interlinear,
@@ -787,6 +804,9 @@ fn select_word(state: &mut State, index: usize) -> Vec<Effect> {
 
 fn switch_tab(state: &mut State, tab: Tab) -> Vec<Effect> {
     state.active_tab = tab;
+    if tab == Tab::Settings && state.settings_draft.is_none() {
+        state.settings_draft = Some(state.settings.clone());
+    }
     let mut effects = vec![persist_session(state)];
     match tab {
         Tab::Notes => {

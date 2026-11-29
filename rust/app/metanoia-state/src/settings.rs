@@ -42,6 +42,39 @@ pub struct Settings {
     /// The second pane's witness (`english-bible` by default: Brenton OT, WEB NT).
     pub parallel_witness: String,
     pub show_verse_numbers: bool,
+    /// Show interlinear words under the verse by default (desktop reader).
+    pub show_interlinear_default: bool,
+    /// Book opened on launch when the session has none. Empty = last opened.
+    pub default_book: String,
+    pub daily_reminder_enabled: bool,
+    /// Minutes after midnight, local time (0..=1439).
+    pub daily_reminder_minutes: u16,
+    /// Folder that receives automatic copies of the user database.
+    pub backup_dir: String,
+    /// Days between automatic backups; 0 = off.
+    pub backup_interval_days: u16,
+    pub last_backup_millis: i64,
+    /// OpenAI-compatible base URL, e.g. `http://127.0.0.1:11434/v1`. Empty = LLM features off.
+    pub llm_endpoint: String,
+    pub llm_model: String,
+    /// Reader typography: serif verse text.
+    pub serif_font: bool,
+    pub show_chapter_numbers: bool,
+    /// Reader line spacing multiplier (1.0..=2.5).
+    pub line_spacing: f32,
+    /// Last window geometry in logical points. `None` until the window has been moved or resized.
+    pub window: Option<WindowGeometry>,
+    /// Sidebar divider as a fraction of the content width (0.2..=0.8).
+    pub divider_fraction: f32,
+}
+
+/// Window position and size in logical points.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct WindowGeometry {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
 }
 
 /// How much the glass panels animate and blur.
@@ -87,6 +120,20 @@ impl Default for Settings {
             parallel: false,
             parallel_witness: "english-bible".to_string(),
             show_verse_numbers: true,
+            show_interlinear_default: false,
+            default_book: String::new(),
+            daily_reminder_enabled: false,
+            daily_reminder_minutes: 20 * 60,
+            backup_dir: String::new(),
+            backup_interval_days: 0,
+            last_backup_millis: 0,
+            llm_endpoint: String::new(),
+            llm_model: String::new(),
+            serif_font: true,
+            show_chapter_numbers: true,
+            line_spacing: 1.5,
+            window: None,
+            divider_fraction: 0.5,
         }
     }
 }
@@ -125,6 +172,20 @@ pub struct SettingsPatch {
     pub parallel: Option<bool>,
     pub parallel_witness: Option<String>,
     pub show_verse_numbers: Option<bool>,
+    pub show_interlinear_default: Option<bool>,
+    pub default_book: Option<String>,
+    pub daily_reminder_enabled: Option<bool>,
+    pub daily_reminder_minutes: Option<u16>,
+    pub backup_dir: Option<String>,
+    pub backup_interval_days: Option<u16>,
+    pub last_backup_millis: Option<i64>,
+    pub llm_endpoint: Option<String>,
+    pub llm_model: Option<String>,
+    pub serif_font: Option<bool>,
+    pub show_chapter_numbers: Option<bool>,
+    pub line_spacing: Option<f32>,
+    pub window: Option<WindowGeometry>,
+    pub divider_fraction: Option<f32>,
 }
 
 impl Settings {
@@ -166,11 +227,44 @@ impl Settings {
             parallel,
             parallel_witness,
             show_verse_numbers,
+            show_interlinear_default,
+            default_book,
+            daily_reminder_enabled,
+            daily_reminder_minutes,
+            backup_dir,
+            backup_interval_days,
+            last_backup_millis,
+            llm_endpoint,
+            llm_model,
+            serif_font,
+            show_chapter_numbers,
+            line_spacing,
+            divider_fraction,
         );
+        if let Some(geometry) = patch.window {
+            self.window = Some(geometry);
+        }
         self.speech_speed = self.speech_speed.clamp(0.5, 2.0);
         self.speech_temperature = self.speech_temperature.clamp(0.1, 1.0);
         self.english_font_size = self.english_font_size.clamp(10, 48);
         self.ancient_font_size = self.ancient_font_size.clamp(10, 48);
         self.ui_scale = self.ui_scale.clamp(0.8, 1.6);
+        self.daily_reminder_minutes = self.daily_reminder_minutes.min(1439);
+        self.backup_interval_days = self.backup_interval_days.min(90);
+        self.line_spacing = self.line_spacing.clamp(1.0, 2.5);
+        self.divider_fraction = self.divider_fraction.clamp(0.2, 0.8);
+    }
+
+    /// Defaults for every setting the user can edit. Device state (window geometry, divider,
+    /// update and backup timestamps, dismissed update) survives a restore.
+    pub fn restored_defaults(&self) -> Self {
+        Self {
+            window: self.window,
+            divider_fraction: self.divider_fraction,
+            last_update_check_millis: self.last_update_check_millis,
+            dismissed_update_sha: self.dismissed_update_sha.clone(),
+            last_backup_millis: self.last_backup_millis,
+            ..Self::default()
+        }
     }
 }
