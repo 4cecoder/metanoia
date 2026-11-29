@@ -151,6 +151,26 @@ pub fn reduce(state: &mut State, action: Action, canon: &dyn Canon) -> Vec<Effec
             }
             effects
         }
+        Action::RunLlm { kind } => crate::integrations::run_llm(state, kind),
+        Action::LlmFinished { id, result } => {
+            crate::integrations::llm_finished(state, id, result);
+            vec![]
+        }
+        Action::CheckForUpdate { now_ms, current } => {
+            crate::integrations::check_for_update(state, now_ms, current)
+        }
+        Action::UpdateChecked { result, at_ms } => {
+            crate::integrations::update_checked(state, result, at_ms)
+        }
+        Action::DismissUpdate => crate::integrations::dismiss_update(state),
+        Action::ReminderCheck {
+            local_minute,
+            local_day,
+        } => crate::integrations::reminder_check(state, local_minute, local_day),
+        Action::BackupNow { now_ms } => crate::integrations::backup_now(state, now_ms),
+        Action::BackupFinished { result, at_ms } => {
+            crate::integrations::backup_finished(state, result, at_ms)
+        }
         Action::RestoreDefaultSettings => {
             state.settings = state.settings.restored_defaults();
             state.tts.voice = state.settings.selected_voice.clone();
@@ -838,6 +858,12 @@ fn refresh_tab(state: &State) -> Vec<Effect> {
 }
 
 fn tick(state: &mut State, now_ms: i64) -> Vec<Effect> {
+    let mut effects = crate::integrations::backup_due(state, now_ms);
+    effects.extend(tick_reading(state, now_ms));
+    effects
+}
+
+fn tick_reading(state: &mut State, now_ms: i64) -> Vec<Effect> {
     if state.reading.recorded || !matches!(state.chapter, Job::Ready(_)) {
         return vec![];
     }

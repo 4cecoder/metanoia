@@ -78,6 +78,24 @@ pub enum Action {
     UpdateSettings {
         patch: SettingsPatch,
     },
+    /// Runs one study prompt against the configured LLM endpoint.
+    RunLlm {
+        kind: crate::model::LlmKind,
+    },
+    /// Checks GitHub for a newer release, at most once a day. `current` is the running version.
+    CheckForUpdate {
+        now_ms: i64,
+        current: String,
+    },
+    DismissUpdate,
+    /// Local clock for the daily reminder: minutes after midnight and the local day number.
+    ReminderCheck {
+        local_minute: u16,
+        local_day: i64,
+    },
+    BackupNow {
+        now_ms: i64,
+    },
     /// Every editable setting back to its default; device state is kept.
     RestoreDefaultSettings,
     /// Discards every settings change made since the settings tab was opened.
@@ -171,6 +189,18 @@ pub enum Action {
     StatsFailed {
         error: String,
     },
+    LlmFinished {
+        id: u64,
+        result: Result<String, String>,
+    },
+    UpdateChecked {
+        result: Result<Option<crate::model::UpdateNotice>, String>,
+        at_ms: i64,
+    },
+    BackupFinished {
+        result: Result<(), String>,
+        at_ms: i64,
+    },
     /// Clock tick with epoch milliseconds. Records the chapter as read once it has stayed open long enough.
     Tick {
         now_ms: i64,
@@ -239,4 +269,27 @@ pub enum Effect {
         at_ms: i64,
     },
     PersistSession(Session),
+    /// Asks the LLM endpoint for a completion; the reply comes back as `LlmFinished { id }`.
+    LlmChat {
+        id: u64,
+        endpoint: String,
+        model: String,
+        system: String,
+        user: String,
+    },
+    /// Asks GitHub for the latest release; the result comes back as `UpdateChecked`.
+    CheckUpdate {
+        current: String,
+        nightly: bool,
+    },
+    /// Copies the user database into `dir`; the result comes back as `BackupFinished`.
+    BackupUserDb {
+        dir: String,
+        at_ms: i64,
+    },
+    /// Shows a desktop notification. Fire and forget.
+    Notify {
+        title: String,
+        body: String,
+    },
 }

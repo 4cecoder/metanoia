@@ -107,15 +107,6 @@ pub fn parse_reply(body: &str) -> Result<String, LlmError> {
     Ok(content.to_string())
 }
 
-/// System prompt for a chapter summary.
-pub const SUMMARY_SYSTEM: &str = "You are a careful Bible study assistant. Summarise the passage in plain English in at most eight sentences. Do not invent details that are not in the text.";
-
-/// System prompt for a verse study.
-pub const VERSE_SYSTEM: &str = "You are a careful Bible study assistant. Explain the verse: its context, key terms and how it connects to the rest of Scripture. Keep it under 200 words.";
-
-/// System prompt for a single word study.
-pub const WORD_SYSTEM: &str = "You are a careful Bible study assistant. Explain the original-language word: its lemma, range of meaning and how the verse uses it. Keep it under 150 words.";
-
 #[cfg(test)]
 mod tests {
     use super::*;
