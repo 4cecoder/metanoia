@@ -153,3 +153,6 @@ site/tsconfig.tsbuildinfo
 
 # Rust build output (workspace target dir)
 rust/target/
+
+# Built by cargo-ndk (mh build android); never commit .so
+mobile/app/src/main/jniLibs/
