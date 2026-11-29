@@ -112,6 +112,8 @@ fn registry_lists_rail_top_bar_and_verse_widgets() {
     let mut harness = harness_for(data_dir.path());
     navigate(&mut harness, "John", 3);
     settle(&mut harness, "John", 3);
+    // Let async loads finish first: run() fails if the app keeps repainting (flaky under load).
+    harness.state_mut().wait_idle(Duration::from_secs(5));
     harness.run();
 
     let ctx = egui::Context::default();
@@ -143,6 +145,8 @@ fn click_next_chapter_through_injected_input_advances_the_chapter() {
     let mut harness = harness_for(data_dir.path());
     navigate(&mut harness, "John", 2);
     settle(&mut harness, "John", 2);
+    // Let async loads finish first: run() fails if the app keeps repainting (flaky under load).
+    harness.state_mut().wait_idle(Duration::from_secs(5));
     harness.run();
 
     let ctx = egui::Context::default();
@@ -162,6 +166,8 @@ fn click_next_chapter_through_injected_input_advances_the_chapter() {
 fn click_on_unknown_label_is_an_error() {
     let data_dir = tempfile::tempdir().unwrap();
     let mut harness = harness_for(data_dir.path());
+    // Let async loads finish first: run() fails if the app keeps repainting (flaky under load).
+    harness.state_mut().wait_idle(Duration::from_secs(5));
     harness.run();
     let ctx = egui::Context::default();
     let err = DesktopControl::new(harness.state_mut(), &ctx)
