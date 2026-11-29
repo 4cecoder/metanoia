@@ -91,7 +91,8 @@ fn has_core(dir: &Path) -> bool {
 }
 
 /// Finds the content shards: `env_dir` (`METANOIA_CONTENT_DIR`), else
-/// `<data_dir>/content` (app-support `Metanoia/content`), else `rust/target/content`
+/// `<data_dir>/content` (app-support `Metanoia/content`), else a release bundle (`content/`
+/// beside the binary or `../Resources/content` in a macOS .app), else `rust/target/content`
 /// (or `target/content`) in the repo, searched upwards from each start directory.
 pub fn find_content_dir(
     env_dir: Option<&Path>,
@@ -104,6 +105,15 @@ pub fn find_content_dir(
     let app = data_dir.join("content");
     if has_core(&app) {
         return Some(app);
+    }
+    // Release bundles: `content/` beside the binary, or the macOS bundle's Resources.
+    let bundled = starts.iter().find_map(|start| {
+        [start.join("content"), start.join("../Resources/content")]
+            .into_iter()
+            .find(|c| has_core(c))
+    });
+    if bundled.is_some() {
+        return bundled;
     }
     starts.iter().find_map(|start| {
         start.ancestors().find_map(|dir| {
@@ -196,6 +206,34 @@ mod tests {
         // An env dir with shards wins over both.
         shards(&env);
         assert_eq!(find_content_dir(Some(&env), &data, &starts), Some(env));
+    }
+
+    #[test]
+    fn release_bundles_are_found_next_to_the_executable() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        // Linux/Windows archive: metanoia(.exe) + content/ side by side.
+        let flat = tmp.path().join("Metanoia-linux");
+        shards(&flat.join("content"));
+        assert_eq!(
+            find_content_dir(None, &data, &[flat.as_path()]),
+            Some(flat.join("content"))
+        );
+        // macOS bundle: Contents/MacOS/metanoia + Contents/Resources/content.
+        let macos = tmp.path().join("Metanoia.app/Contents/MacOS");
+        std::fs::create_dir_all(&macos).unwrap();
+        let res = tmp.path().join("Metanoia.app/Contents/Resources/content");
+        shards(&res);
+        assert_eq!(
+            find_content_dir(None, &data, &[macos.as_path()]),
+            Some(macos.join("../Resources/content"))
+        );
+        // App support (user-updated content) still wins over the bundle.
+        shards(&data.join("content"));
+        assert_eq!(
+            find_content_dir(None, &data, &[flat.as_path()]),
+            Some(data.join("content"))
+        );
     }
 
     #[test]
