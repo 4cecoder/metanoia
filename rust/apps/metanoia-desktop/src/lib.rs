@@ -6,6 +6,7 @@ pub mod catalog;
 pub mod control;
 pub mod format;
 pub mod glass;
+pub mod integrations;
 pub mod navigation;
 pub mod paths;
 pub mod telemetry_log;

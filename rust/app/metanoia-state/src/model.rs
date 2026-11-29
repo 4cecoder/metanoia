@@ -51,6 +51,31 @@ pub struct SearchHit {
     pub text: String,
 }
 
+/// Which study prompt the LLM panel runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LlmKind {
+    ChapterSummary,
+    VerseStudy,
+    WordStudy,
+}
+
+/// The LLM panel: the latest request only. Replies to older requests are ignored.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LlmView {
+    pub kind: Option<LlmKind>,
+    pub job: Job<String>,
+    /// Incremented per request; `LlmFinished` must carry the current value to apply.
+    pub request_id: u64,
+}
+
+/// A newer release than the running app, shown until dismissed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateNotice {
+    pub tag: String,
+    pub url: String,
+}
+
 /// Async job state for anything that loads.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -335,6 +360,14 @@ pub struct State {
     pub panels: Panels,
     pub tts: Tts,
     pub settings: Settings,
+    /// Settings as they were when the settings tab was opened; `CancelSettings` restores them.
+    pub settings_draft: Option<Settings>,
+    pub llm: LlmView,
+    pub update_notice: Option<UpdateNotice>,
+    /// Local day (days since epoch) the reminder last fired on.
+    pub reminder_day: Option<i64>,
+    pub backup_busy: bool,
+    pub backup_error: Option<String>,
     pub active_tab: Tab,
     /// Right-hand inspector (study context) open or closed.
     pub inspector_open: bool,
@@ -363,6 +396,12 @@ impl Default for State {
             panels: Panels::default(),
             tts: Tts::default(),
             settings: Settings::default(),
+            settings_draft: None,
+            llm: LlmView::default(),
+            update_notice: None,
+            reminder_day: None,
+            backup_busy: false,
+            backup_error: None,
             active_tab: Tab::default(),
             inspector_open: false,
             search_open: false,

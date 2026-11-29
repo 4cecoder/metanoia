@@ -10,5 +10,7 @@
     { "assert": { "path": "panels.interlinear", "equals": false } },
     { "dispatch": { "type": "toggle_panel", "panel": "lexicon" } },
     { "assert": { "path": "panels.lexicon", "equals": true } },
+    { "click": { "label": "Summarise chapter" } },
+    { "assert": { "path": "llm.kind", "equals": "chapter_summary" } },
     { "screenshot": "study_john3" }
   ] }

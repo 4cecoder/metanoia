@@ -67,7 +67,8 @@ fn voice_capture_import_suggest_consent_and_save_clone() {
 
     let app = build_voice_app(data_dir.path());
     let mut h = Harness::builder()
-        .with_size(egui::vec2(1280.0, 960.0))
+        // Tall enough that the whole Voice tab (capture, clip editor, logs) is on screen.
+        .with_size(egui::vec2(1280.0, 2400.0))
         .build_ui_state(
             |ui, app: &mut DesktopApp| {
                 app.logic();

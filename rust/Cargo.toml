@@ -28,6 +28,8 @@ metanoia-state = { path = "app/metanoia-state" }
 metanoia-runtime = { path = "app/metanoia-runtime" }
 metanoia-scrape = { path = "adapters/metanoia-scrape" }
 metanoia-media = { path = "adapters/metanoia-media" }
+metanoia-llm = { path = "adapters/metanoia-llm" }
+metanoia-update = { path = "adapters/metanoia-update" }
 mediagrab = { path = "libs/mediagrab", default-features = false }
 metanoia-harness = { path = "tools/metanoia-harness" }
 metanoia-protocol = { path = "foundation/metanoia-protocol" }

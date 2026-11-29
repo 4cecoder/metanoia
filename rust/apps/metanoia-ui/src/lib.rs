@@ -3,6 +3,7 @@
 
 pub mod brand;
 pub mod components;
+pub mod dialog;
 pub mod fonts;
 pub mod icons;
 pub mod theme;

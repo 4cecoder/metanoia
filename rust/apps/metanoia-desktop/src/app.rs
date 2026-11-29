@@ -6,7 +6,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use egui::{CentralPanel, Context, Frame, Key, LayerId, Modifiers, Rect, Ui};
 use metanoia_glass::{Glass, GlassConfig, Quality};
 use metanoia_runtime::Runtime;
-use metanoia_state::{Action, GlassQuality, Job, Passage, State, Tab, CHAPTER_READ_AFTER_MS};
+use metanoia_state::{
+    Action, GlassQuality, Job, Passage, SettingsPatch, State, Tab, WindowGeometry,
+    CHAPTER_READ_AFTER_MS,
+};
 use metanoia_ui::tokens::{radius, space};
 use metanoia_ui::{glass_panel_at, Depth};
 
@@ -37,6 +40,12 @@ pub struct DesktopApp {
     glass_key: Option<(GlassQuality, bool)>,
     glass_error: Option<String>,
     last_tick: Option<Instant>,
+    /// Last time the window geometry was written to settings (throttle).
+    last_window_save: Option<Instant>,
+    /// Last local-clock check for the daily reminder.
+    last_reminder_poll: Option<Instant>,
+    /// Last backup poll when no chapter is loaded (backups must not wait for the reader).
+    last_backup_poll: Option<Instant>,
     /// Frames drawn so far (control protocol `frame`).
     frame: u64,
     /// Labelled widgets drawn in the last frame.
@@ -76,7 +85,17 @@ impl DesktopApp {
             passage.book = catalog.book_names().first().cloned().unwrap_or_default();
             passage.chapter = 1;
         }
+        // A chosen default book is opened on launch, instead of the saved passage.
+        let settings = runtime.state().settings.clone();
+        if !settings.default_book.is_empty()
+            && catalog.chapter_count(&settings.default_book).is_some()
+        {
+            passage = Passage::new(&passage.version, &settings.default_book, 1, None);
+        }
         runtime.dispatch(Action::Navigate { passage });
+        if settings.show_interlinear_default && !runtime.state().inspector_open {
+            runtime.dispatch(Action::ToggleInspector);
+        }
         Self {
             runtime,
             catalog,
@@ -88,6 +107,9 @@ impl DesktopApp {
             glass_key: None,
             glass_error: None,
             last_tick: None,
+            last_window_save: None,
+            last_reminder_poll: None,
+            last_backup_poll: None,
             frame: 0,
             ui_nodes: Vec::new(),
             telemetry: None,
@@ -152,6 +174,7 @@ impl DesktopApp {
         self.runtime.poll();
         self.voice_capture.poll();
         self.prefetch_when_idle();
+        self.poll_reminder_and_backup();
         let state = self.runtime.state();
         if let Some(sink) = &self.audio_sink {
             sink.set_pitch(state.settings.speech_pitch);
@@ -180,6 +203,72 @@ impl DesktopApp {
             if due {
                 self.last_tick = Some(Instant::now());
                 self.dispatch(Action::Tick { now_ms });
+            }
+        }
+    }
+
+    /// Feeds the local clock to the daily reminder, and ticks the reducer so a due backup starts
+    /// even when no chapter is loaded. Both are cheap and skipped when their feature is off.
+    fn poll_reminder_and_backup(&mut self) {
+        let settings = self.runtime.state().settings.clone();
+        if settings.daily_reminder_enabled
+            && self
+                .last_reminder_poll
+                .is_none_or(|t| t.elapsed() >= Duration::from_secs(30))
+        {
+            self.last_reminder_poll = Some(Instant::now());
+            let now = jiff::Zoned::now();
+            let local_minute =
+                u16::try_from(i32::from(now.hour()) * 60 + i32::from(now.minute())).unwrap_or(0);
+            // Local day number: any value that changes exactly at local midnight works.
+            let local_secs = now.timestamp().as_second() + i64::from(now.offset().seconds());
+            let local_day = local_secs.div_euclid(86_400);
+            self.dispatch(Action::ReminderCheck {
+                local_minute,
+                local_day,
+            });
+        }
+        let backups_on =
+            !settings.backup_dir.trim().is_empty() && settings.backup_interval_days > 0;
+        if backups_on
+            && self
+                .last_backup_poll
+                .is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
+        {
+            self.last_backup_poll = Some(Instant::now());
+            self.dispatch(Action::Tick {
+                now_ms: now_millis(),
+            });
+        }
+    }
+
+    /// Writes the window geometry to settings when it changed, at most once a second.
+    fn persist_window(&mut self, ctx: &Context) {
+        let Some(rect) = ctx.input(|i| i.viewport().inner_rect) else {
+            return;
+        };
+        let geometry = WindowGeometry {
+            x: rect.min.x,
+            y: rect.min.y,
+            width: rect.width(),
+            height: rect.height(),
+        };
+        if self.runtime.state().settings.window == Some(geometry) {
+            return;
+        }
+        let wait = self
+            .last_window_save
+            .map(|t| Duration::from_secs(1).saturating_sub(t.elapsed()));
+        match wait {
+            Some(wait) if !wait.is_zero() => ctx.request_repaint_after(wait),
+            _ => {
+                self.last_window_save = Some(Instant::now());
+                self.dispatch(Action::UpdateSettings {
+                    patch: SettingsPatch {
+                        window: Some(geometry),
+                        ..Default::default()
+                    },
+                });
             }
         }
     }
@@ -279,6 +368,7 @@ impl DesktopApp {
         self.sync_glass();
         let settings = self.runtime.state().settings.clone();
         theme::apply(&ctx, &settings);
+        self.persist_window(&ctx);
         if let Some(delay) = next_tick_delay(self.runtime.state(), now_millis()) {
             ctx.request_repaint_after(delay);
         }
@@ -293,20 +383,24 @@ impl DesktopApp {
         }
 
         let mut actions: Vec<Action> = Vec::new();
+        let mut inspector_divider: Option<f32> = None;
         {
             let state = self.runtime.state();
             keyboard(&ctx, state, &self.catalog, &mut actions);
             let mut sink = GlassPanels {
                 glass: self.glass.as_mut(),
             };
+            views::top_bar::update_banner(ui, state, &mut actions);
             views::top_bar::show(ui, state, &self.catalog, &mut sink, &mut actions);
             views::rail::show(ui, state, &mut sink, &mut actions);
-            if let Some(width) = views::inspector_width(
+            if views::inspector_width(
                 ctx.content_rect().width(),
                 state.inspector_open,
                 !state.selection.is_empty(),
-            ) {
-                views::inspector::show(ui, state, width, &mut sink, &mut actions);
+            )
+            .is_some()
+            {
+                inspector_divider = views::inspector::show(ui, state, &mut sink, &mut actions);
             }
             central(
                 ui,
@@ -324,6 +418,15 @@ impl DesktopApp {
             views::top_bar::books_popover(&ctx, state, &self.catalog, &mut actions);
         }
         self.ui_nodes = ui_registry::end_frame();
+        if let Some(fraction) = inspector_divider {
+            // The grip was released: persist the new divider position.
+            actions.push(Action::UpdateSettings {
+                patch: SettingsPatch {
+                    divider_fraction: Some(fraction),
+                    ..Default::default()
+                },
+            });
+        }
         for action in actions {
             self.dispatch(action);
         }
@@ -515,7 +618,7 @@ pub fn next_tick_delay(state: &State, now_ms: i64) -> Option<Duration> {
     }
 }
 
-fn now_millis() -> i64 {
+pub fn now_millis() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))

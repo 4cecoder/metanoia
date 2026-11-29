@@ -14,6 +14,30 @@ use crate::navigation;
 
 use super::set_label;
 
+/// Slim banner above the top bar while a newer release is known and not dismissed.
+pub fn update_banner(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
+    let Some(notice) = &state.update_notice else {
+        return;
+    };
+    Panel::top("update_banner")
+        .show_separator_line(false)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(format!("Metanoia {} is available.", notice.tag));
+                let open = ui.button("Open release");
+                set_label(&open, Role::Button, "Open release");
+                if open.clicked() {
+                    crate::integrations::open_url(&notice.url);
+                }
+                let dismiss = ui.button("Dismiss");
+                set_label(&dismiss, Role::Button, "Dismiss");
+                if dismiss.clicked() {
+                    actions.push(Action::DismissUpdate);
+                }
+            });
+        });
+}
+
 /// Id of the search field, so the Cmd+K shortcut can focus it.
 pub fn search_id() -> egui::Id {
     egui::Id::unique("metanoia.search_field")

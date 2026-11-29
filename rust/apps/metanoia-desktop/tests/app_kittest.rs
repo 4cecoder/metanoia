@@ -176,6 +176,8 @@ fn glass_quality_in_settings_persists_to_state_and_file() {
     harness.run();
     harness.get_by_role_and_label(Role::Tab, "Settings").click();
     harness.run();
+    harness.get_by_label("Appearance").click();
+    harness.run();
     harness.get_by_label("Glass quality");
     harness.get_by_label("Static").click();
     harness.run();

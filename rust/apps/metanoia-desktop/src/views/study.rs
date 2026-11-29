@@ -1,7 +1,7 @@
 //! Study tab: interlinear words, Strong's lexicon entry and cross references for the selected verse.
 
 use egui::{RichText, Ui};
-use metanoia_state::{Action, Job, Passage, State};
+use metanoia_state::{Action, Job, LlmKind, Passage, State};
 use metanoia_ui::section_header;
 use metanoia_ui::tokens::{size, space};
 
@@ -11,6 +11,8 @@ use crate::format::book_display_name;
 
 pub fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
     section_header(ui, "Study");
+    ui.add_space(space::SM);
+    llm_panel(ui, state, actions);
     ui.add_space(space::SM);
     let Some(verse) = state.selection.iter().next().copied() else {
         // TODO(brand-empty-state): centre the faded emblem (metanoia_ui::brand::emblem_image(64.0)
@@ -47,6 +49,49 @@ pub fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| study_columns(ui, state, data, actions));
+        }
+    }
+}
+
+/// AI study prompts. They run only when the user asks, and only when an endpoint is set in
+/// Settings; otherwise the panel says so.
+fn llm_panel(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
+    ui.horizontal_wrapped(|ui| {
+        for (kind, label) in [
+            (LlmKind::ChapterSummary, "Summarise chapter"),
+            (LlmKind::VerseStudy, "Study verse"),
+            (LlmKind::WordStudy, "Word study"),
+        ] {
+            let response = ui.button(label);
+            set_label(&response, egui::Role::Button, label);
+            if response.clicked() {
+                actions.push(Action::RunLlm { kind });
+            }
+        }
+    });
+    let Some(kind) = state.llm.kind else {
+        return;
+    };
+    let heading = match kind {
+        LlmKind::ChapterSummary => "Chapter summary",
+        LlmKind::VerseStudy => "Verse study",
+        LlmKind::WordStudy => "Word study",
+    };
+    match &state.llm.job {
+        Job::Idle => {}
+        Job::Loading => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(format!("{heading}: asking the model..."));
+            });
+        }
+        Job::Ready(text) => {
+            ui.label(RichText::new(heading).size(size::SM));
+            ui.label(text);
+        }
+        Job::Failed(err) => {
+            let p = metanoia_ui::current_palette(ui.ctx());
+            ui.label(RichText::new(format!("{heading}: {err}")).color(p.danger));
         }
     }
 }

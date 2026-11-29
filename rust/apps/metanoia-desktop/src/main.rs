@@ -5,10 +5,12 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use metanoia_desktop::catalog::Catalog;
+use metanoia_desktop::integrations::AdapterIntegrations;
 use metanoia_desktop::paths::{default_data_dir, find_content_dir, parse_args, Cli};
 use metanoia_desktop::tts::{find_voices_json, DesktopAudioSink, VoiceCatalog, WorkerConfig};
 use metanoia_desktop::DesktopApp;
 use metanoia_runtime::{Paths, Runtime};
+use metanoia_state::Action;
 
 fn main() -> ExitCode {
     let cli = match parse_args(std::env::args().skip(1)) {
@@ -73,7 +75,7 @@ fn main() -> ExitCode {
         ..WorkerConfig::default()
     }));
     audio_sink.seed_clones(&voices);
-    let runtime = match Runtime::with_audio(paths, audio_sink.clone()) {
+    let mut runtime = match Runtime::with_audio(paths, audio_sink.clone()) {
         Ok(runtime) => runtime,
         Err(err) => {
             eprintln!("metanoia: {err}");
@@ -97,13 +99,22 @@ fn main() -> ExitCode {
     let telemetry = start_telemetry(&data_dir.join("telemetry"));
 
     let (w, h) = cli.window;
+    // The last window geometry wins over the command-line default when one was saved.
+    let saved_window = runtime.state().settings.window;
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("Metanoia - Bible Study")
+        .with_inner_size(match saved_window {
+            Some(g) => [g.width.max(480.0), g.height.max(320.0)],
+            None => [w as f32, h as f32],
+        })
+        .with_min_inner_size([480.0, 320.0]);
+    if let Some(g) = saved_window {
+        viewport = viewport.with_position([g.x, g.y]);
+    }
+    runtime.set_integrations(Arc::new(AdapterIntegrations));
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
-        viewport: egui::ViewportBuilder::default()
-            .with_title("Metanoia - Bible Study")
-            .with_inner_size([w as f32, h as f32])
-            .with_min_inner_size([480.0, 320.0])
-            .with_icon(window_icon()),
+        viewport: viewport.with_icon(window_icon()),
         ..Default::default()
     };
 
@@ -112,6 +123,11 @@ fn main() -> ExitCode {
         options,
         Box::new(move |cc| {
             let mut app = DesktopApp::new(runtime, catalog, &cc.egui_ctx);
+            // Once per launch; the reducer decides whether a check is due (once a day).
+            app.dispatch(Action::CheckForUpdate {
+                now_ms: now_millis(),
+                current: env!("CARGO_PKG_VERSION").to_string(),
+            });
             app.attach_voice(voices, audio_sink);
             app.set_voice_data_dir(&data_dir);
             app.attach_render_state(cc.wgpu_render_state.clone());
@@ -203,4 +219,12 @@ fn window_icon() -> egui::IconData {
             height: SIZE,
         })
         .unwrap_or_default()
+}
+
+/// Epoch milliseconds for the reducer (update check and backup timestamps).
+fn now_millis() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
 }

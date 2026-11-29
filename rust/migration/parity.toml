@@ -200,9 +200,11 @@ status = "todo"
 [[feature]]
 id = "update.checker"
 title = "Check for app updates"
+rust = ["adapters/metanoia-update", "app/metanoia-runtime"]
+tests = ["metanoia-update::mock_github", "metanoia-runtime::integrations"]
 zig = ["src/services/update_checker.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/update/UpdateChecker.kt", "mobile/app/src/main/java/com/bytecats/metanoia/update/ApkInstaller.kt"]
-status = "todo"
+status = "ported"
 
 [[feature]]
 id = "desktop.reader"
@@ -499,23 +501,28 @@ status = "ported"
 [[feature]]
 id = "study.chapter_summary"
 title = "LLM chapter summary"
+rust = ["adapters/metanoia-llm", "app/metanoia-state", "app/metanoia-runtime", "apps/metanoia-desktop"]
+tests = ["metanoia-state::integrations_wave1", "metanoia-llm::mock_server", "metanoia-runtime::integrations"]
 zig = ["src/ui/components/sidebar.zig", "src/main.zig"]
 scenarios = ["tab_study"]
-status = "todo"
+status = "ported"
 
 [[feature]]
 id = "study.llm_analyze"
 title = "LLM study of verse"
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-state::integrations_wave1", "metanoia-desktop::settings_kittest"]
 zig = ["src/main.zig", "src/services/llm_engine.zig"]
 scenarios = ["tab_study"]
-status = "todo"
+status = "ported"
 
 [[feature]]
 id = "study.word_study"
 title = "LLM word study"
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
 zig = ["src/ui/components/reader.zig", "src/ui/components/sidebar.zig"]
 scenarios = ["tab_study"]
-status = "todo"
+status = "porting"
 
 [[feature]]
 id = "notes.edit_note"
@@ -891,18 +898,20 @@ status = "verified"
 [[feature]]
 id = "settings.cancel"
 title = "Cancel settings"
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-state::settings_wave1", "metanoia-desktop::settings_kittest"]
 zig = ["src/ui/settings_dialog.zig", "src/kit/components/settings_panel.zig"]
 scenarios = ["tab_settings"]
-status = "todo"
+status = "ported"
 
 [[feature]]
 id = "settings.restore_defaults"
 title = "Restore defaults"
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-state::settings_wave1", "metanoia-desktop::settings_kittest"]
 zig = ["src/ui/settings_dialog.zig", "src/kit/components/settings_panel.zig"]
-rust = ["app/metanoia-state"]
-tests = ["metanoia-state::settings"]
 scenarios = ["tab_settings"]
-status = "porting"
+status = "ported"
 
 [[feature]]
 id = "settings.theme_mode"
@@ -934,114 +943,128 @@ status = "verified"
 id = "settings.reader_typography"
 title = "Reader typography"
 rust = ["app/metanoia-state", "apps/metanoia-desktop"]
-tests = ["metanoia-state::settings"]
+tests = ["metanoia-state::settings_wave1"]
 scenarios = ["tab_settings"]
 status = "porting"
 
 [[feature]]
 id = "settings.canon_ethiopian"
 title = "Show Ethiopian canon"
+tests = ["metanoia-state::settings"]
 zig = ["src/main.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/settings/ReaderSettingsPage.kt"]
-rust = ["app/metanoia-state"]
-tests = ["metanoia-state::settings"]
 scenarios = ["tab_settings"]
 status = "porting"
 
 [[feature]]
 id = "settings.canon_apocrypha"
 title = "Show apocrypha"
+tests = ["metanoia-state::settings"]
 zig = ["src/main.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/settings/ReaderSettingsPage.kt"]
-rust = ["app/metanoia-state"]
-tests = ["metanoia-state::settings"]
 scenarios = ["tab_settings"]
 status = "porting"
 
 [[feature]]
 id = "settings.ot_tradition"
 title = "OT text tradition"
+tests = ["metanoia-state::settings"]
 zig = ["src/main.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/settings/ReaderSettingsPage.kt"]
-rust = ["app/metanoia-state"]
-tests = ["metanoia-state::settings"]
 scenarios = ["tab_settings"]
 status = "porting"
 
 [[feature]]
 id = "settings.nightly_updates"
 title = "Nightly builds opt-in"
+rust = ["app/metanoia-state", "adapters/metanoia-update"]
+tests = ["metanoia-state::integrations_wave1", "metanoia-update::mock_github"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/settings/UpdateSettingsPage.kt"]
-rust = ["app/metanoia-state"]
-tests = ["metanoia-state::settings"]
 scenarios = ["tab_settings"]
-status = "porting"
+status = "ported"
 
 [[feature]]
 id = "settings.haptics"
 title = "Haptic feedback"
-rust = ["app/metanoia-state"]
-tests = ["metanoia-state::settings"]
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-state::settings_wave1", "metanoia-desktop::settings_kittest"]
 scenarios = ["tab_settings"]
-status = "porting"
+status = "ported"
 
 [[feature]]
 id = "settings.default_book"
 title = "Default book on launch"
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-state::settings_wave1"]
 scenarios = ["tab_settings"]
-status = "todo"
+status = "porting"
 
 [[feature]]
 id = "settings.daily_reminder"
 title = "Daily reading reminder"
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-state::integrations_wave1", "metanoia-desktop::settings_kittest"]
 scenarios = ["tab_settings"]
-status = "todo"
+status = "ported"
 
 [[feature]]
 id = "settings.icloud_backup"
 title = "iCloud sync and auto backup"
+rust = ["app/metanoia-state", "app/metanoia-runtime", "data/metanoia-db", "apps/metanoia-desktop"]
+tests = ["metanoia-state::integrations_wave1", "metanoia-runtime::integrations", "metanoia-db::backup"]
 scenarios = ["tab_settings"]
-status = "todo"
+status = "porting"
 
 [[feature]]
 id = "settings.show_interlinear_default"
 title = "Show interlinear by default"
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-state::settings_wave1"]
 scenarios = ["tab_settings"]
-status = "todo"
+status = "porting"
 
 [[feature]]
 id = "settings.custom_model_dir"
 title = "Custom model directory"
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-state::settings_wave1"]
 scenarios = ["tab_settings"]
-status = "todo"
+status = "porting"
 
 [[feature]]
 id = "settings.changelog"
 title = "Development changelog"
+rust = ["apps/metanoia-desktop"]
+tests = ["metanoia-desktop::settings_kittest"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/settings/ChangelogScreen.kt"]
 scenarios = ["tab_settings"]
-status = "todo"
+status = "porting"
 
 [[feature]]
 id = "settings.report_issue"
 title = "Report an issue"
+rust = ["adapters/metanoia-update", "apps/metanoia-desktop"]
+tests = ["metanoia-update::lib", "metanoia-desktop::settings_kittest"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/settings/ReportIssueScreen.kt"]
 scenarios = ["tab_settings"]
-status = "todo"
+status = "ported"
 
 [[feature]]
 id = "settings.labs_hub"
 title = "Labs hub"
+rust = ["apps/metanoia-desktop"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/ExperimentalHub.kt", "mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/MainMenu.kt"]
 scenarios = ["tab_settings"]
-status = "todo"
+status = "porting"
 
 [[feature]]
 id = "settings.llm_endpoint"
 title = "LLM endpoint URL"
+rust = ["adapters/metanoia-llm", "app/metanoia-state", "app/metanoia-runtime", "apps/metanoia-desktop"]
+tests = ["metanoia-llm::mock_server", "metanoia-state::integrations_wave1", "metanoia-runtime::integrations", "metanoia-desktop::settings_kittest"]
 zig = ["src/ui/settings_dialog.zig"]
 scenarios = ["tab_settings"]
-status = "todo"
+status = "ported"
 
 [[feature]]
 id = "global.tab_navigation"
@@ -1062,28 +1085,36 @@ status = "ported"
 [[feature]]
 id = "global.update_check"
 title = "Update check and install"
+rust = ["adapters/metanoia-update", "app/metanoia-state", "app/metanoia-runtime", "apps/metanoia-desktop"]
+tests = ["metanoia-update::mock_github", "metanoia-state::integrations_wave1", "metanoia-runtime::integrations"]
 zig = ["src/main.zig", "src/services/update_checker.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/viewmodel/MainViewModel.kt", "mobile/app/src/main/java/com/bytecats/metanoia/update/UpdateChecker.kt", "mobile/app/src/main/java/com/bytecats/metanoia/update/ApkInstaller.kt", "mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/settings/UpdateSettingsPage.kt"]
-status = "todo"
+status = "ported"
 
 [[feature]]
 id = "global.update_dismiss"
 title = "Dismiss update notice"
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-state::integrations_wave1"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/MainMenu.kt", "mobile/app/src/main/java/com/bytecats/metanoia/viewmodel/MainViewModel.kt", "mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/settings/UpdateSettingsPage.kt"]
-status = "todo"
+status = "ported"
 
 [[feature]]
 id = "global.window_persistence"
 title = "Window and divider persistence"
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-state::settings_wave1"]
 zig = ["src/main.zig"]
-status = "todo"
+status = "porting"
 
 [[feature]]
 id = "global.confirm_dialog"
 title = "Confirm destructive action dialog"
+rust = ["apps/metanoia-ui", "apps/metanoia-desktop"]
+tests = ["metanoia-ui::lib", "metanoia-desktop::settings_kittest"]
 zig = ["src/kit/components/dialog.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/components/SharedComponents.kt"]
-status = "todo"
+status = "ported"
 
 # ---- real-world use cases (docs/USE_CASES.md) ----
 

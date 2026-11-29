@@ -1,6 +1,6 @@
 //! Right glass inspector: study context for the selected verse, its notes, and the note editor.
 
-use egui::{Frame, Id, Panel, RichText, Role, ScrollArea, TextEdit, Ui};
+use egui::{Frame, Id, Panel, Rect, RichText, Role, ScrollArea, Sense, TextEdit, Ui};
 use metanoia_state::{Action, Job, Passage, State};
 use metanoia_ui::tokens::{radius, size, space};
 use metanoia_ui::{glass_panel_at, section_header, Depth};
@@ -15,14 +15,31 @@ fn draft_id() -> Id {
     Id::unique("metanoia.note_draft")
 }
 
+/// Width of the drag strip on the inspector's left edge.
+const DIVIDER_GRIP: f32 = 6.0;
+
+fn live_width_id() -> Id {
+    Id::unique("metanoia.inspector.live_width")
+}
+
+/// Draws the inspector at the divider position stored in settings, with a grip on its left edge.
+/// While the grip is dragged the width follows the pointer (kept in egui memory); when the drag
+/// ends, the new position is returned as a fraction of the window so the caller can persist it.
 pub fn show(
     ui: &mut Ui,
     state: &State,
-    width: f32,
     sink: &mut GlassPanels<'_>,
     actions: &mut Vec<Action>,
-) {
-    Panel::right("inspector")
+) -> Option<f32> {
+    let window = ui.ctx().content_rect().width();
+    let (min, max) = (240.0, window * 0.6);
+    let stored = (state.settings.divider_fraction * window).clamp(min, max);
+    let width = ui
+        .ctx()
+        .data(|d| d.get_temp::<f32>(live_width_id()))
+        .unwrap_or(stored)
+        .clamp(min, max);
+    let inner = Panel::right("inspector")
         .exact_size(width)
         .frame(Frame::NONE)
         .show_separator_line(false)
@@ -31,7 +48,24 @@ pub fn show(
             glass_panel_at(ui, sink, rect, radius::PANEL, Depth::Z4, |ui| {
                 content(ui, state, actions);
             });
+            let panel = ui.max_rect();
+            let grip = Rect::from_min_size(panel.min, egui::vec2(DIVIDER_GRIP, panel.height()));
+            ui.interact(grip, Id::unique("metanoia.inspector.grip"), Sense::drag())
         });
+    let grip = inner.inner;
+    if grip.dragged() {
+        let next = (width - grip.drag_delta().x).clamp(min, max);
+        ui.ctx().data_mut(|d| d.insert_temp(live_width_id(), next));
+    }
+    if grip.drag_stopped() {
+        let final_width = ui
+            .ctx()
+            .data(|d| d.get_temp::<f32>(live_width_id()))
+            .unwrap_or(width);
+        ui.ctx().data_mut(|d| d.remove::<f32>(live_width_id()));
+        return Some((final_width / window).clamp(0.2, 0.8));
+    }
+    None
 }
 
 fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {

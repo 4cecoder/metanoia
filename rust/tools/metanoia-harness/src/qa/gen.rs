@@ -592,6 +592,17 @@ pub fn action_tag(action: &Action) -> &'static str {
         Action::TtsRerenderVerse { .. } => "tts_rerender_verse",
         Action::TtsTestVoice => "tts_test_voice",
         Action::TtsSpeakText { .. } => "tts_speak_text",
+        Action::RunLlm { .. } => "run_llm",
+        Action::LlmFinished { .. } => "llm_finished",
+        Action::CheckForUpdate { .. } => "check_for_update",
+        Action::UpdateChecked { .. } => "update_checked",
+        Action::DismissUpdate => "dismiss_update",
+        Action::ReminderCheck { .. } => "reminder_check",
+        Action::BackupNow { .. } => "backup_now",
+        Action::BackupFinished { .. } => "backup_finished",
+        Action::RestoreDefaultSettings => "restore_default_settings",
+        Action::CancelSettings => "cancel_settings",
+        Action::SaveSettings => "save_settings",
     }
 }
 

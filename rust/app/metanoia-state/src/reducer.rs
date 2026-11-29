@@ -156,6 +156,43 @@ pub fn reduce(state: &mut State, action: Action, canon: &dyn Canon) -> Vec<Effec
             }
             effects
         }
+        Action::RunLlm { kind } => crate::integrations::run_llm(state, kind),
+        Action::LlmFinished { id, result } => {
+            crate::integrations::llm_finished(state, id, result);
+            vec![]
+        }
+        Action::CheckForUpdate { now_ms, current } => {
+            crate::integrations::check_for_update(state, now_ms, current)
+        }
+        Action::UpdateChecked { result, at_ms } => {
+            crate::integrations::update_checked(state, result, at_ms)
+        }
+        Action::DismissUpdate => crate::integrations::dismiss_update(state),
+        Action::ReminderCheck {
+            local_minute,
+            local_day,
+        } => crate::integrations::reminder_check(state, local_minute, local_day),
+        Action::BackupNow { now_ms } => crate::integrations::backup_now(state, now_ms),
+        Action::BackupFinished { result, at_ms } => {
+            crate::integrations::backup_finished(state, result, at_ms)
+        }
+        Action::RestoreDefaultSettings => {
+            state.settings = state.settings.restored_defaults();
+            state.tts.voice = state.settings.selected_voice.clone();
+            vec![Effect::PersistSettings(state.settings.clone())]
+        }
+        Action::CancelSettings => match state.settings_draft.take() {
+            Some(draft) => {
+                state.settings = draft;
+                state.tts.voice = state.settings.selected_voice.clone();
+                vec![Effect::PersistSettings(state.settings.clone())]
+            }
+            None => vec![],
+        },
+        Action::SaveSettings => {
+            state.settings_draft = None;
+            vec![]
+        }
         Action::TogglePanel { panel } => {
             let slot = match panel {
                 Panel::Interlinear => &mut state.panels.interlinear,
@@ -824,6 +861,9 @@ fn select_word(state: &mut State, index: usize) -> Vec<Effect> {
 
 fn switch_tab(state: &mut State, tab: Tab) -> Vec<Effect> {
     state.active_tab = tab;
+    if tab == Tab::Settings && state.settings_draft.is_none() {
+        state.settings_draft = Some(state.settings.clone());
+    }
     let mut effects = vec![persist_session(state)];
     match tab {
         Tab::Notes => {
@@ -855,6 +895,12 @@ fn refresh_tab(state: &State) -> Vec<Effect> {
 }
 
 fn tick(state: &mut State, now_ms: i64) -> Vec<Effect> {
+    let mut effects = crate::integrations::backup_due(state, now_ms);
+    effects.extend(tick_reading(state, now_ms));
+    effects
+}
+
+fn tick_reading(state: &mut State, now_ms: i64) -> Vec<Effect> {
     if state.reading.recorded || !matches!(state.chapter, Job::Ready(_)) {
         return vec![];
     }

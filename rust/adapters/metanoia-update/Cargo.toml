@@ -1,0 +1,15 @@
+[package]
+name = "metanoia-update"
+description = "GitHub release check, version comparison and prefilled issue links for 4cecoder/metanoia (volatile: depends on GitHub's API)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "blocking", "json"] }
+
+[lints]
+workspace = true
