@@ -5,8 +5,8 @@
 use std::time::Duration;
 
 use egui::{
-    pos2, vec2, Color32, CornerRadius, Rect, RichText, Role, ScrollArea, Sense, Slider, Stroke,
-    TextEdit, Ui,
+    Color32, CornerRadius, Rect, RichText, Role, ScrollArea, Sense, Slider, Stroke, TextEdit, Ui,
+    pos2, vec2,
 };
 use metanoia_state::{Action, SettingsPatch, State, TtsStatus};
 use metanoia_ui::tokens::{size, space};
@@ -94,6 +94,42 @@ pub fn content(
                 if stop.clicked() {
                     actions.push(Action::TtsStop);
                 }
+
+                let test = pill_button(ui, "Test voice", false);
+                record(&test, Role::Button, "Test voice", None);
+                if test.clicked() {
+                    actions.push(Action::TtsTestVoice);
+                }
+            });
+
+            // Verse actions act on the lowest selected verse of the loaded chapter.
+            let selected = state.selection.iter().next().copied();
+            ui.horizontal(|ui| {
+                ui.add_enabled_ui(selected.is_some(), |ui| {
+                    let from = pill_button(ui, "Play from verse", false);
+                    record(&from, Role::Button, "Play from verse", None);
+                    if from.clicked() {
+                        if let Some(verse) = selected {
+                            actions.push(Action::TtsPlayFrom { verse });
+                        }
+                    }
+
+                    let speak = pill_button(ui, "Speak verse", false);
+                    record(&speak, Role::Button, "Speak verse", None);
+                    if speak.clicked() {
+                        if let Some(number) = selected {
+                            actions.push(Action::TtsSpeakVerse { number });
+                        }
+                    }
+
+                    let rerender = pill_button(ui, "Re-render verse", false);
+                    record(&rerender, Role::Button, "Re-render verse", None);
+                    if rerender.clicked() {
+                        if let Some(number) = selected {
+                            actions.push(Action::TtsRerenderVerse { number });
+                        }
+                    }
+                });
             });
 
             if let Some(err) = audio_sink.and_then(DesktopAudioSink::last_error) {
@@ -181,8 +217,42 @@ pub fn content(
             }
 
             ui.add_space(space::MD);
+            voice_lab_section(ui, state, actions);
+
+            ui.add_space(space::MD);
             voice_capture_section(ui, voices, capture, audio_sink, actions);
         });
+}
+
+/// Voice Lab: type text and synthesize it with the selected narrator. The draft lives in
+/// egui's temp data, so it survives frames without touching app state.
+fn voice_lab_section(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
+    section_header(ui, "Voice Lab");
+    ui.add_space(space::XS);
+
+    let draft_id = ui.make_persistent_id("metanoia.voice.lab_text");
+    let mut draft: String = ui.data_mut(|d| d.get_temp::<String>(draft_id).unwrap_or_default());
+    ui.horizontal(|ui| {
+        let edit = ui.add(
+            TextEdit::singleline(&mut draft)
+                .hint_text("Type text to speak")
+                .desired_width(360.0),
+        );
+        super::set_label(&edit, Role::TextInput, "Voice Lab text");
+
+        let busy = state.tts.status == TtsStatus::Synthesizing;
+        let can_speak = !draft.trim().is_empty() && !busy;
+        ui.add_enabled_ui(can_speak, |ui| {
+            let btn = pill_button(ui, "Synthesize", false);
+            record(&btn, Role::Button, "Synthesize", None);
+            if btn.clicked() {
+                actions.push(Action::TtsSpeakText {
+                    text: draft.trim().to_string(),
+                });
+            }
+        });
+    });
+    ui.data_mut(|d| d.insert_temp(draft_id, draft));
 }
 
 fn voice_capture_section(
@@ -453,8 +523,14 @@ fn paint_waveform(ui: &mut Ui, clip: &LoadedClip) {
 
     // Trim handle vertical lines.
     let handle_stroke = Stroke::new(2.0, p.accent);
-    painter.line_segment([pos2(sel_x0, rect.top()), pos2(sel_x0, rect.bottom())], handle_stroke);
-    painter.line_segment([pos2(sel_x1, rect.top()), pos2(sel_x1, rect.bottom())], handle_stroke);
+    painter.line_segment(
+        [pos2(sel_x0, rect.top()), pos2(sel_x0, rect.bottom())],
+        handle_stroke,
+    );
+    painter.line_segment(
+        [pos2(sel_x1, rect.top()), pos2(sel_x1, rect.bottom())],
+        handle_stroke,
+    );
 }
 
 fn paint_level_meter(ui: &mut Ui, level: f32, fill: Color32, border: Color32) {

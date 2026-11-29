@@ -594,21 +594,27 @@ id = "voice.play_from_verse"
 title = "Play from verse"
 zig = ["src/main.zig", "src/ui/components/reader.zig"]
 scenarios = ["tab_voice"]
-status = "todo"
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-state::voice", "metanoia-desktop::voice_controls_kittest"]
+status = "ported"
 
 [[feature]]
 id = "voice.speak_verse"
 title = "Speak one verse"
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/components/bible/VerseItem.kt", "mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/BibleScreen.kt"]
 scenarios = ["tab_voice"]
-status = "todo"
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-state::voice", "metanoia-desktop::voice_controls_kittest"]
+status = "ported"
 
 [[feature]]
 id = "voice.rerender_verse"
 title = "Re-render verse audio"
 zig = ["src/main.zig", "src/services/tts_engine.zig"]
 scenarios = ["tab_voice"]
-status = "todo"
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-state::voice", "metanoia-desktop::voice_controls_kittest"]
+status = "ported"
 
 [[feature]]
 id = "voice.select_voice"
@@ -632,19 +638,25 @@ status = "ported"
 id = "voice.speech_pitch"
 title = "Speech pitch"
 scenarios = ["tab_voice"]
-status = "todo"
+rust = ["app/metanoia-state"]
+tests = ["metanoia-state::voice"]
+status = "porting"
 
 [[feature]]
 id = "voice.auto_scroll"
 title = "Auto-scroll during narration"
 scenarios = ["tab_voice"]
-status = "todo"
+rust = ["app/metanoia-state"]
+tests = ["metanoia-state::voice"]
+status = "porting"
 
 [[feature]]
 id = "voice.test_voice"
 title = "Test voice"
 scenarios = ["tab_voice"]
-status = "todo"
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-state::voice", "metanoia-desktop::voice_controls_kittest"]
+status = "ported"
 
 [[feature]]
 id = "voice.speak_definitions"
@@ -669,7 +681,9 @@ id = "voice.lab_synthesize"
 title = "Voice Lab synthesis"
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/VoiceLabScreen.kt"]
 scenarios = ["tab_voice"]
-status = "todo"
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-state::voice", "metanoia-desktop::voice_controls_kittest"]
+status = "ported"
 
 [[feature]]
 id = "voice.lab_clone_profile"

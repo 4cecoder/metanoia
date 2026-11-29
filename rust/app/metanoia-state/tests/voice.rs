@@ -149,13 +149,15 @@ fn speak_text_synthesizes_typed_text() {
 fn speak_text_blank_is_noop() {
     let mut s = State::default();
     let before = s.clone();
-    assert!(reduce_with(
-        &mut s,
-        Action::TtsSpeakText {
-            text: "   ".to_string()
-        }
-    )
-    .is_empty());
+    assert!(
+        reduce_with(
+            &mut s,
+            Action::TtsSpeakText {
+                text: "   ".to_string()
+            }
+        )
+        .is_empty()
+    );
     assert_eq!(s, before);
 }
 
