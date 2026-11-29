@@ -1,0 +1,261 @@
+//! Release checks and issue links for the public repository `4cecoder/metanoia`.
+//!
+//! `check` asks the GitHub releases API for the newest stable release (or the newest release
+//! of any kind when nightly builds are opted in) and reports it only when it is newer than the
+//! running version. The request carries a generic User-Agent and nothing about the user.
+
+use std::time::Duration;
+
+use serde_json::Value;
+use thiserror::Error;
+
+pub const REPO: &str = "4cecoder/metanoia";
+/// Public API root. Tests point `check_at` at a local mock instead.
+pub const API_BASE: &str = "https://api.github.com";
+const ISSUES_NEW: &str = "https://github.com/4cecoder/metanoia/issues/new";
+const TIMEOUT: Duration = Duration::from_secs(15);
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum UpdateError {
+    #[error("could not reach GitHub: {0}")]
+    Transport(String),
+    #[error("GitHub answered with HTTP {0}")]
+    Status(u16),
+    #[error("unexpected release data: {0}")]
+    Parse(String),
+}
+
+/// A published release.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Release {
+    pub tag: String,
+    pub name: String,
+    pub url: String,
+    pub prerelease: bool,
+}
+
+/// Parses one release object (`/releases/latest`).
+pub fn parse_release(value: &Value) -> Result<Release, UpdateError> {
+    let tag = field(value, "tag_name")?;
+    let name = value
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&tag)
+        .to_string();
+    let url = field(value, "html_url")?;
+    let prerelease = value
+        .get("prerelease")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    Ok(Release {
+        tag,
+        name,
+        url,
+        prerelease,
+    })
+}
+
+fn field(value: &Value, key: &str) -> Result<String, UpdateError> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| UpdateError::Parse(format!("missing {key}")))
+}
+
+/// Parses a release list (`/releases?per_page=1`) and returns its first entry, if any.
+pub fn parse_release_list(body: &str) -> Result<Option<Release>, UpdateError> {
+    let value: Value = serde_json::from_str(body).map_err(|e| UpdateError::Parse(e.to_string()))?;
+    let items = value
+        .as_array()
+        .ok_or_else(|| UpdateError::Parse("expected a list".to_string()))?;
+    items.first().map(parse_release).transpose()
+}
+
+/// Core numeric components and whether the tag is a pre-release (`-rc.1`, `-nightly`, ...).
+/// Leading `v` is ignored. `None` when the tag has no numeric core.
+pub fn parse_version(tag: &str) -> Option<(Vec<u64>, bool)> {
+    let t = tag.trim().trim_start_matches(['v', 'V']);
+    let (core, pre) = match t.find(['-', '+']) {
+        Some(i) => (&t[..i], true),
+        None => (t, false),
+    };
+    let parts = core
+        .split('.')
+        .map(|p| p.parse::<u64>().ok())
+        .collect::<Option<Vec<_>>>()?;
+    if parts.is_empty() {
+        return None;
+    }
+    Some((parts, pre))
+}
+
+/// True when `candidate` is a strictly newer version than `current`. A pre-release is older
+/// than the final release with the same core. Unparseable tags are never newer.
+pub fn is_newer(candidate: &str, current: &str) -> bool {
+    let (Some((mut a, a_pre)), Some((mut b, b_pre))) =
+        (parse_version(candidate), parse_version(current))
+    else {
+        return false;
+    };
+    let len = a.len().max(b.len());
+    a.resize(len, 0);
+    b.resize(len, 0);
+    (a, !a_pre) > (b, !b_pre)
+}
+
+/// Returns `release` when it is newer than `current`.
+pub fn newer_than(release: Option<Release>, current: &str) -> Option<Release> {
+    release.filter(|r| is_newer(&r.tag, current))
+}
+
+/// Checks GitHub for an update to `current`. `nightly` also considers pre-releases.
+pub fn check(current: &str, nightly: bool) -> Result<Option<Release>, UpdateError> {
+    check_at(API_BASE, current, nightly)
+}
+
+/// `check` against an explicit API root (used by tests with a local mock).
+pub fn check_at(
+    api_base: &str,
+    current: &str,
+    nightly: bool,
+) -> Result<Option<Release>, UpdateError> {
+    let base = api_base.trim_end_matches('/');
+    if nightly {
+        let body = get(&format!("{base}/repos/{REPO}/releases?per_page=1"))?;
+        return Ok(newer_than(parse_release_list(&body)?, current));
+    }
+    let body = get(&format!("{base}/repos/{REPO}/releases/latest"))?;
+    let value: Value =
+        serde_json::from_str(&body).map_err(|e| UpdateError::Parse(e.to_string()))?;
+    Ok(newer_than(Some(parse_release(&value)?), current))
+}
+
+fn get(url: &str) -> Result<String, UpdateError> {
+    let client = reqwest::blocking::Client::builder()
+        .timeout(TIMEOUT)
+        .no_proxy()
+        .user_agent("metanoia-update-check")
+        .build()
+        .map_err(|e| UpdateError::Transport(e.to_string()))?;
+    let response = client
+        .get(url)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .map_err(|e| UpdateError::Transport(e.to_string()))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(UpdateError::Status(status.as_u16()));
+    }
+    response
+        .text()
+        .map_err(|e| UpdateError::Transport(e.to_string()))
+}
+
+/// Prefilled "new issue" link. Carries only what the user typed plus the app version and
+/// platform; the caller must not add personal data.
+pub fn report_issue_url(title: &str, body: &str, app_version: &str, platform: &str) -> String {
+    let full_body = format!("{body}\n\n---\nApp version: {app_version}\nPlatform: {platform}");
+    format!(
+        "{ISSUES_NEW}?title={}&body={}",
+        percent_encode(title),
+        percent_encode(&full_body)
+    )
+}
+
+/// RFC 3986 percent-encoding of everything outside the unreserved set.
+pub fn percent_encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(char::from(byte));
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions_compare_numerically_not_lexically() {
+        assert!(is_newer("v0.10.0", "0.9.9"));
+        assert!(is_newer("1.2", "1.1.9"));
+        assert!(!is_newer("v0.1.0", "0.1.0"));
+        assert!(!is_newer("0.0.9", "0.1.0"));
+    }
+
+    #[test]
+    fn prerelease_is_older_than_final_of_same_core() {
+        assert!(!is_newer("1.0.0-rc.1", "1.0.0"));
+        assert!(is_newer("1.0.0", "1.0.0-rc.1"));
+        assert!(is_newer("1.0.1-rc.1", "1.0.0"));
+    }
+
+    #[test]
+    fn unparseable_tags_are_never_newer() {
+        assert!(!is_newer("nightly", "0.1.0"));
+        assert!(!is_newer("1.0.0", "dev"));
+        assert_eq!(parse_version(""), None);
+    }
+
+    #[test]
+    fn parses_latest_release_object() {
+        let v: Value = serde_json::from_str(
+            r#"{"tag_name":"v0.2.0","name":"Metanoia 0.2","html_url":"https://github.com/4cecoder/metanoia/releases/tag/v0.2.0","prerelease":false}"#,
+        )
+        .unwrap();
+        let r = parse_release(&v).unwrap();
+        assert_eq!(r.tag, "v0.2.0");
+        assert_eq!(r.name, "Metanoia 0.2");
+        assert!(!r.prerelease);
+    }
+
+    #[test]
+    fn missing_tag_is_a_parse_error() {
+        let v: Value = serde_json::from_str(r#"{"html_url":"x"}"#).unwrap();
+        assert!(matches!(parse_release(&v), Err(UpdateError::Parse(_))));
+    }
+
+    #[test]
+    fn release_list_first_entry_or_none() {
+        assert_eq!(parse_release_list("[]").unwrap(), None);
+        let one = r#"[{"tag_name":"v9","html_url":"u","prerelease":true}]"#;
+        assert!(parse_release_list(one).unwrap().unwrap().prerelease);
+    }
+
+    #[test]
+    fn newer_than_filters_out_current_and_older() {
+        let rel = |tag: &str| Release {
+            tag: tag.into(),
+            name: tag.into(),
+            url: "u".into(),
+            prerelease: false,
+        };
+        assert_eq!(newer_than(Some(rel("0.1.0")), "0.1.0"), None);
+        assert_eq!(newer_than(Some(rel("0.2.0")), "0.1.0"), Some(rel("0.2.0")));
+    }
+
+    #[test]
+    fn issue_url_is_prefilled_and_encoded() {
+        let url = report_issue_url("Crash & bug", "line one\nline two", "0.1.0", "macos");
+        assert!(url.starts_with(
+            "https://github.com/4cecoder/metanoia/issues/new?title=Crash%20%26%20bug&body="
+        ));
+        assert!(url.contains("line%20one%0Aline%20two"));
+        assert!(url.contains("App%20version%3A%200.1.0"));
+        assert!(!url.contains(' '));
+    }
+
+    #[test]
+    fn percent_encode_keeps_unreserved_and_encodes_utf8() {
+        assert_eq!(percent_encode("a-b_c.d~E9"), "a-b_c.d~E9");
+        assert_eq!(percent_encode("é"), "%C3%A9");
+    }
+}

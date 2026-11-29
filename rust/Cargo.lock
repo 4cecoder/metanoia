@@ -3134,6 +3134,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "metanoia-llm"
+version = "0.1.0"
+dependencies = [
+ "reqwest",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "metanoia-media"
 version = "0.1.0"
 dependencies = [
@@ -3255,6 +3264,15 @@ dependencies = [
  "egui",
  "egui_extras",
  "egui_kittest",
+]
+
+[[package]]
+name = "metanoia-update"
+version = "0.1.0"
+dependencies = [
+ "reqwest",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
