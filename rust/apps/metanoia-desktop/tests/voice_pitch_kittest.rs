@@ -66,7 +66,11 @@ fn pitch_reaches_the_audio_sink_and_auto_scroll_checkbox_persists() {
         },
     });
     h.run_steps(2);
-    assert!((sink.pitch() - 1.5).abs() < 1e-6, "sink pitch {}", sink.pitch());
+    assert!(
+        (sink.pitch() - 1.5).abs() < 1e-6,
+        "sink pitch {}",
+        sink.pitch()
+    );
 
     assert!(h.state().state().settings.auto_scroll_during_tts);
     h.get_by_role_and_label(Role::CheckBox, "Auto-scroll during narration")

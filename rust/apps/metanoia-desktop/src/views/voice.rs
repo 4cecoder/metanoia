@@ -5,14 +5,17 @@
 use std::time::Duration;
 
 use egui::{
-    Color32, CornerRadius, Rect, RichText, Role, ScrollArea, Sense, Slider, Stroke, TextEdit, Ui,
-    pos2, vec2,
+    pos2, vec2, Color32, CornerRadius, Rect, RichText, Role, ScrollArea, Sense, Slider, Stroke,
+    TextEdit, Ui,
 };
 use metanoia_state::{Action, SettingsPatch, State, TtsStatus};
 use metanoia_ui::tokens::{size, space};
 use metanoia_ui::{current_palette, pill_button, section_header, toast};
 
+use metanoia_telemetry::Telemetry;
+
 use crate::format::passage_title;
+use crate::telemetry_log;
 use crate::tts::{DesktopAudioSink, VoiceCatalog};
 use crate::ui_registry::record;
 use crate::voice_capture::{LoadedClip, VoiceCaptureState};
@@ -23,6 +26,7 @@ pub fn content(
     voices: &mut VoiceCatalog,
     capture: &mut VoiceCaptureState,
     audio_sink: Option<&DesktopAudioSink>,
+    telemetry: Option<&Telemetry>,
     actions: &mut Vec<Action>,
 ) {
     let p = current_palette(ui.ctx());
@@ -270,6 +274,9 @@ pub fn content(
 
             ui.add_space(space::MD);
             voice_capture_section(ui, voices, capture, audio_sink, actions);
+
+            ui.add_space(space::MD);
+            telemetry_log_section(ui, telemetry);
         });
 }
 
@@ -302,6 +309,62 @@ fn voice_lab_section(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
         });
     });
     ui.data_mut(|d| d.insert_temp(draft_id, draft));
+}
+
+/// Voice and system log: newest telemetry events, with show more/less and clear. Clearing
+/// hides events up to now; the journal itself is untouched.
+fn telemetry_log_section(ui: &mut Ui, telemetry: Option<&Telemetry>) {
+    let p = current_palette(ui.ctx());
+    section_header(ui, "Voice and System Log");
+    ui.add_space(space::XS);
+
+    let Some(telemetry) = telemetry else {
+        ui.label(
+            RichText::new("Logging is off for this session.")
+                .size(size::SM)
+                .color(p.fg_muted),
+        );
+        return;
+    };
+
+    let expanded_id = ui.make_persistent_id("metanoia.voice.log_expanded");
+    let cleared_id = ui.make_persistent_id("metanoia.voice.log_cleared");
+    let mut expanded = ui.data(|d| d.get_temp::<bool>(expanded_id).unwrap_or(false));
+    ui.horizontal(|ui| {
+        let toggle_label = if expanded { "Show less" } else { "Show more" };
+        let toggle = pill_button(ui, toggle_label, false);
+        record(&toggle, Role::Button, toggle_label, None);
+        if toggle.clicked() {
+            expanded = !expanded;
+        }
+
+        let clear = pill_button(ui, "Clear log", false);
+        record(&clear, Role::Button, "Clear log", None);
+        if clear.clicked() {
+            ui.data_mut(|d| d.insert_temp(cleared_id, telemetry.now_ms()));
+        }
+    });
+    ui.data_mut(|d| d.insert_temp(expanded_id, expanded));
+
+    let cleared: Option<u64> = ui.data(|d| d.get_temp::<u64>(cleared_id));
+    let limit = if expanded {
+        telemetry_log::LOG_LIMIT_EXPANDED
+    } else {
+        telemetry_log::LOG_LIMIT
+    };
+    let events = telemetry_log::recent_for_panel(telemetry, cleared, limit);
+    if events.is_empty() {
+        ui.label(
+            RichText::new("No events yet.")
+                .size(size::SM)
+                .color(p.fg_muted),
+        );
+    }
+    for event in &events {
+        let text = telemetry_log::line(event);
+        let row = ui.label(RichText::new(&text).size(size::SM).color(p.fg_muted));
+        record(&row, Role::ListItem, &text, None);
+    }
 }
 
 fn voice_capture_section(

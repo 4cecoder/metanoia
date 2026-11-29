@@ -715,10 +715,10 @@ id = "voice.telemetry_log"
 title = "Voice and system logs"
 zig = ["src/ui/components/sidebar.zig", "src/main.zig"]
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/VoiceLabScreen.kt"]
-rust = ["app/metanoia-telemetry"]
-tests = ["metanoia-telemetry::journal", "metanoia-telemetry::ring"]
+rust = ["app/metanoia-telemetry", "apps/metanoia-desktop"]
+tests = ["metanoia-telemetry::journal", "metanoia-telemetry::ring", "metanoia-desktop::lib", "metanoia-desktop::voice_log_kittest"]
 scenarios = ["tab_voice"]
-status = "porting"
+status = "ported"
 
 [[feature]]
 id = "stats.streaks"

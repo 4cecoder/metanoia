@@ -8,6 +8,7 @@ pub mod format;
 pub mod glass;
 pub mod navigation;
 pub mod paths;
+pub mod telemetry_log;
 pub mod theme;
 pub mod tts;
 pub mod ui_registry;

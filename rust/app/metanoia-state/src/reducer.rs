@@ -1,7 +1,7 @@
 use crate::action::{Action, Effect};
 use crate::model::{
-    ChapterAnnotations, ChapterBlock, Job, LexiconView, MAX_WINDOW, Panel, Passage, ScrollAnchor,
-    State, StudyData, Tab, TtsStatus, Verse,
+    ChapterAnnotations, ChapterBlock, Job, LexiconView, Panel, Passage, ScrollAnchor, State,
+    StudyData, Tab, TtsStatus, Verse, MAX_WINDOW,
 };
 use crate::session::Session;
 

@@ -587,6 +587,11 @@ pub fn action_tag(action: &Action) -> &'static str {
         Action::Tick { .. } => "tick",
         Action::ToggleLexiconFavorite => "toggle_lexicon_favorite",
         Action::ResetHistory => "reset_history",
+        Action::TtsPlayFrom { .. } => "tts_play_from",
+        Action::TtsSpeakVerse { .. } => "tts_speak_verse",
+        Action::TtsRerenderVerse { .. } => "tts_rerender_verse",
+        Action::TtsTestVoice => "tts_test_voice",
+        Action::TtsSpeakText { .. } => "tts_speak_text",
     }
 }
 

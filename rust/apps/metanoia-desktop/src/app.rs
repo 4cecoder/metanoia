@@ -14,6 +14,7 @@ use crate::catalog::Catalog;
 #[cfg(unix)]
 use crate::control::ControlState;
 use crate::glass::GlassPanels;
+use crate::telemetry_log;
 use crate::theme;
 use crate::tts::{DesktopAudioSink, VoiceCatalog};
 use crate::ui_registry::{self, UiNode};
@@ -40,6 +41,11 @@ pub struct DesktopApp {
     frame: u64,
     /// Labelled widgets drawn in the last frame.
     ui_nodes: Vec<UiNode>,
+    /// Local telemetry journal behind the Voice tab's log panel (none in tests unless attached).
+    telemetry: Option<metanoia_telemetry::Telemetry>,
+    /// Last passage and narration status written to telemetry, so only changes are logged.
+    logged_passage: Option<(String, u16)>,
+    logged_tts: Option<String>,
     #[cfg(unix)]
     pub(crate) control: ControlState,
 }
@@ -84,9 +90,19 @@ impl DesktopApp {
             last_tick: None,
             frame: 0,
             ui_nodes: Vec::new(),
+            telemetry: None,
+            logged_passage: None,
+            logged_tts: None,
             #[cfg(unix)]
             control: ControlState::default(),
         }
+    }
+
+    /// Attaches the telemetry journal that the Voice tab's log panel reads and writes.
+    /// One journal feeds both the log panel and the control server's inspect commands.
+    pub fn attach_telemetry(&mut self, telemetry: metanoia_telemetry::Telemetry) {
+        self.attach_control_telemetry(telemetry.clone());
+        self.telemetry = Some(telemetry);
     }
 
     /// Labelled widgets drawn in the last frame, in draw order.
@@ -139,6 +155,18 @@ impl DesktopApp {
         let state = self.runtime.state();
         if let Some(sink) = &self.audio_sink {
             sink.set_pitch(state.settings.speech_pitch);
+        }
+        if let Some(telemetry) = &self.telemetry {
+            let passage = (state.passage.book.clone(), state.passage.chapter);
+            if self.logged_passage.as_ref() != Some(&passage) {
+                telemetry_log::record_passage(telemetry, &passage.0, passage.1);
+                self.logged_passage = Some(passage);
+            }
+            let status = format!("{:?}", state.tts.status).to_lowercase();
+            if self.logged_tts.as_deref() != Some(status.as_str()) {
+                telemetry_log::record_tts_status(telemetry, &status);
+                self.logged_tts = Some(status);
+            }
         }
         if !state.reading.recorded && matches!(state.chapter, Job::Ready(_)) {
             let now_ms = now_millis();
@@ -287,6 +315,7 @@ impl DesktopApp {
                 &mut self.voices,
                 &mut self.voice_capture,
                 self.audio_sink.as_deref(),
+                self.telemetry.as_ref(),
                 self.runtime.last_error(),
                 &mut sink,
                 &mut actions,
@@ -416,6 +445,7 @@ fn central(
     voices: &mut VoiceCatalog,
     voice_capture: &mut VoiceCaptureState,
     audio_sink: Option<&DesktopAudioSink>,
+    telemetry: Option<&metanoia_telemetry::Telemetry>,
     last_error: Option<&str>,
     sink: &mut GlassPanels<'_>,
     actions: &mut Vec<Action>,
@@ -438,9 +468,15 @@ fn central(
                 Tab::Study => views::study::content(ui, state, actions),
                 Tab::Notes => views::notes::content(ui, state, actions),
                 Tab::Library => views::library::content(ui, state, actions),
-                Tab::Voice => {
-                    views::voice::content(ui, state, voices, voice_capture, audio_sink, actions)
-                }
+                Tab::Voice => views::voice::content(
+                    ui,
+                    state,
+                    voices,
+                    voice_capture,
+                    audio_sink,
+                    telemetry,
+                    actions,
+                ),
                 // Stats and Settings have no scroll area of their own; without one they spill under
                 // the status pill on short windows (QA 2026-11-29, 520x360).
                 Tab::Stats => {

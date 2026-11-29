@@ -55,8 +55,8 @@ impl DesktopApp {
         self.control.server = Some(server);
     }
 
-    /// Lets the inspection commands (`events`, `logs`, `crashes`, ...) read `telemetry`.
-    pub fn attach_telemetry(&mut self, telemetry: Telemetry) {
+    /// Gives the control server's inspect commands (events, logs, crashes) the journal.
+    pub(crate) fn attach_control_telemetry(&mut self, telemetry: Telemetry) {
         self.control.telemetry = Some(telemetry);
     }
 

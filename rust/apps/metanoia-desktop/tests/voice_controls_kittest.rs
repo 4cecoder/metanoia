@@ -8,10 +8,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use egui::Role;
-use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use metanoia_desktop::DesktopApp;
+use egui_kittest::Harness;
 use metanoia_desktop::catalog::Catalog;
+use metanoia_desktop::DesktopApp;
 use metanoia_runtime::{AudioSink, Emitter, Paths, Runtime};
 use metanoia_state::{Action, Job, Passage, Tab, Verse};
 
@@ -98,16 +98,14 @@ fn speak_verse_and_play_from_verse_use_the_selected_verse() {
     open_voice_tab_on_john_3(&mut h);
 
     // Nothing selected: the verse actions are disabled.
-    assert!(
-        h.get_by_role_and_label(Role::Button, "Speak verse")
-            .accesskit_node()
-            .is_disabled()
-    );
-    assert!(
-        h.get_by_role_and_label(Role::Button, "Play from verse")
-            .accesskit_node()
-            .is_disabled()
-    );
+    assert!(h
+        .get_by_role_and_label(Role::Button, "Speak verse")
+        .accesskit_node()
+        .is_disabled());
+    assert!(h
+        .get_by_role_and_label(Role::Button, "Play from verse")
+        .accesskit_node()
+        .is_disabled());
 
     h.state_mut().dispatch(Action::SelectVerse { number: 2 });
     h.run_steps(2);
