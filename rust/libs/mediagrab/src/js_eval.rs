@@ -99,8 +99,15 @@ fn parse_top_level(
             break;
         }
 
-        if starts_with_keyword(script, i, "var") || starts_with_keyword(script, i, "let") || starts_with_keyword(script, i, "const") {
-            let kw_len = if starts_with_keyword(script, i, "const") { 5 } else { 3 };
+        if starts_with_keyword(script, i, "var")
+            || starts_with_keyword(script, i, "let")
+            || starts_with_keyword(script, i, "const")
+        {
+            let kw_len = if starts_with_keyword(script, i, "const") {
+                5
+            } else {
+                3
+            };
             i += kw_len;
             skip_ws(bytes, &mut i);
             let name = read_ident(script, &mut i);
@@ -169,7 +176,9 @@ fn parse_function_params_and_body(script: &str, i: &mut usize) -> Result<JsFunc>
     let bytes = script.as_bytes();
     skip_ws(bytes, i);
     if *i >= bytes.len() || bytes[*i] != b'(' {
-        return Err(GrabError::PlayerChanged("expected '(' in function".to_string()));
+        return Err(GrabError::PlayerChanged(
+            "expected '(' in function".to_string(),
+        ));
     }
     *i += 1;
     let params_start = *i;
@@ -711,7 +720,9 @@ fn read_balanced_braces(s: &str, i: &mut usize) -> Result<String> {
         *i += 1;
     }
     if depth != 0 {
-        return Err(GrabError::PlayerChanged("unterminated '{' block".to_string()));
+        return Err(GrabError::PlayerChanged(
+            "unterminated '{' block".to_string(),
+        ));
     }
     Ok(s[start..*i - 1].to_string())
 }

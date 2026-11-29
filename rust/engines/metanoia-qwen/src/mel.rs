@@ -202,14 +202,17 @@ impl MelConstants {
                 *f = x * h;
             }
             for k in 0..n_freq {
-                let re = crate::nn::dot_f32_ggml(&self.dft_real[k * n_fft..(k + 1) * n_fft], &frame);
-                let im = crate::nn::dot_f32_ggml(&self.dft_imag[k * n_fft..(k + 1) * n_fft], &frame);
+                let re =
+                    crate::nn::dot_f32_ggml(&self.dft_real[k * n_fft..(k + 1) * n_fft], &frame);
+                let im =
+                    crate::nn::dot_f32_ggml(&self.dft_imag[k * n_fft..(k + 1) * n_fft], &frame);
                 // ggml: sqrt(scale_bias(re^2 + im^2, 1.0, 1e-9))
                 let power = (re * re + im * im) * 1.0 + 1e-9;
                 mag[k] = power.sqrt();
             }
             for m in 0..n_mels {
-                let v = crate::nn::dot_f32_ggml(&self.mel_basis[m * n_freq..(m + 1) * n_freq], &mag);
+                let v =
+                    crate::nn::dot_f32_ggml(&self.mel_basis[m * n_freq..(m + 1) * n_freq], &mag);
                 out[t * n_mels + m] = v.max(1e-5).ln();
             }
         }

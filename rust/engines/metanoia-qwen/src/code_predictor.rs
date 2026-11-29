@@ -27,12 +27,12 @@ use candle_core::{Device, Tensor};
 use crate::config::{CodePredictorConfig, TalkerConfig};
 use crate::gguf::GgufFile;
 use crate::kv_cache::KvCache;
+#[cfg(test)]
+use crate::nn::value_sum_ggml;
 use crate::nn::{
     dot_f32_ggml, ggml_expf, host_f32, load_dense, load_linear, quantize_rows_q8_0,
     rms_norm_with_gain, swiglu, value_sum_ggml_head, Linear,
 };
-#[cfg(test)]
-use crate::nn::value_sum_ggml;
 use crate::rope::Position;
 use crate::sampling::{sample_sub, SubParams};
 use crate::{Error, Result};

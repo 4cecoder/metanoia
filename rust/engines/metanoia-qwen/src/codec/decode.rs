@@ -194,7 +194,8 @@ fn gelu_f16_table() -> &'static [f32; 65536] {
         let mut t = vec![0f32; 65536];
         for (bits, slot) in t.iter_mut().enumerate() {
             let v = f16_to_f32(bits as u16);
-            *slot = round_f16(0.5 * v * (1.0 + (SQRT_2_OVER_PI * v * (1.0 + COEF_A * v * v)).tanh()));
+            *slot =
+                round_f16(0.5 * v * (1.0 + (SQRT_2_OVER_PI * v * (1.0 + COEF_A * v * v)).tanh()));
         }
         // Safe: length is 65536.
         t.into_boxed_slice()
@@ -834,23 +835,21 @@ impl Transformer {
         }
         for layer in &self.layers {
             let ln1 = rms_norm_rows(&h, self.hidden, &layer.input_norm, self.eps);
-            let (mut q, mut k, v) = if layer.q.is_cpu_q8()
-                && layer.k.is_cpu_q8()
-                && layer.v.is_cpu_q8()
-            {
-                let xq = quantize_rows_q8_0(&ln1, self.hidden)?;
-                (
-                    layer.q.forward_q8_slice(&xq, &ln1, t)?,
-                    layer.k.forward_q8_slice(&xq, &ln1, t)?,
-                    layer.v.forward_q8_slice(&xq, &ln1, t)?,
-                )
-            } else {
-                (
-                    linear(&layer.q, &ln1, t)?,
-                    linear(&layer.k, &ln1, t)?,
-                    linear(&layer.v, &ln1, t)?,
-                )
-            };
+            let (mut q, mut k, v) =
+                if layer.q.is_cpu_q8() && layer.k.is_cpu_q8() && layer.v.is_cpu_q8() {
+                    let xq = quantize_rows_q8_0(&ln1, self.hidden)?;
+                    (
+                        layer.q.forward_q8_slice(&xq, &ln1, t)?,
+                        layer.k.forward_q8_slice(&xq, &ln1, t)?,
+                        layer.v.forward_q8_slice(&xq, &ln1, t)?,
+                    )
+                } else {
+                    (
+                        linear(&layer.q, &ln1, t)?,
+                        linear(&layer.k, &ln1, t)?,
+                        linear(&layer.v, &ln1, t)?,
+                    )
+                };
             rope_neox(&mut q, t, self.heads, self.head_dim, self.theta);
             rope_neox(&mut k, t, self.heads, self.head_dim, self.theta);
             let attn = attention(&q, &k, &v, t, self.heads, self.head_dim, self.window);

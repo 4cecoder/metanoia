@@ -94,7 +94,9 @@ pub fn timestamp_to_seconds(token: u32, special: &SpecialTokens) -> Option<f64> 
 
 /// Converts seconds to the nearest Whisper timestamp token, clamped to `[timestamp_begin, timestamp_end]`.
 pub fn seconds_to_timestamp_token(seconds: f64, special: &SpecialTokens) -> u32 {
-    let max_idx = special.timestamp_end.saturating_sub(special.timestamp_begin);
+    let max_idx = special
+        .timestamp_end
+        .saturating_sub(special.timestamp_begin);
     let idx = (seconds.max(0.0) / TIMESTAMP_RESOLUTION_S).round() as u32;
     special.timestamp_begin + idx.min(max_idx)
 }
@@ -565,7 +567,13 @@ where
                 no_speech_prob = no_speech_probability(&logits, special.no_speech);
             }
 
-            apply_suppression_mask(&mut logits, step, &beam.generated, &opts.suppression, special);
+            apply_suppression_mask(
+                &mut logits,
+                step,
+                &beam.generated,
+                &opts.suppression,
+                special,
+            );
             if opts.temperature > 0.0 {
                 let inv_t = 1.0 / opts.temperature;
                 for l in &mut logits {

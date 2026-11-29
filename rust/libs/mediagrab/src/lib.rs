@@ -180,8 +180,12 @@ impl<H: HttpClient, J: JsEvaluator> MediaGrabber<H, J> {
                     match decode_and_clip(&partial.bytes, Some(best.container), clip_range) {
                         Ok(c) => c,
                         Err(_) => {
-                            let full =
-                                download_chunked(&self.http, &stream_url, None, &self.download_cfg)?;
+                            let full = download_chunked(
+                                &self.http,
+                                &stream_url,
+                                None,
+                                &self.download_cfg,
+                            )?;
                             decode_and_clip(&full.bytes, Some(best.container), clip_range)?
                         }
                     }

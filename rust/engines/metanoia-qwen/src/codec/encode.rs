@@ -17,8 +17,8 @@ use candle_core::{Device, Tensor};
 use rayon::prelude::*;
 
 use super::decode::{
-    add_bias, add_bias_par, f32_tensor, linear, load_linear_2d,
-    matmul_nt, rope_neox, round_f16, round_f16_vec, Frames, HOP_LENGTH, NUM_CODEBOOKS,
+    add_bias, add_bias_par, f32_tensor, linear, load_linear_2d, matmul_nt, rope_neox, round_f16,
+    round_f16_vec, Frames, HOP_LENGTH, NUM_CODEBOOKS,
 };
 use super::exact::matmul_f16_nt;
 use crate::config::{CodecConfig, CodecEncoderConfig};
@@ -208,7 +208,11 @@ fn attention_causal(q: &[f32], k: &[f32], v: &[f32], t: usize, heads: usize, hd:
             }
             for (dd, o) in orow[h * hd..(h + 1) * hd].iter_mut().enumerate() {
                 for (tk, vc) in vcol.iter_mut().enumerate() {
-                    *vc = if tk <= tq { v[tk * d + h * hd + dd] } else { 0.0 };
+                    *vc = if tk <= tq {
+                        v[tk * d + h * hd + dd]
+                    } else {
+                        0.0
+                    };
                 }
                 *o = dot_f32_ggml(&vcol, &p);
             }
@@ -331,7 +335,12 @@ impl CodecEncoder {
         let cfg = CodecConfig::from_gguf(gguf)?.encoder;
         let hid = cfg.hidden_size as usize;
         let nf = cfg.num_filters as usize;
-        let ratios: Vec<usize> = cfg.upsampling_ratios.iter().rev().map(|r| *r as usize).collect();
+        let ratios: Vec<usize> = cfg
+            .upsampling_ratios
+            .iter()
+            .rev()
+            .map(|r| *r as usize)
+            .collect();
         if ratios.len() != SEANET_STAGES {
             return Err(Error::Config(format!(
                 "encoder has {} upsampling ratios, expected {SEANET_STAGES}",
@@ -344,7 +353,16 @@ impl CodecEncoder {
         let kernel = cfg.kernel_size as usize;
         let rk = cfg.residual_kernel_size as usize;
         let lk = cfg.last_kernel_size as usize;
-        let init = EncConv::load(gguf, "tok_enc.conv.0", 1, nf, kernel, 1, Pad::Zero, precision)?;
+        let init = EncConv::load(
+            gguf,
+            "tok_enc.conv.0",
+            1,
+            nf,
+            kernel,
+            1,
+            Pad::Zero,
+            precision,
+        )?;
         let res_py = [1usize, 4, 7, 10];
         let down_py = [3usize, 6, 9, 12];
         let mut stages = Vec::with_capacity(SEANET_STAGES);
@@ -353,8 +371,26 @@ impl CodecEncoder {
             let half = dim / cfg.compress as usize;
             let rp = format!("tok_enc.res.{}.blk", res_py[i]);
             let res = ResBlock {
-                c0: EncConv::load(gguf, &format!("{rp}.1"), dim, half, rk, 1, Pad::Zero, precision)?,
-                c1: EncConv::load(gguf, &format!("{rp}.3"), half, dim, 1, 1, Pad::Zero, precision)?,
+                c0: EncConv::load(
+                    gguf,
+                    &format!("{rp}.1"),
+                    dim,
+                    half,
+                    rk,
+                    1,
+                    Pad::Zero,
+                    precision,
+                )?,
+                c1: EncConv::load(
+                    gguf,
+                    &format!("{rp}.3"),
+                    half,
+                    dim,
+                    1,
+                    1,
+                    Pad::Zero,
+                    precision,
+                )?,
             };
             let down = EncConv::load(
                 gguf,
@@ -373,8 +409,26 @@ impl CodecEncoder {
             });
             dim *= 2;
         }
-        let last = EncConv::load(gguf, "tok_enc.conv.14", dim, hid, lk, 1, Pad::Zero, precision)?;
-        let down = EncConv::load(gguf, "tok_enc.downsample", hid, hid, 4, 2, Pad::Replicate, precision)?;
+        let last = EncConv::load(
+            gguf,
+            "tok_enc.conv.14",
+            dim,
+            hid,
+            lk,
+            1,
+            Pad::Zero,
+            precision,
+        )?;
+        let down = EncConv::load(
+            gguf,
+            "tok_enc.downsample",
+            hid,
+            hid,
+            4,
+            2,
+            Pad::Replicate,
+            precision,
+        )?;
 
         let mut layers = Vec::with_capacity(cfg.num_hidden_layers as usize);
         let ff = cfg.intermediate_size as usize;
@@ -508,7 +562,9 @@ impl CodecEncoder {
             let mut a = a;
             elu_inplace(&mut a);
             let (a, _) = st.res.c1.forward(&a, t)?;
-            h.par_iter_mut().zip(a.par_iter()).for_each(|(s, v)| *s += v);
+            h.par_iter_mut()
+                .zip(a.par_iter())
+                .for_each(|(s, v)| *s += v);
             if let (0, Some(tr)) = (si, trace.as_deref_mut()) {
                 tr.push(("resnet0", h.clone()));
             }
@@ -636,11 +692,7 @@ impl CodecEncoder {
         let d = self.dim;
         let mut best = 0usize;
         let mut best_sc = f32::INFINITY;
-        for (e0, (cs, ss)) in book
-            .chunks_exact(4 * d)
-            .zip(sq.chunks_exact(4))
-            .enumerate()
-        {
+        for (e0, (cs, ss)) in book.chunks_exact(4 * d).zip(sq.chunks_exact(4)).enumerate() {
             let mut dot = [0f32; 4];
             for (i, ri) in r.iter().enumerate() {
                 for (j, dj) in dot.iter_mut().enumerate() {

@@ -149,14 +149,16 @@ fn u3_markup_highlight_note_bookmark_persist_and_show_in_tabs() {
         });
 
         h.get_by_role_and_label(Role::Tab, "Notes").click();
-        wait_until(&mut h, |app| {
-            matches!(&app.state().notes_list, Job::Ready(list) if list.iter().any(|n| n.content == "for Sunday"))
-        });
+        wait_until(
+            &mut h,
+            |app| matches!(&app.state().notes_list, Job::Ready(list) if list.iter().any(|n| n.content == "for Sunday")),
+        );
 
         h.get_by_role_and_label(Role::Tab, "Library").click();
-        wait_until(&mut h, |app| {
-            matches!(&app.state().library, Job::Ready(lib) if !lib.highlights.is_empty() && !lib.bookmarks.is_empty())
-        });
+        wait_until(
+            &mut h,
+            |app| matches!(&app.state().library, Job::Ready(lib) if !lib.highlights.is_empty() && !lib.bookmarks.is_empty()),
+        );
     }
 
     // Reopen app against the same user.db and verify persistence.
@@ -186,14 +188,16 @@ fn u4_word_study_shows_interlinear_and_lexicon() {
 
     h.state_mut().dispatch(Action::SelectVerse { number: 16 });
     h.get_by_role_and_label(Role::Tab, "Study").click();
-    wait_until(&mut h, |app| {
-        matches!(&app.state().study, Job::Ready(d) if !d.words.is_empty())
-    });
+    wait_until(
+        &mut h,
+        |app| matches!(&app.state().study, Job::Ready(d) if !d.words.is_empty()),
+    );
 
     h.state_mut().dispatch(Action::SelectWord { index: 2 });
-    wait_until(&mut h, |app| {
-        matches!(&app.state().study, Job::Ready(d) if d.lexicon.is_some())
-    });
+    wait_until(
+        &mut h,
+        |app| matches!(&app.state().study, Job::Ready(d) if d.lexicon.is_some()),
+    );
 }
 
 #[test]
@@ -238,15 +242,10 @@ fn u8_reading_stats_30s_rule_and_zero_idle_repaint() {
     settle_chapter(&mut h, "John", 3);
 
     // Before 30s elapsed, a tick repaint is scheduled.
-    let start = h
-        .state()
-        .state()
-        .reading
-        .started_ms
-        .unwrap_or_else(|| {
-            h.state_mut().dispatch(Action::Tick { now_ms: 1_000_000 });
-            1_000_000
-        });
+    let start = h.state().state().reading.started_ms.unwrap_or_else(|| {
+        h.state_mut().dispatch(Action::Tick { now_ms: 1_000_000 });
+        1_000_000
+    });
     assert!(!h.state().state().reading.recorded);
     assert!(next_tick_delay(h.state().state(), start + 5_000).is_some());
 

@@ -338,9 +338,12 @@ pub fn extract_zip_safe(zip_path: &Path, dest_dir: &Path) -> Result<()> {
             .into_owned();
         let rel = Path::new(&entry_name);
         if rel.is_absolute()
-            || rel
-                .components()
-                .any(|c| matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_)))
+            || rel.components().any(|c| {
+                matches!(
+                    c,
+                    Component::ParentDir | Component::RootDir | Component::Prefix(_)
+                )
+            })
         {
             return Err(ContentError::Archive {
                 path: zip_path.display().to_string(),
@@ -483,11 +486,7 @@ fn resolve_cached_artifact(cache_dir: &Path, entry: &SourceEntry) -> Option<Path
     None
 }
 
-fn materialize_input(
-    cache_dir: &Path,
-    entry: &SourceEntry,
-    artifact: &Path,
-) -> Result<PathBuf> {
+fn materialize_input(cache_dir: &Path, entry: &SourceEntry, artifact: &Path) -> Result<PathBuf> {
     if artifact.is_dir() {
         if let Some(sub) = &entry.extract_subpath {
             let nested = artifact.join(sub);

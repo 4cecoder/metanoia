@@ -63,7 +63,13 @@ pub fn refract(i: [f32; 3], n: [f32; 3], eta: f32) -> [f32; 3] {
 ///
 /// `edge_n` is the outward 2-D unit normal of the shape, `inside` the distance from the edge (px),
 /// `bevel` the bevel width (px), `thickness` the glass thickness (px), `ior` the channel's index.
-pub fn displacement(edge_n: [f32; 2], inside: f32, bevel: f32, thickness: f32, ior: f32) -> [f32; 2] {
+pub fn displacement(
+    edge_n: [f32; 2],
+    inside: f32,
+    bevel: f32,
+    thickness: f32,
+    ior: f32,
+) -> [f32; 2] {
     let bevel = bevel.max(1.0);
     let x = inside / bevel;
     if x >= 1.0 {

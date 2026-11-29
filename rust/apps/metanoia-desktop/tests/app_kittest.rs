@@ -347,9 +347,9 @@ fn primary_witness_lacking_book_shows_not_in_witness_empty_state() {
 
 #[test]
 fn voice_tab_picks_narrator_and_controls_play_pause_stop() {
-    use std::sync::Arc;
     use metanoia_runtime::{AudioSink, Emitter};
     use metanoia_state::{TtsStatus, Verse};
+    use std::sync::Arc;
 
     /// Test sink that enters Playing on verse 1 and stays there until stopped.
     struct HoldSink;

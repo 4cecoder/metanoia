@@ -66,13 +66,20 @@ fn run(precision: Precision, min_group0: f64, min_overall: f64) {
     let n = want.len() as f64;
     let total: usize = agree.iter().sum();
     for (k, a) in agree.iter().enumerate() {
-        eprintln!("group {k:2}: {:.2}% ({a}/{})", 100.0 * *a as f64 / n, want.len());
+        eprintln!(
+            "group {k:2}: {:.2}% ({a}/{})",
+            100.0 * *a as f64 / n,
+            want.len()
+        );
     }
     let overall = total as f64 / (n * NUM_CODEBOOKS as f64);
     eprintln!("overall {:.3}%", overall * 100.0);
     let g0 = agree[0] as f64 / n;
     assert!(g0 >= min_group0, "group 0 agreement {g0} < {min_group0}");
-    assert!(overall >= min_overall, "overall agreement {overall} < {min_overall}");
+    assert!(
+        overall >= min_overall,
+        "overall agreement {overall} < {min_overall}"
+    );
 }
 
 #[test]

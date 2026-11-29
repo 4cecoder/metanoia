@@ -180,7 +180,10 @@ fn byte_range_estimation_respects_init_and_bounds() {
         content_length: Some(1_000_000),
         approx_duration_ms: Some(100_000),
         init_range: Some(ByteRange { start: 0, end: 256 }),
-        index_range: Some(ByteRange { start: 257, end: 512 }),
+        index_range: Some(ByteRange {
+            start: 257,
+            end: 512,
+        }),
     };
 
     let range = estimate_byte_range(&fmt, 20.0, 30.0);
@@ -271,7 +274,10 @@ var nf=function(a){var b=a.split("");b.reverse();return b.join("")};
             });
         }
         // Stream download: verify sig & n were deciphered!
-        assert!(url.contains("sig=321cba"), "missing deciphered sig in {url}");
+        assert!(
+            url.contains("sig=321cba"),
+            "missing deciphered sig in {url}"
+        );
         assert!(url.contains("n=zyx"), "missing transformed n in {url}");
         Ok(HttpResponse {
             status: 200,

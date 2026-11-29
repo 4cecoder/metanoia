@@ -134,7 +134,13 @@ impl TConv {
 }
 
 impl ConvNext {
-    fn forward_stream(&self, x: &[f32], t: usize, c: usize, state: &mut Vec<f32>) -> Result<Frames> {
+    fn forward_stream(
+        &self,
+        x: &[f32],
+        t: usize,
+        c: usize,
+        state: &mut Vec<f32>,
+    ) -> Result<Frames> {
         let pad = CONVNEXT_KERNEL - 1;
         if state.len() != pad * c {
             *state = vec![0.0; pad * c];
@@ -242,7 +248,10 @@ fn attention_stream(
             for s in p.iter_mut() {
                 *s *= inv;
             }
-            for (dd, o) in orow[h * head_dim..(h + 1) * head_dim].iter_mut().enumerate() {
+            for (dd, o) in orow[h * head_dim..(h + 1) * head_dim]
+                .iter_mut()
+                .enumerate()
+            {
                 for (pi, tk) in (lo..=tq).enumerate() {
                     vcol[pi] = v[tk * d + h * head_dim + dd];
                 }
@@ -266,23 +275,21 @@ impl Transformer {
         add_bias(&mut h, hid, &self.input_bias);
         for (layer, (kh, vh)) in self.layers.iter().zip(kv.iter_mut()) {
             let ln1 = rms_norm_rows(&h, hid, &layer.input_norm, self.eps);
-            let (mut q, mut k, v) = if layer.q.is_cpu_q8()
-                && layer.k.is_cpu_q8()
-                && layer.v.is_cpu_q8()
-            {
-                let xq = quantize_rows_q8_0(&ln1, hid)?;
-                (
-                    layer.q.forward_q8_slice(&xq, &ln1, t)?,
-                    layer.k.forward_q8_slice(&xq, &ln1, t)?,
-                    layer.v.forward_q8_slice(&xq, &ln1, t)?,
-                )
-            } else {
-                (
-                    linear(&layer.q, &ln1, t)?,
-                    linear(&layer.k, &ln1, t)?,
-                    linear(&layer.v, &ln1, t)?,
-                )
-            };
+            let (mut q, mut k, v) =
+                if layer.q.is_cpu_q8() && layer.k.is_cpu_q8() && layer.v.is_cpu_q8() {
+                    let xq = quantize_rows_q8_0(&ln1, hid)?;
+                    (
+                        layer.q.forward_q8_slice(&xq, &ln1, t)?,
+                        layer.k.forward_q8_slice(&xq, &ln1, t)?,
+                        layer.v.forward_q8_slice(&xq, &ln1, t)?,
+                    )
+                } else {
+                    (
+                        linear(&layer.q, &ln1, t)?,
+                        linear(&layer.k, &ln1, t)?,
+                        linear(&layer.v, &ln1, t)?,
+                    )
+                };
             rope_at(&mut q, t, pos0, self.heads, self.head_dim, self.theta);
             rope_at(&mut k, t, pos0, self.heads, self.head_dim, self.theta);
             let kd = self.heads * self.head_dim;
@@ -371,7 +378,9 @@ impl CodecDecoder {
         let latent = self.cfg.latent_dim as usize;
         let q = self.quantizer.decode(frames, hidden)?;
         let mut h = self.pre_conv.forward_stream(&q, t0, &mut st.pre)?;
-        h = self.transformer.forward_stream(&h, t0, st.pos, &mut st.kv)?;
+        h = self
+            .transformer
+            .forward_stream(&h, t0, st.pos, &mut st.kv)?;
         let mut t = t0;
         for ((tc, cn), dw) in self
             .upsample_tconv
@@ -396,7 +405,9 @@ impl CodecDecoder {
                 let mut a = ru.conv1.forward_stream(&a, t, s1)?;
                 snake_inplace(&mut a, c, &ru.act2);
                 let a = ru.conv2.forward(&a, t)?;
-                h.par_iter_mut().zip(a.par_iter()).for_each(|(s, v)| *s += v);
+                h.par_iter_mut()
+                    .zip(a.par_iter())
+                    .for_each(|(s, v)| *s += v);
             }
         }
         snake_inplace(&mut h, super::DAC_CHANNELS[4], &dac.snake_post);

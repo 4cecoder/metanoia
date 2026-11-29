@@ -585,6 +585,8 @@ pub fn action_tag(action: &Action) -> &'static str {
         Action::StatsLoaded { .. } => "stats_loaded",
         Action::StatsFailed { .. } => "stats_failed",
         Action::Tick { .. } => "tick",
+        Action::ToggleLexiconFavorite => "toggle_lexicon_favorite",
+        Action::ResetHistory => "reset_history",
     }
 }
 

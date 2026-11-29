@@ -1,43 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <!-- Metanoia emblem: an open codex on a Tokyo Night glass tile, its gutter a cross, under a halo.
-       Original art for Metanoia (CC0). -->
-  <defs>
-    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#24283b"/>
-      <stop offset="1" stop-color="#16161e"/>
-    </linearGradient>
-    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#7dcfff"/>
-      <stop offset="0.55" stop-color="#4fd6be"/>
-      <stop offset="1" stop-color="#bb9af7"/>
-    </linearGradient>
-    <radialGradient id="glow" cx="0.5" cy="0.38" r="0.55">
-      <stop offset="0" stop-color="#7dcfff" stop-opacity="0.28"/>
-      <stop offset="1" stop-color="#7dcfff" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#ffffff" stop-opacity="0.16"/>
-      <stop offset="0.45" stop-color="#ffffff" stop-opacity="0.02"/>
-      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
-    </linearGradient>
-  </defs>
-  <rect x="64" y="64" width="896" height="896" rx="200" fill="url(#tile)"/>
-  <rect x="64" y="64" width="896" height="896" rx="200" fill="url(#glow)"/>
-  <!-- halo -->
-  <circle cx="512" cy="400" r="210" fill="none" stroke="url(#accent)" stroke-width="22" opacity="0.9"/>
-  <!-- cross rising from the gutter -->
-  <path d="M512 200 V560 M412 330 H612" stroke="url(#accent)" stroke-width="44" stroke-linecap="round" fill="none"/>
-  <!-- open codex: curved pages, ruled lines, thin base -->
-  <path d="M512 560 C440 505 330 490 210 512 V690 C330 668 440 683 512 738 Z" fill="#1a1b26" stroke="url(#accent)" stroke-width="26" stroke-linejoin="round"/>
-  <path d="M512 560 C584 505 694 490 814 512 V690 C694 668 584 683 512 738 Z" fill="#1a1b26" stroke="url(#accent)" stroke-width="26" stroke-linejoin="round"/>
-  <g stroke="#7dcfff" stroke-opacity="0.45" stroke-width="12" stroke-linecap="round" fill="none">
-    <path d="M262 566 C340 552 410 560 462 590"/>
-    <path d="M262 616 C340 602 410 610 462 640"/>
-    <path d="M762 566 C684 552 614 560 562 590"/>
-    <path d="M762 616 C684 602 614 610 562 640"/>
-  </g>
-  <path d="M196 708 C322 684 438 700 512 756 C586 700 702 684 828 708 L828 742 C702 718 586 734 512 790 C438 734 322 718 196 742 Z" fill="url(#accent)" opacity="0.9"/>
-  <!-- glass sheen + edge -->
-  <rect x="64" y="64" width="896" height="896" rx="200" fill="url(#sheen)"/>
-  <rect x="66" y="66" width="892" height="892" rx="198" fill="none" stroke="#c0caf5" stroke-opacity="0.22" stroke-width="4"/>
+  <!-- Metanoia icon: white Greek capital delta with a crossbar cut-out on a blue rounded tile.
+       Vector redraw of the original tools/gen_icon.py icon (founder's pick, 2026-11-29). -->
+  <rect x="0" y="0" width="1024" height="1024" rx="184" fill="#1a6cf5"/>
+  <path d="M512 178 L824 778 H200 Z" fill="#ffffff" stroke="#ffffff" stroke-width="8" stroke-linejoin="round"/>
+  <rect x="332" y="614" width="360" height="36" rx="6" fill="#1a6cf5"/>
 </svg>

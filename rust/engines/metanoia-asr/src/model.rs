@@ -387,12 +387,14 @@ struct ResidualAttentionBlock {
 
 impl ResidualAttentionBlock {
     fn forward_encoder(&self, x: &Tensor) -> Result<Tensor> {
-        let (attn_out, _) = self
-            .attn
-            .forward(&self.attn_ln.forward(x)?, None, None, false, false)?;
+        let (attn_out, _) =
+            self.attn
+                .forward(&self.attn_ln.forward(x)?, None, None, false, false)?;
         let x = (x + attn_out)?;
         let mlp_in = self.mlp_ln.forward(&x)?;
-        let mlp_out = self.mlp_fc2.forward(&self.mlp_fc1.forward(&mlp_in)?.gelu()?)?;
+        let mlp_out = self
+            .mlp_fc2
+            .forward(&self.mlp_fc1.forward(&mlp_in)?.gelu()?)?;
         Ok((x + mlp_out)?)
     }
 
@@ -404,13 +406,9 @@ impl ResidualAttentionBlock {
         cross_kv: &mut Option<(Tensor, Tensor)>,
         capture_cross_attn: bool,
     ) -> Result<(Tensor, Option<Tensor>)> {
-        let (self_out, _) = self.attn.forward(
-            &self.attn_ln.forward(x)?,
-            None,
-            Some(self_kv),
-            true,
-            false,
-        )?;
+        let (self_out, _) =
+            self.attn
+                .forward(&self.attn_ln.forward(x)?, None, Some(self_kv), true, false)?;
         let mut h = (x + self_out)?;
 
         let mut captured_cross = None;
@@ -427,7 +425,9 @@ impl ResidualAttentionBlock {
         }
 
         let mlp_in = self.mlp_ln.forward(&h)?;
-        let mlp_out = self.mlp_fc2.forward(&self.mlp_fc1.forward(&mlp_in)?.gelu()?)?;
+        let mlp_out = self
+            .mlp_fc2
+            .forward(&self.mlp_fc1.forward(&mlp_in)?.gelu()?)?;
         Ok(((h + mlp_out)?, captured_cross))
     }
 }
@@ -834,8 +834,8 @@ fn infer_config_from_gguf(content: &Content) -> Result<WhisperConfig> {
                 .and_then(|t| t.shape.dims().first().copied())
         })
         .unwrap_or(base.n_audio_ctx);
-    let n_audio_head = meta_usize(content, "whisper.audio.head_count")
-        .unwrap_or((n_audio_state / 64).max(1));
+    let n_audio_head =
+        meta_usize(content, "whisper.audio.head_count").unwrap_or((n_audio_state / 64).max(1));
     let n_audio_layer = meta_usize(content, "whisper.audio.block_count")
         .unwrap_or_else(|| count_numbered_blocks(content, "encoder.blocks."));
 

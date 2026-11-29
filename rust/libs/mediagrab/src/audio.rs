@@ -125,16 +125,17 @@ pub fn decode_and_clip(
         _ => MediaKind::from_magic_bytes(bytes),
     };
 
-    let (mono, src_rate) = if detected == MediaKind::Wav
-        || MediaKind::from_magic_bytes(bytes) == MediaKind::Wav
-    {
-        decode_wav_mono(bytes)?
-    } else {
-        decode_symphonia_mono(bytes, detected)?
-    };
+    let (mono, src_rate) =
+        if detected == MediaKind::Wav || MediaKind::from_magic_bytes(bytes) == MediaKind::Wav {
+            decode_wav_mono(bytes)?
+        } else {
+            decode_symphonia_mono(bytes, detected)?
+        };
 
     if src_rate == 0 || mono.is_empty() {
-        return Err(GrabError::Decode("decoded audio has no samples".to_string()));
+        return Err(GrabError::Decode(
+            "decoded audio has no samples".to_string(),
+        ));
     }
 
     let trimmed = trim_samples(&mono, src_rate, clip);
@@ -259,9 +260,7 @@ fn decode_symphonia_mono(bytes: &[u8], kind: MediaKind) -> Result<(Vec<f32>, u32
     loop {
         let packet = match format.next_packet() {
             Ok(p) => p,
-            Err(SymphoniaError::IoError(e))
-                if e.kind() == std::io::ErrorKind::UnexpectedEof =>
-            {
+            Err(SymphoniaError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
                 break;
             }
             Err(SymphoniaError::ResetRequired) => {

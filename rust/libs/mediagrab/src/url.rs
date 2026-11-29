@@ -38,7 +38,12 @@ impl MediaKind {
 
     /// Infer [`MediaKind`] from a URL path extension.
     pub fn from_extension(ext: &str) -> Self {
-        match ext.trim().trim_start_matches('.').to_ascii_lowercase().as_str() {
+        match ext
+            .trim()
+            .trim_start_matches('.')
+            .to_ascii_lowercase()
+            .as_str()
+        {
             "wav" | "wave" => Self::Wav,
             "mp3" => Self::Mp3,
             "m4a" | "mp4" | "m4b" => Self::M4a,
@@ -199,8 +204,8 @@ pub fn parse_url(input: &str) -> Result<ParsedTarget> {
         )));
     };
 
-    let parsed = Url::parse(&normalized)
-        .map_err(|e| GrabError::InvalidUrl(format!("{trimmed}: {e}")))?;
+    let parsed =
+        Url::parse(&normalized).map_err(|e| GrabError::InvalidUrl(format!("{trimmed}: {e}")))?;
 
     match parsed.scheme() {
         "http" | "https" => {}
@@ -219,8 +224,9 @@ pub fn parse_url(input: &str) -> Result<ParsedTarget> {
     let start_sec = extract_start_timestamp(&parsed);
 
     if is_youtube_host(&host) {
-        let video_id = extract_youtube_id(&parsed, &host)
-            .ok_or_else(|| GrabError::InvalidUrl(format!("no valid YouTube video id in {trimmed}")))?;
+        let video_id = extract_youtube_id(&parsed, &host).ok_or_else(|| {
+            GrabError::InvalidUrl(format!("no valid YouTube video id in {trimmed}"))
+        })?;
         return Ok(ParsedTarget::YouTube(YouTubeRef {
             video_id,
             start_sec,

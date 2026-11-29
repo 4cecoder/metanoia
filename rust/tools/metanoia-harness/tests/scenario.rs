@@ -46,11 +46,15 @@ fn all_bundled_scenarios_and_usecases_parse_with_valid_actions() {
         let stem = path.file_stem().unwrap().to_str().unwrap().to_string();
         let sc = scenario::load(&path)
             .unwrap_or_else(|e| panic!("failed to parse {}: {e}", path.display()));
-        assert_eq!(sc.name, stem, "scenario name mismatch in {}", path.display());
+        assert_eq!(
+            sc.name,
+            stem,
+            "scenario name mismatch in {}",
+            path.display()
+        );
         for step in &sc.steps {
             if let StepKind::Dispatch(val) = &step.kind {
-                let parsed: Result<metanoia_state::Action, _> =
-                    serde_json::from_value(val.clone());
+                let parsed: Result<metanoia_state::Action, _> = serde_json::from_value(val.clone());
                 assert!(
                     parsed.is_ok(),
                     "{} step {} has invalid Action JSON {val}: {:?}",

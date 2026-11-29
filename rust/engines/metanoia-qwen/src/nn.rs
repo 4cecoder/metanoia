@@ -437,8 +437,7 @@ impl Linear {
                         Tensor::from_vec(yv, (rows, m.out), &Device::Cpu)?.to_device(x.device())?
                     );
                 }
-                let y =
-                    Tensor::from_vec(yv, (rows, m.out), &Device::Cpu)?.to_device(x.device())?;
+                let y = Tensor::from_vec(yv, (rows, m.out), &Device::Cpu)?.to_device(x.device())?;
                 match &self.bias {
                     Some(b) => Ok(y.broadcast_add(b)?),
                     None => Ok(y),

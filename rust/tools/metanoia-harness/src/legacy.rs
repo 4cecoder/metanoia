@@ -111,9 +111,7 @@ pub fn count_python_loc(text: &str) -> usize {
 /// True when a Kotlin path under `mobile/app/src/main` is permanent UI/JNI glue
 /// rather than legacy duplicated business logic.
 pub fn is_permanent_kotlin(rel: &str) -> bool {
-    rel.contains("/ui/")
-        || rel.contains("/core/")
-        || rel.ends_with("/MainActivity.kt")
+    rel.contains("/ui/") || rel.contains("/core/") || rel.ends_with("/MainActivity.kt")
 }
 
 /// Collects all legacy files (Zig, Python, legacy Kotlin) under `repo_root`.
@@ -157,7 +155,9 @@ fn lessons_mentions(lessons_text: &str, rel_path: &str, feature_ids: &[String]) 
             return true;
         }
     }
-    feature_ids.iter().any(|id| lessons_text.contains(id.as_str()))
+    feature_ids
+        .iter()
+        .any(|id| lessons_text.contains(id.as_str()))
 }
 
 /// Scans legacy Zig, Python, and Kotlin files under `repo_root`, maps them against

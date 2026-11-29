@@ -121,7 +121,8 @@ fn player_response_parsing_and_bestaudio_selection() {
 
 #[test]
 fn playability_errors_map_to_typed_variants() {
-    let private_json = r#"{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"This video is private."}}"#;
+    let private_json =
+        r#"{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"This video is private."}}"#;
     assert!(matches!(
         parse_player_response("vid00000001", private_json),
         Err(GrabError::Private { .. })

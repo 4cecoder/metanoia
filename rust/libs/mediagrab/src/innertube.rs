@@ -23,12 +23,7 @@ pub enum InnertubeClient {
 
 impl InnertubeClient {
     /// Default fallback sequence used when fetching a player response.
-    pub const DEFAULT_ORDER: [Self; 4] = [
-        Self::AndroidVr,
-        Self::Ios,
-        Self::TvEmbedded,
-        Self::Web,
-    ];
+    pub const DEFAULT_ORDER: [Self; 4] = [Self::AndroidVr, Self::Ios, Self::TvEmbedded, Self::Web];
 
     pub fn client_name(self) -> &'static str {
         match self {
@@ -370,7 +365,10 @@ fn parse_format_entry(v: &Value) -> Option<AudioFormat> {
     let itag = v.get("itag").and_then(parse_u64_field)? as u32;
     let mime_type = v.get("mimeType").and_then(Value::as_str)?.to_string();
     let (container, codec) = parse_mime_type(&mime_type);
-    let url = v.get("url").and_then(Value::as_str).map(ToString::to_string);
+    let url = v
+        .get("url")
+        .and_then(Value::as_str)
+        .map(ToString::to_string);
     let signature_cipher = v
         .get("signatureCipher")
         .or_else(|| v.get("cipher"))

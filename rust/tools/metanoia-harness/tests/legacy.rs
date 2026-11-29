@@ -49,7 +49,11 @@ fn gate_marks_verified_documented_file_removable_and_blocks_others() {
     // Legacy files across Zig, Python, Kotlin + permanent Kotlin UI/core that must be ignored.
     write(root, "src/reader.zig", "pub fn read() void {}\n");
     write(root, "src/unmapped.zig", "pub fn orphan() void {}\n");
-    write(root, "tools/bible/import_web.py", "def run():\n    return 1\n");
+    write(
+        root,
+        "tools/bible/import_web.py",
+        "def run():\n    return 1\n",
+    );
     write(
         root,
         "mobile/app/src/main/java/com/bytecats/metanoia/bible/BibleDatabase.kt",
@@ -104,7 +108,12 @@ status = "ported"
         .find(|f| f.path == "src/reader.zig")
         .expect("reader.zig");
     assert_eq!(reader.verdict, GateVerdict::Removable);
-    assert!(reader.mapped && reader.parity_verified && reader.behaviour_captured && reader.lessons_captured);
+    assert!(
+        reader.mapped
+            && reader.parity_verified
+            && reader.behaviour_captured
+            && reader.lessons_captured
+    );
 
     // BibleDatabase.kt is mapped & verified, but not mentioned by filename/path;
     // however its feature id `reader.chapter` is NOT in LESSONS.md -> blocked on lessons.
@@ -131,8 +140,13 @@ status = "ported"
     assert!(py.blockers.iter().any(|b| b.contains("needs verified")));
 
     // Filtering to only Zig + reader.chapter yields a clean gate!
-    let scoped = scan_legacy(root, &manifest, Some(LegacyKind::Zig), Some("reader.chapter"))
-        .expect("scoped scan");
+    let scoped = scan_legacy(
+        root,
+        &manifest,
+        Some(LegacyKind::Zig),
+        Some("reader.chapter"),
+    )
+    .expect("scoped scan");
     assert_eq!(scoped.total_files, 1);
     assert_eq!(scoped.removable_files, 1);
     assert!(scoped.gate_clean());

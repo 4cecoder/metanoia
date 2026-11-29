@@ -291,7 +291,11 @@ fn e2e_icl_self_encoded() {
     report("icl psalm warm (cached codes + primed state)", &s2);
     assert_eq!(s1.codes, s2.codes, "same seed must reproduce");
     assert_eq!(s2.ref_ms, 0.0);
-    assert_eq!(sizes.first().copied(), Some(2 * 1920), "first chunk is two frames");
+    assert_eq!(
+        sizes.first().copied(),
+        Some(2 * 1920),
+        "first chunk is two frames"
+    );
     // Same clone, codes from the oracle: how far do the self-encoded codes move the output?
     let g = GgufFile::open(model_dir().join("qwen-talker-0.6b-base-Q8_0.gguf")).unwrap();
     let enc = SpeakerEncoder::load(&g).unwrap().unwrap();

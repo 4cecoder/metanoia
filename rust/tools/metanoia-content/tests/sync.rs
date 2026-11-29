@@ -288,7 +288,11 @@ fn local_only_shard_is_built_when_enabled_and_never_packed() {
     // Seed a shipping Brenton source + a non-redistributable local_only source.
     let brenton_dir = cache_dir.join("brenton-usfm/x");
     fs::create_dir_all(&brenton_dir).expect("mkdir");
-    fs::write(brenton_dir.join("02-GENeng-Brenton.usfm"), brenton_usfm_text()).expect("write");
+    fs::write(
+        brenton_dir.join("02-GENeng-Brenton.usfm"),
+        brenton_usfm_text(),
+    )
+    .expect("write");
 
     let dss_dir = cache_dir.join("dss-nc");
     fs::create_dir_all(&dss_dir).expect("mkdir");
@@ -402,7 +406,10 @@ fn rate_limiter_enforces_spacing_and_sha256_helper_roundtrips() {
     let p = dir.path().join("sample.txt");
     fs::write(&p, b"metanoia").expect("write");
     let h = file_sha256(&p).expect("hash");
-    assert_eq!(verify_sha256("sample", &p, &h.to_uppercase()).expect("verify"), h);
+    assert_eq!(
+        verify_sha256("sample", &p, &h.to_uppercase()).expect("verify"),
+        h
+    );
 
     let mut limiter = RateLimiter::new(25);
     let t0 = Instant::now();

@@ -374,12 +374,14 @@ impl QwenTts {
             None if text.is_some() => {
                 let t_enc = Instant::now();
                 if self.encoder.is_none() {
-                    self.encoder = Some(CodecEncoder::load(&self.codec_gguf, self.encode_precision)?);
+                    self.encoder =
+                        Some(CodecEncoder::load(&self.codec_gguf, self.encode_precision)?);
                 }
                 let audio = read_mono(ref_wav, SAMPLE_RATE)?;
-                let enc = self.encoder.as_ref().ok_or_else(|| {
-                    Error::Config("codec encoder failed to load".into())
-                })?;
+                let enc = self
+                    .encoder
+                    .as_ref()
+                    .ok_or_else(|| Error::Config("codec encoder failed to load".into()))?;
                 let frames = enc.encode(&audio)?;
                 encode_ms = ms(t_enc);
                 frames

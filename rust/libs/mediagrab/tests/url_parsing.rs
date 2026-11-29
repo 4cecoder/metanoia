@@ -70,7 +70,10 @@ fn youtube_url_table_45_forms() {
         );
         if let Ok(ParsedTarget::YouTube(yt)) = parsed {
             assert_eq!(yt.video_id, *expected_id, "video_id mismatch for {raw}");
-            assert_eq!(yt.start_sec, *expected_start, "start_sec mismatch for {raw}");
+            assert_eq!(
+                yt.start_sec, *expected_start,
+                "start_sec mismatch for {raw}"
+            );
         }
         assert_eq!(
             extract_youtube_video_id(raw).ok().as_deref(),
@@ -110,7 +113,10 @@ fn invalid_urls_and_youtube_ids_rejected() {
 fn direct_media_urls_and_sniffing() {
     let cases = [
         ("https://cdn.example.org/clips/voice.wav", MediaKind::Wav),
-        ("https://cdn.example.org/clips/voice.mp3?token=1", MediaKind::Mp3),
+        (
+            "https://cdn.example.org/clips/voice.mp3?token=1",
+            MediaKind::Mp3,
+        ),
         ("https://cdn.example.org/clips/voice.m4a", MediaKind::M4a),
         ("https://cdn.example.org/clips/voice.ogg", MediaKind::Ogg),
         ("https://cdn.example.org/clips/voice.opus", MediaKind::Opus),
@@ -131,13 +137,25 @@ fn direct_media_urls_and_sniffing() {
         }
     }
 
-    assert_eq!(MediaKind::from_content_type("audio/mpeg; charset=binary"), MediaKind::Mp3);
+    assert_eq!(
+        MediaKind::from_content_type("audio/mpeg; charset=binary"),
+        MediaKind::Mp3
+    );
     assert_eq!(MediaKind::from_content_type("audio/x-wav"), MediaKind::Wav);
-    assert_eq!(MediaKind::from_content_type("audio/webm; codecs=opus"), MediaKind::Webm);
+    assert_eq!(
+        MediaKind::from_content_type("audio/webm; codecs=opus"),
+        MediaKind::Webm
+    );
     assert_eq!(MediaKind::from_content_type("audio/mp4"), MediaKind::M4a);
-    assert_eq!(MediaKind::from_magic_bytes(b"RIFF\x24\x00\x00\x00WAVEfmt "), MediaKind::Wav);
+    assert_eq!(
+        MediaKind::from_magic_bytes(b"RIFF\x24\x00\x00\x00WAVEfmt "),
+        MediaKind::Wav
+    );
     assert_eq!(MediaKind::from_magic_bytes(b"OggS\x00\x02"), MediaKind::Ogg);
-    assert_eq!(MediaKind::from_magic_bytes(b"fLaC\x00\x00"), MediaKind::Flac);
+    assert_eq!(
+        MediaKind::from_magic_bytes(b"fLaC\x00\x00"),
+        MediaKind::Flac
+    );
     assert_eq!(MediaKind::from_magic_bytes(b"ID3\x03\x00"), MediaKind::Mp3);
     assert_eq!(parse_timestamp("1h2m3s"), Some(3723.0));
     assert_eq!(parse_timestamp("invalid"), None);

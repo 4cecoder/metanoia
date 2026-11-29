@@ -119,7 +119,8 @@ fn voice_capture_import_suggest_consent_and_save_clone() {
         clip.trim_end = clip.duration_secs;
     }
     h.run_steps(1);
-    h.get_by_role_and_label(Role::Button, "Suggest clip").click();
+    h.get_by_role_and_label(Role::Button, "Suggest clip")
+        .click();
     h.run_steps(1);
 
     {

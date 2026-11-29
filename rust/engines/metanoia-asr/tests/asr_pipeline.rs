@@ -41,7 +41,10 @@ fn mel_hann_and_slaney_invariants() {
     for &hz in &[0.0f32, 200.0, 999.0, 1000.0, 4000.0, 8000.0] {
         let m = hz_to_mel_slaney(hz);
         let back = mel_to_hz_slaney(m);
-        assert!((back - hz).abs() < 1e-2, "roundtrip failed for {hz} Hz: {back}");
+        assert!(
+            (back - hz).abs() < 1e-2,
+            "roundtrip failed for {hz} Hz: {back}"
+        );
     }
 
     for cfg in [MelConfig::whisper_80(), MelConfig::whisper_128()] {
@@ -190,10 +193,7 @@ fn dtw_word_alignment_and_word_snap() -> Result<()> {
     let neg_cost: Vec<f32> = attn.iter().map(|&v| -v).collect();
     let path = dtw_align(&neg_cost, n_tokens, n_frames)?;
     assert_eq!(path.first().copied(), Some((0, 0)));
-    assert_eq!(
-        path.last().copied(),
-        Some((n_tokens - 1, n_frames - 1))
-    );
+    assert_eq!(path.last().copied(), Some((n_tokens - 1, n_frames - 1)));
     for pair in path.windows(2) {
         assert!(pair[0].0 <= pair[1].0 && pair[0].1 <= pair[1].1);
     }
@@ -263,7 +263,8 @@ fn decode_timestamps_suppression_heuristics_and_greedy_vs_beam() -> Result<()> {
     assert!(!is_timestamp_token(1, &special));
 
     // Timestamp segment parsing.
-    let segs = parse_timestamp_segments(&[ts_0, 1, 2, ts_10], &[0.9, 0.8, 0.7, 0.95], &special, 1.0);
+    let segs =
+        parse_timestamp_segments(&[ts_0, 1, 2, ts_10], &[0.9, 0.8, 0.7, 0.95], &special, 1.0);
     assert_eq!(segs.len(), 1);
     assert_eq!(segs[0].tokens, vec![1, 2]);
     assert!((segs[0].end_s - 0.20).abs() < 1e-6);
@@ -384,9 +385,14 @@ fn synthetic_whisper_forward_and_kv_cache_parity() -> Result<()> {
     assert_eq!(full_out.cross_attentions.len(), cfg.n_text_layer);
 
     // Cross-attention weights must be valid probability distributions over encoder frames.
-    let attn0 = full_out.cross_attentions[0].i((0, 0, 0))?.to_vec1::<f32>()?;
+    let attn0 = full_out.cross_attentions[0]
+        .i((0, 0, 0))?
+        .to_vec1::<f32>()?;
     let attn_sum: f32 = attn0.iter().sum();
-    assert!((attn_sum - 1.0).abs() < 1e-4, "cross-attn sum != 1: {attn_sum}");
+    assert!(
+        (attn_sum - 1.0).abs() < 1e-4,
+        "cross-attn sum != 1: {attn_sum}"
+    );
 
     let mut inc_cache = model.new_kv_cache();
     let mut last_inc_logits = Vec::new();
@@ -458,7 +464,11 @@ fn wer_calculation_invariants() {
     assert!((wer("", "") - 0.0).abs() < 1e-9);
     assert!((wer("", "extra") - 1.0).abs() < 1e-9);
     assert!(
-        (wer("In the beginning, was the Word!", "in the beginning was the word") - 0.0).abs()
+        (wer(
+            "In the beginning, was the Word!",
+            "in the beginning was the word"
+        ) - 0.0)
+            .abs()
             < 1e-9
     );
     // 1 substitution out of 4 words = 0.25.

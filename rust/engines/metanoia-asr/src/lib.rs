@@ -122,9 +122,30 @@ impl Vocab {
     /// Builds a deterministic readable vocabulary for synthetic tests (`vocab_size` entries).
     pub fn synthetic(vocab_size: usize) -> Self {
         const SAMPLE_WORDS: &[&str] = &[
-            " the", " in", " beginning", " was", " word", " and", " light", " life", " grace",
-            " truth", " peace", " spirit", " heaven", " earth", " voice", " song", " psalm",
-            " mercy", " faith", " hope", " love", " wisdom", " glory", "amen",
+            " the",
+            " in",
+            " beginning",
+            " was",
+            " word",
+            " and",
+            " light",
+            " life",
+            " grace",
+            " truth",
+            " peace",
+            " spirit",
+            " heaven",
+            " earth",
+            " voice",
+            " song",
+            " psalm",
+            " mercy",
+            " faith",
+            " hope",
+            " love",
+            " wisdom",
+            " glory",
+            "amen",
         ];
         let mut tokens = Vec::with_capacity(vocab_size);
         for i in 0..vocab_size {
@@ -139,9 +160,7 @@ impl Vocab {
 
     /// Returns the string piece for `id`, or `""` if out of bounds.
     pub fn piece(&self, id: u32) -> &str {
-        self.tokens
-            .get(id as usize)
-            .map_or("", |s| s.as_str())
+        self.tokens.get(id as usize).map_or("", |s| s.as_str())
     }
 
     /// Decodes a sequence of non-special token IDs into trimmed text.
@@ -188,7 +207,8 @@ impl Vocab {
                 continue;
             }
             let prob = probs.get(idx).copied().unwrap_or(1.0);
-            let starts_new = piece.starts_with(' ') || piece.starts_with('\u{0120}') || words.is_empty();
+            let starts_new =
+                piece.starts_with(' ') || piece.starts_with('\u{0120}') || words.is_empty();
             let clean = piece.trim_start_matches([' ', '\u{0120}']);
             if clean.is_empty() {
                 continue;
@@ -341,11 +361,8 @@ impl WhisperAsr {
             let mut processed_len = 0usize;
             decode::greedy_decode(&prompt, &opts.decode, &self.special, |history| {
                 let new_tokens = &history[processed_len..];
-                let tok_tensor = Tensor::from_slice(
-                    new_tokens,
-                    (1, new_tokens.len()),
-                    &self.model.device,
-                )?;
+                let tok_tensor =
+                    Tensor::from_slice(new_tokens, (1, new_tokens.len()), &self.model.device)?;
                 let out = self.model.decode(
                     &tok_tensor,
                     &encoder_out,
@@ -378,9 +395,9 @@ impl WhisperAsr {
         };
 
         let text = self.vocab.decode_tokens(&decoded.tokens, &self.special);
-        let word_groups = self
-            .vocab
-            .group_words(&decoded.tokens, &decoded.token_probs, &self.special);
+        let word_groups =
+            self.vocab
+                .group_words(&decoded.tokens, &decoded.token_probs, &self.special);
 
         let words = if opts.word_timestamps && !word_groups.is_empty() && enc_frames > 0 {
             let n_toks = decoded.tokens.len();
@@ -478,10 +495,7 @@ impl AsrEngine for WhisperAsr {
     }
 }
 
-fn average_last_step_cross_attn(
-    layer_attns: &[Tensor],
-    enc_frames: usize,
-) -> Result<Vec<f32>> {
+fn average_last_step_cross_attn(layer_attns: &[Tensor], enc_frames: usize) -> Result<Vec<f32>> {
     let mut acc = vec![0.0f32; enc_frames];
     let mut count = 0usize;
     for attn in layer_attns {
@@ -587,8 +601,5 @@ fn normalize_words(s: &str) -> Vec<String> {
             }
         })
         .collect();
-    cleaned
-        .split_whitespace()
-        .map(str::to_string)
-        .collect()
+    cleaned.split_whitespace().map(str::to_string).collect()
 }

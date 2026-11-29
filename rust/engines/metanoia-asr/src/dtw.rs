@@ -33,8 +33,8 @@ pub fn median_filter_1d(data: &[f32], width: usize) -> Vec<f32> {
     for i in 0..n {
         window.clear();
         for offset in 0..width {
-            let idx = (i as isize + offset as isize - half as isize)
-                .clamp(0, (n - 1) as isize) as usize;
+            let idx =
+                (i as isize + offset as isize - half as isize).clamp(0, (n - 1) as isize) as usize;
             window.push(data[idx]);
         }
         window.sort_by(|a, b| a.total_cmp(b));

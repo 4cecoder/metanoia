@@ -1,5 +1,5 @@
-//! Brand art: the Metanoia emblem (open codex, cross and halo on a Tokyo Night glass tile).
-//! One SVG master (`assets/brand/emblem.svg`, original CC0 art) feeds the window icon, the rail
+//! Brand art: the Metanoia icon (white Greek delta with a crossbar on a blue rounded tile).
+//! One SVG master (`assets/brand/emblem.svg`, a vector redraw of the original icon) feeds the window icon, the rail
 //! mark, empty states and the packaged app icons (`mh icon`).
 
 use egui::{Image, ImageSource, Vec2};

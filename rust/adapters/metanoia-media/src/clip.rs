@@ -3,9 +3,7 @@
 
 use std::path::Path;
 
-use mediagrab::audio::{
-    decode_and_clip, trim_samples, AudioClip, ClipRange, TARGET_SAMPLE_RATE,
-};
+use mediagrab::audio::{decode_and_clip, trim_samples, AudioClip, ClipRange, TARGET_SAMPLE_RATE};
 use mediagrab::url::MediaKind;
 
 use crate::{ClipHandoff, MediaError, Result};
@@ -159,8 +157,9 @@ pub fn suggest_clip(samples_24k: &[f32], min_secs: f32, max_secs: f32) -> (f32, 
                 0.0
             };
 
-            let score =
-                speech_density * 0.68 + mean_energy * 0.25 - clip_ratio * 0.60 + edge_quiet + len_bonus;
+            let score = speech_density * 0.68 + mean_energy * 0.25 - clip_ratio * 0.60
+                + edge_quiet
+                + len_bonus;
 
             if score > best_score {
                 best_score = score;

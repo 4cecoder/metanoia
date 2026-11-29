@@ -562,35 +562,39 @@ fn golden_stream_matches_chunked() {
     let short = read_codes(&golden_dir("clone_jordan").join("codes-full.bin"));
     let long = read_ref_codes(&golden_dir("clone_jordan").join("ref-codes.bin"));
     for (label, codes) in [("32 frames", short), ("187 frames", long)] {
-    let t = Instant::now();
-    let want = dec.decode(&codes).unwrap();
-    eprintln!("[{label}] one-shot chunked: {} frames in {:.2} s", codes.len(), t.elapsed().as_secs_f64());
-    for (name, first, step) in [("2+3", 2usize, 3usize), ("1-by-1", 1, 1)] {
-        let mut st = dec.new_stream();
-        let mut got = Vec::new();
         let t = Instant::now();
-        let mut i = 0;
-        let mut first_ms = 0.0;
-        let mut n = first;
-        while i < codes.len() {
-            let e = (i + n).min(codes.len());
-            let t1 = Instant::now();
-            let a = dec.decode_step(&mut st, &codes[i..e]).unwrap();
-            assert_eq!(a.len(), (e - i) * HOP_LENGTH);
-            if i == 0 {
-                first_ms = t1.elapsed().as_secs_f64() * 1e3;
-            }
-            got.extend(a);
-            i = e;
-            n = step;
-        }
-        let snr = snr_db(&want, &got);
+        let want = dec.decode(&codes).unwrap();
         eprintln!(
+            "[{label}] one-shot chunked: {} frames in {:.2} s",
+            codes.len(),
+            t.elapsed().as_secs_f64()
+        );
+        for (name, first, step) in [("2+3", 2usize, 3usize), ("1-by-1", 1, 1)] {
+            let mut st = dec.new_stream();
+            let mut got = Vec::new();
+            let t = Instant::now();
+            let mut i = 0;
+            let mut first_ms = 0.0;
+            let mut n = first;
+            while i < codes.len() {
+                let e = (i + n).min(codes.len());
+                let t1 = Instant::now();
+                let a = dec.decode_step(&mut st, &codes[i..e]).unwrap();
+                assert_eq!(a.len(), (e - i) * HOP_LENGTH);
+                if i == 0 {
+                    first_ms = t1.elapsed().as_secs_f64() * 1e3;
+                }
+                got.extend(a);
+                i = e;
+                n = step;
+            }
+            let snr = snr_db(&want, &got);
+            eprintln!(
             "stream {name}: {} samples, first chunk {first_ms:.0} ms, total {:.2} s, SNR {snr:.1} dB",
             got.len(),
             t.elapsed().as_secs_f64()
         );
-        assert!(snr >= 40.0, "stream {name} SNR {snr}");
-    }
+            assert!(snr >= 40.0, "stream {name} SNR {snr}");
+        }
     }
 }

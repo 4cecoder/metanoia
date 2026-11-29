@@ -312,7 +312,13 @@ fn run() -> Result<bool> {
             kind,
             feature,
             json,
-        } => cmd_legacy(&rust_root, check, kind.map(Into::into), feature.as_deref(), json),
+        } => cmd_legacy(
+            &rust_root,
+            check,
+            kind.map(Into::into),
+            feature.as_deref(),
+            json,
+        ),
         Command::Content { cmd } => cmd_content(&rust_root, cmd),
         Command::Tasks {
             wave,

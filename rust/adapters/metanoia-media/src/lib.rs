@@ -388,7 +388,11 @@ mod tests {
     }
 
     impl HttpClient for MockHttp {
-        fn get(&self, _url: &str, _headers: &[(String, String)]) -> mediagrab::error::Result<HttpResponse> {
+        fn get(
+            &self,
+            _url: &str,
+            _headers: &[(String, String)],
+        ) -> mediagrab::error::Result<HttpResponse> {
             self.gets.fetch_add(1, Ordering::SeqCst);
             Ok(HttpResponse {
                 status: 200,
@@ -399,7 +403,12 @@ mod tests {
             })
         }
 
-        fn post_json(&self, _url: &str, _headers: &[(String, String)], _body: &str) -> mediagrab::error::Result<String> {
+        fn post_json(
+            &self,
+            _url: &str,
+            _headers: &[(String, String)],
+            _body: &str,
+        ) -> mediagrab::error::Result<String> {
             Err(GrabError::Network("unused".to_string()))
         }
     }

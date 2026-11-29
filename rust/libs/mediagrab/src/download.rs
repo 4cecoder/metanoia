@@ -219,7 +219,9 @@ fn fetch_with_retry<H: HttpClient>(
                 }
             }
         }
-        let backoff = cfg.initial_backoff_ms.saturating_mul(1_u64 << attempt.min(6));
+        let backoff = cfg
+            .initial_backoff_ms
+            .saturating_mul(1_u64 << attempt.min(6));
         if backoff > 0 {
             thread::sleep(Duration::from_millis(backoff));
         }
@@ -317,7 +319,9 @@ impl HttpClient for ReqwestHttpClient {
             .text()
             .map_err(|e| GrabError::Network(format!("read POST body {url}: {e}")))?;
         if !(200..300).contains(&status) {
-            return Err(GrabError::Network(format!("POST {url} returned HTTP {status}")));
+            return Err(GrabError::Network(format!(
+                "POST {url} returned HTTP {status}"
+            )));
         }
         Ok(text)
     }

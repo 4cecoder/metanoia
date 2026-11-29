@@ -134,9 +134,8 @@ fn dot_generic_f16(a: &[f32], b: &[f32]) -> f32 {
     for (ca, cb) in a[..np].chunks_exact(32).zip(b[..np].chunks_exact(32)) {
         for l in 0..8 {
             s0[l] = round_f16_branchless_f64(f64::from(ca[l]).mul_add(f64::from(cb[l]), s0[l]));
-            s1[l] = round_f16_branchless_f64(
-                f64::from(ca[8 + l]).mul_add(f64::from(cb[8 + l]), s1[l]),
-            );
+            s1[l] =
+                round_f16_branchless_f64(f64::from(ca[8 + l]).mul_add(f64::from(cb[8 + l]), s1[l]));
             s2[l] = round_f16_branchless_f64(
                 f64::from(ca[16 + l]).mul_add(f64::from(cb[16 + l]), s2[l]),
             );

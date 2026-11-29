@@ -174,7 +174,11 @@ pub fn run_bench(config: &BenchConfig) -> Result<BenchReport> {
         "fts_search",
         &search_samples,
         config.budgets.fts_search_ms,
-        format!("{} queries, {} hits total", search_targets.len(), total_hits),
+        format!(
+            "{} queries, {} hits total",
+            search_targets.len(),
+            total_hits
+        ),
     );
 
     let metrics = vec![cold_open, chapter_switch, fts_search];
