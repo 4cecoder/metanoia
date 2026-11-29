@@ -15,6 +15,32 @@ fn fake_app(dir: &Path, name: &str, body: &str, exit: i32) -> PathBuf {
     path
 }
 
+/// `ui::run_scenario`, retried while Linux reports ETXTBSY: a parallel test's fork() can briefly
+/// hold the freshly written fake app open for writing until its exec (seen on CI, 2026-11-29).
+fn run_scenario_with(
+    app: &Path,
+    script: &Path,
+    name: &str,
+    mut on_event: impl FnMut(&Event),
+) -> metanoia_harness::Result<ui::RunSummary> {
+    let mut attempt = 0;
+    loop {
+        match ui::run_scenario(app, script, name, &mut on_event) {
+            Err(metanoia_harness::HarnessError::Io { source, .. })
+                if source.kind() == std::io::ErrorKind::ExecutableFileBusy && attempt < 50 =>
+            {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            other => return other,
+        }
+    }
+}
+
+fn run_scenario(app: &Path, script: &Path, name: &str) -> metanoia_harness::Result<ui::RunSummary> {
+    run_scenario_with(app, script, name, |_| {})
+}
+
 fn script_file(dir: &Path) -> PathBuf {
     let path = dir.join("scenario.json");
     std::fs::write(&path, r#"{"name":"s","steps":[{"screenshot":"a"}]}"#).unwrap();
@@ -69,7 +95,7 @@ fn passing_app_is_ok_and_events_stream_in_order() {
     );
     let script = script_file(dir.path());
     let mut seen = 0;
-    let summary = ui::run_scenario(&app, &script, "s", |_| seen += 1).unwrap();
+    let summary = run_scenario_with(&app, &script, "s", |_| seen += 1).unwrap();
     assert!(summary.ok);
     assert_eq!(summary.done, Some((2, 0)));
     assert_eq!(summary.exit_code, Some(0));
@@ -87,7 +113,7 @@ fn failing_step_makes_run_fail() {
         "{\"step\":1,\"ok\":true,\"ms\":5}\n{\"step\":2,\"ok\":false,\"error\":\"assert failed\"}\n{\"done\":true,\"passed\":1,\"failed\":1}",
         1,
     );
-    let summary = ui::run_scenario(&app, &script_file(dir.path()), "s", |_| {}).unwrap();
+    let summary = run_scenario(&app, &script_file(dir.path()), "s").unwrap();
     assert!(!summary.ok);
     assert_eq!(summary.failed_steps(), 1);
     assert_eq!(summary.exit_code, Some(1));
@@ -102,7 +128,7 @@ fn missing_done_line_is_a_failure_even_when_steps_pass() {
         "{\"step\":1,\"ok\":true,\"ms\":1}",
         0,
     );
-    let summary = ui::run_scenario(&app, &script_file(dir.path()), "s", |_| {}).unwrap();
+    let summary = run_scenario(&app, &script_file(dir.path()), "s").unwrap();
     assert_eq!(summary.done, None);
     assert!(!summary.ok);
 }
@@ -116,7 +142,7 @@ fn done_with_failures_but_zero_exit_is_still_a_failure() {
         "{\"done\":true,\"passed\":0,\"failed\":2}",
         0,
     );
-    let summary = ui::run_scenario(&app, &script_file(dir.path()), "s", |_| {}).unwrap();
+    let summary = run_scenario(&app, &script_file(dir.path()), "s").unwrap();
     assert!(!summary.ok);
 }
 
@@ -139,7 +165,7 @@ fn app_receives_script_argument() {
     let script = "#!/bin/sh\nif [ \"$1\" = \"--script\" ] && [ -f \"$2\" ]; then echo '{\"done\":true,\"passed\":1,\"failed\":0}'; else echo '{\"done\":true,\"passed\":0,\"failed\":1}'; fi\n";
     std::fs::write(&app, script).unwrap();
     std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let summary = ui::run_scenario(&app, &script_file(dir.path()), "s", |_| {}).unwrap();
+    let summary = run_scenario(&app, &script_file(dir.path()), "s").unwrap();
     assert!(summary.ok, "{summary:?}");
 }
 
