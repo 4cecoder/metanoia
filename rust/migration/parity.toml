@@ -481,10 +481,10 @@ status = "ported"
 id = "study.lexicon_favorite"
 title = "Save lexicon favorite"
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/components/bible/LexiconSheet.kt", "mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/BibleScreen.kt"]
-rust = ["data/metanoia-db"]
-tests = ["metanoia-db::user"]
+rust = ["data/metanoia-db", "app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-db::user", "metanoia-state::lexicon_favorite", "metanoia-desktop::stats_kittest"]
 scenarios = ["tab_study"]
-status = "porting"
+status = "ported"
 
 [[feature]]
 id = "study.verse_study_sheet"
@@ -729,18 +729,18 @@ id = "stats.daily_chart"
 title = "Last 7 days chart"
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/ReadingAnalyticsScreen.kt"]
 rust = ["data/metanoia-db", "app/metanoia-insights"]
-tests = ["metanoia-db::user", "metanoia-insights::activity"]
+tests = ["metanoia-db::user", "metanoia-state::stats", "metanoia-runtime::lib"]
 scenarios = ["tab_stats"]
-status = "porting"
+status = "ported"
 
 [[feature]]
 id = "stats.hot_chapters"
 title = "Most-read chapters"
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/ReadingAnalyticsScreen.kt"]
 rust = ["data/metanoia-db"]
-tests = ["metanoia-db::user"]
+tests = ["metanoia-db::user", "metanoia-runtime::lib"]
 scenarios = ["tab_stats"]
-status = "porting"
+status = "ported"
 
 [[feature]]
 id = "stats.most_read_books"
@@ -756,18 +756,18 @@ id = "stats.reset_history"
 title = "Reset reading history"
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/ReadingAnalyticsScreen.kt"]
 rust = ["data/metanoia-db"]
-tests = ["metanoia-db::user"]
+tests = ["metanoia-db::user", "metanoia-state::stats", "metanoia-desktop::stats_kittest"]
 scenarios = ["tab_stats"]
-status = "porting"
+status = "ported"
 
 [[feature]]
 id = "stats.reading_habits"
 title = "Reading habits by weekday and time"
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/ReadingAnalyticsScreen.kt"]
 rust = ["foundation/metanoia-core", "app/metanoia-insights"]
-tests = ["metanoia-core::stats", "metanoia-insights::time_and_days"]
+tests = ["metanoia-db::user", "metanoia-runtime::lib"]
 scenarios = ["tab_stats"]
-status = "porting"
+status = "ported"
 
 [[feature]]
 id = "stats.reading_goal"
@@ -780,9 +780,9 @@ id = "stats.library_overview"
 title = "Library overview"
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/LibraryStatsScreen.kt", "mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/MainMenu.kt"]
 rust = ["data/metanoia-db"]
-tests = ["metanoia-db::user"]
+tests = ["metanoia-db::user", "metanoia-state::stats"]
 scenarios = ["tab_stats"]
-status = "porting"
+status = "ported"
 
 [[feature]]
 id = "library.book_grid"

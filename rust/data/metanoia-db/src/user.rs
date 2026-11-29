@@ -550,6 +550,48 @@ impl UserDb {
             })?)
     }
 
+    /// Reads per UTC epoch day (`timestamp / 86_400_000`) at or after `since_ms`, oldest first.
+    pub fn reads_per_day(&self, since_ms: i64) -> Result<Vec<(i64, i64)>, UserDbError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT timestamp / 86400000 AS day, COUNT(*) FROM reading_events \
+             WHERE timestamp >= ?1 GROUP BY day ORDER BY day",
+        )?;
+        let rows = stmt.query_map([since_ms], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Reads per (weekday, UTC hour) slot, as `(weekday, hour, count)`. Weekday 0 is Sunday.
+    pub fn reads_by_weekday_hour(&self) -> Result<Vec<(i64, i64, i64)>, UserDbError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT (timestamp / 86400000 + 4) % 7 AS weekday, \
+             (timestamp / 3600000) % 24 AS hour, COUNT(*) FROM reading_events \
+             GROUP BY weekday, hour ORDER BY weekday, hour",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Row count of one user table. Only the fixed set of user tables is accepted.
+    pub fn table_row_count(&self, table: &str) -> Result<i64, UserDbError> {
+        const TABLES: &[&str] = &[
+            "bookmarks",
+            "highlights",
+            "notes",
+            "lexical_favorites",
+            "vocab_list",
+            "reading_progress",
+            "reading_events",
+        ];
+        if !TABLES.contains(&table) {
+            return Err(UserDbError::Sql(rusqlite::Error::InvalidParameterName(
+                table.to_string(),
+            )));
+        }
+        Ok(self
+            .conn
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))?)
+    }
+
     pub fn clear_reading_history(&self) -> Result<(), UserDbError> {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute("DELETE FROM reading_progress", [])?;

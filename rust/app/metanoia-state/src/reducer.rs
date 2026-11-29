@@ -338,6 +338,26 @@ pub fn reduce(state: &mut State, action: Action, canon: &dyn Canon) -> Vec<Effec
             vec![]
         }
         Action::SelectWord { index } => select_word(state, index),
+        Action::ToggleLexiconFavorite => {
+            let Job::Ready(data) = &mut state.study else {
+                return vec![];
+            };
+            let Some(lex) = data.lexicon.as_mut() else {
+                return vec![];
+            };
+            lex.favorite = !lex.favorite;
+            if lex.favorite {
+                vec![Effect::SaveFavorite {
+                    strongs: lex.strongs.clone(),
+                    lemma: lex.lemma.clone(),
+                    definition: lex.definition.clone(),
+                }]
+            } else {
+                vec![Effect::DeleteFavorite {
+                    strongs: lex.strongs.clone(),
+                }]
+            }
+        }
         Action::LexiconLoaded { strongs, entry } => {
             if let Job::Ready(data) = &mut state.study {
                 let matches = data
@@ -377,6 +397,10 @@ pub fn reduce(state: &mut State, action: Action, canon: &dyn Canon) -> Vec<Effec
         Action::LoadStats => {
             state.stats = Job::Loading;
             vec![Effect::LoadStats]
+        }
+        Action::ResetHistory => {
+            state.stats = Job::Loading;
+            vec![Effect::ClearReadingHistory, Effect::LoadStats]
         }
         Action::StatsLoaded { summary } => {
             state.stats = Job::Ready(summary);

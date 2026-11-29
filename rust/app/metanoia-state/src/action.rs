@@ -123,6 +123,8 @@ pub enum Action {
     SelectWord {
         index: usize,
     },
+    /// Saves the study lexicon entry as a favorite, or removes it when it already is one.
+    ToggleLexiconFavorite,
     LexiconLoaded {
         strongs: String,
         entry: Option<LexiconView>,
@@ -158,6 +160,9 @@ pub enum Action {
         index: usize,
     },
     LoadStats,
+    /// Clears all reading progress and events, then reloads the stats. The UI asks for
+    /// confirmation first.
+    ResetHistory,
     StatsLoaded {
         summary: StatsSummary,
     },
@@ -224,9 +229,18 @@ pub enum Effect {
     LoadLexicon {
         strongs: String,
     },
+    SaveFavorite {
+        strongs: String,
+        lemma: String,
+        definition: String,
+    },
+    DeleteFavorite {
+        strongs: String,
+    },
     LoadNotes,
     LoadLibrary,
     LoadStats,
+    ClearReadingHistory,
     RecordChapterRead {
         passage: Passage,
         at_ms: i64,

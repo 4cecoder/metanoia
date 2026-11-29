@@ -13,6 +13,8 @@ pub fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
     section_header(ui, "Study");
     ui.add_space(space::SM);
     let Some(verse) = state.selection.iter().next().copied() else {
+        // TODO(brand-empty-state): centre the faded emblem (metanoia_ui::brand::emblem_image(64.0)
+        // tinted from_white_alpha(70)) above this hint once `brand` lands on the base branch.
         ui.label("Select a verse in the Reader to study it.");
         return;
     };
@@ -80,6 +82,16 @@ fn study_columns(
                         );
                         ui.label(format!("{} \u{00b7} {}", lex.strongs, lex.transliteration));
                         ui.label(&lex.definition);
+                        let text = if lex.favorite {
+                            "Remove favorite"
+                        } else {
+                            "Save favorite"
+                        };
+                        let favorite = ui.button(text);
+                        set_label(&favorite, egui::Role::Button, text);
+                        if favorite.clicked() {
+                            actions.push(Action::ToggleLexiconFavorite);
+                        }
                         if !lex.usage.is_empty() {
                             ui.label(RichText::new(&lex.usage).size(size::SM));
                         }

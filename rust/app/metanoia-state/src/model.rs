@@ -175,6 +175,8 @@ pub struct LexiconView {
     pub license: String,
     /// Attribution line the license requires.
     pub attribution: String,
+    /// The user saved this entry as a favorite.
+    pub favorite: bool,
 }
 
 /// Study context for one verse: interlinear, cross references, and the lexicon
@@ -241,6 +243,33 @@ pub struct StatsSummary {
     pub hot_chapters: Vec<ChapterCount>,
     /// Epoch milliseconds of the first recorded read.
     pub first_read_ms: Option<i64>,
+    /// Chapter reads per day for the last seven days, oldest first, ending today (UTC).
+    #[serde(default)]
+    pub week_reads: [i64; 7],
+    /// Reads by weekday and hour of day.
+    #[serde(default)]
+    pub habits: ReadingHabits,
+    /// Row counts of the user's library.
+    #[serde(default)]
+    pub library: LibraryCounts,
+}
+
+/// When the user reads: reads per weekday (Sunday = 0) and per UTC hour.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadingHabits {
+    pub weekday_reads: [i64; 7],
+    pub hour_reads: [i64; 24],
+}
+
+/// How much the user has saved in their library.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LibraryCounts {
+    pub bookmarks: i64,
+    pub highlights: i64,
+    pub notes: i64,
+    pub favorites: i64,
+    pub vocab: i64,
 }
 
 /// Tracks how long the current chapter has been open, for read recording.

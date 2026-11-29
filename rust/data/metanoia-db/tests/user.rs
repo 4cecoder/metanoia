@@ -243,6 +243,54 @@ fn clear_reading_history_wipes_progress_and_events() {
     assert!(db.chapter_reading_times("John").unwrap().is_empty());
 }
 
+// ---------- stats: daily chart, habits, overview counts ----------
+
+const DAY_MS: i64 = 86_400_000;
+const HOUR_MS: i64 = 3_600_000;
+
+#[test]
+fn reads_per_day_buckets_events_since_cutoff() {
+    let (_dir, db) = fresh();
+    db.record_chapter_read("John", 3, DAY_MS + 5).unwrap();
+    db.record_chapter_read("John", 3, 5 * DAY_MS + 1).unwrap();
+    db.record_chapter_read("John", 4, 5 * DAY_MS + 2).unwrap();
+    db.record_chapter_read("John", 5, 6 * DAY_MS + 5).unwrap();
+    assert_eq!(db.reads_per_day(5 * DAY_MS).unwrap(), vec![(5, 2), (6, 1)]);
+    assert!(db.reads_per_day(7 * DAY_MS).unwrap().is_empty());
+}
+
+#[test]
+fn reads_by_weekday_and_hour_use_sunday_as_zero() {
+    let (_dir, db) = fresh();
+    // Epoch day 0 (1970-01-01) was a Thursday, index 4 with Sunday = 0.
+    db.record_chapter_read("John", 3, 0).unwrap();
+    // Friday 1970-01-02 at 13:00 UTC, index 5.
+    db.record_chapter_read("John", 3, DAY_MS + 13 * HOUR_MS)
+        .unwrap();
+    db.record_chapter_read("John", 4, DAY_MS + 13 * HOUR_MS + 1)
+        .unwrap();
+    assert_eq!(
+        db.reads_by_weekday_hour().unwrap(),
+        vec![(4, 0, 1), (5, 13, 2)]
+    );
+}
+
+#[test]
+fn table_row_count_counts_known_tables_and_rejects_others() {
+    let (_dir, db) = fresh();
+    db.add_bookmark("John", 3, 16, None).unwrap();
+    db.add_bookmark("John", 3, 17, Some("note")).unwrap();
+    db.save_favorite("G2316", "theos", "God").unwrap();
+    db.record_chapter_read("John", 3, 1_000).unwrap();
+    assert_eq!(db.table_row_count("bookmarks").unwrap(), 2);
+    assert_eq!(db.table_row_count("lexical_favorites").unwrap(), 1);
+    assert_eq!(db.table_row_count("reading_events").unwrap(), 1);
+    assert_eq!(db.table_row_count("notes").unwrap(), 0);
+    assert!(db
+        .table_row_count("sqlite_master; DROP TABLE notes")
+        .is_err());
+}
+
 // ---------- legacy import ----------
 
 #[test]

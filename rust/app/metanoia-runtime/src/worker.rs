@@ -207,7 +207,13 @@ fn worker_loop(
             }
             Job::Study { passage, verse } => {
                 let action = match &readers.content {
-                    Ok(db) => study_action(db, passage, verse),
+                    Ok(db) => {
+                        let mut action = study_action(db, passage, verse);
+                        if let Action::StudyLoaded { lexicon, .. } = &mut action {
+                            mark_favorite(lexicon, &readers.user);
+                        }
+                        action
+                    }
                     Err(e) => Action::StudyFailed {
                         passage,
                         verse,
@@ -218,10 +224,11 @@ fn worker_loop(
             }
             Job::Lexicon { strongs } => {
                 // A lookup failure reads as "no entry" so the word simply shows no lexicon.
-                let entry = match &readers.content {
+                let mut entry = match &readers.content {
                     Ok(db) => lexicon_view(db, &strongs).unwrap_or(None),
                     Err(_) => None,
                 };
+                mark_favorite(&mut entry, &readers.user);
                 channel.send_action(Action::LexiconLoaded { strongs, entry });
             }
             Job::Notes => {
@@ -397,6 +404,17 @@ fn study_data(db: &Corpus, passage: &Passage, verse: u16) -> Result<StudyParts, 
     Ok((words, lexicon))
 }
 
+/// Sets `favorite` on an entry when the user has saved its Strong's number. A user-DB failure
+/// leaves the entry unmarked, so the lexicon still shows.
+fn mark_favorite(entry: &mut Option<LexiconView>, user: &Result<UserDb, String>) {
+    let (Some(lex), Ok(user)) = (entry.as_mut(), user) else {
+        return;
+    };
+    lex.favorite = user
+        .favorites()
+        .is_ok_and(|saved| saved.iter().any(|f| f.strongs == lex.strongs));
+}
+
 fn lexicon_view(db: &Corpus, strongs: &str) -> Result<Option<LexiconView>, String> {
     let entry = db.lexicon(strongs).map_err(|e| e.to_string())?;
     Ok(entry.map(|e| LexiconView {
@@ -408,5 +426,6 @@ fn lexicon_view(db: &Corpus, strongs: &str) -> Result<Option<LexiconView>, Strin
         usage: e.usage,
         license: e.source.license,
         attribution: e.source.attribution,
+        favorite: false,
     }))
 }

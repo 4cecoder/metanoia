@@ -733,6 +733,68 @@ pub fn stat_tile(ui: &mut Ui, label: &str, value: &str, sublabel: &str) -> Respo
     response
 }
 
+/// How a [`confirm_dialog`] was answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Confirmation {
+    Confirmed,
+    Cancelled,
+}
+
+/// A centred confirm dialog for destructive actions. While `open` is true it shows `title`, `body`,
+/// a Cancel button and a `confirm_label` button in the danger colour. Escape also cancels.
+/// Answering sets `open` to false and returns the choice; while open with no answer, it returns
+/// `None`. Each button gets `set_label` and is also passed to `record`, so the caller can expose it
+/// to control commands.
+pub fn confirm_dialog(
+    ctx: &egui::Context,
+    id: egui::Id,
+    title: &str,
+    body: &str,
+    confirm_label: &str,
+    open: &mut bool,
+    mut record: impl FnMut(&Response, Role, &str),
+) -> Option<Confirmation> {
+    if !*open {
+        return None;
+    }
+    let p = current_palette(ctx);
+    let mut answer = None;
+    egui::Window::new(title)
+        .id(id)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            ui.set_max_width(320.0);
+            ui.label(RichText::new(body).color(p.fg_primary));
+            ui.add_space(space::MD);
+            ui.horizontal_wrapped(|ui| {
+                let cancel = ui.button("Cancel");
+                set_label(&cancel, Role::Button, "Cancel");
+                record(&cancel, Role::Button, "Cancel");
+                if cancel.clicked() {
+                    answer = Some(Confirmation::Cancelled);
+                }
+                let confirm = ui.add(egui::Button::new(
+                    RichText::new(confirm_label).color(p.danger),
+                ));
+                set_label(&confirm, Role::Button, confirm_label);
+                record(&confirm, Role::Button, confirm_label);
+                if confirm.clicked() {
+                    answer = Some(Confirmation::Confirmed);
+                }
+            });
+        });
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        answer = Some(Confirmation::Cancelled);
+    }
+    if answer.is_some() {
+        *open = false;
+    }
+    answer
+}
+
 /// A transient message pill. `danger` uses the danger colour for the border and text.
 pub fn toast(ui: &mut Ui, message: &str, danger: bool) -> Response {
     let p: Palette = current_palette(ui.ctx());
