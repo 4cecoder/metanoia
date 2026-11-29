@@ -16,6 +16,7 @@
 //! The solver is described by [`sim_cpu`] (CPU reference, used by tests) and [`gpu`].
 
 pub mod gpu;
+pub mod optics;
 pub mod sim_cpu;
 
 mod render;
