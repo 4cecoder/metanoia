@@ -982,7 +982,7 @@ fn focused_row(ui: &mut Ui, pass: &mut Pass<'_>, verse: &Verse) -> Rect {
     }
     record_verse(&r, n, &verse.text);
     follow_selection(ui, &r.row, n, selected);
-    follow_narration(ui, &r.row, n, speaking);
+    follow_narration(ui, &r.row, n, narration_follows(state, n));
     let actions = &mut *pass.actions;
     if r.row.clicked() {
         actions.push(Action::SelectVerse { number: n });
@@ -1018,4 +1018,45 @@ fn focused_row(ui: &mut Ui, pass: &mut Pass<'_>, verse: &Verse) -> Rect {
         select_only(state, n, actions);
     }
     r.row.rect
+}
+
+/// Whether the reader should scroll to verse `n` for narration: only the verse being spoken,
+/// and only while the "auto-scroll during narration" setting is on.
+pub fn narration_follows(state: &State, n: u16) -> bool {
+    state.settings.auto_scroll_during_tts
+        && state.tts.status != TtsStatus::Idle
+        && state.tts.current_verse == Some(n)
+}
+
+#[cfg(test)]
+mod narration_follow_tests {
+    use super::narration_follows;
+    use metanoia_state::{State, TtsStatus};
+
+    fn speaking(verse: u16, auto_scroll: bool) -> State {
+        let mut s = State::default();
+        s.tts.status = TtsStatus::Playing;
+        s.tts.current_verse = Some(verse);
+        s.settings.auto_scroll_during_tts = auto_scroll;
+        s
+    }
+
+    #[test]
+    fn narration_follows_only_the_spoken_verse_when_auto_scroll_is_on() {
+        let s = speaking(4, true);
+        assert!(narration_follows(&s, 4));
+        assert!(!narration_follows(&s, 5));
+    }
+
+    #[test]
+    fn narration_does_not_scroll_when_auto_scroll_is_off() {
+        assert!(!narration_follows(&speaking(4, false), 4));
+    }
+
+    #[test]
+    fn idle_narration_never_follows() {
+        let mut s = speaking(4, true);
+        s.tts.status = TtsStatus::Idle;
+        assert!(!narration_follows(&s, 4));
+    }
 }

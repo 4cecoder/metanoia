@@ -638,17 +638,17 @@ status = "ported"
 id = "voice.speech_pitch"
 title = "Speech pitch"
 scenarios = ["tab_voice"]
-rust = ["app/metanoia-state"]
-tests = ["metanoia-state::voice"]
-status = "porting"
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-state::voice", "metanoia-desktop::lib", "metanoia-desktop::voice_pitch_kittest"]
+status = "ported"
 
 [[feature]]
 id = "voice.auto_scroll"
 title = "Auto-scroll during narration"
 scenarios = ["tab_voice"]
-rust = ["app/metanoia-state"]
-tests = ["metanoia-state::voice"]
-status = "porting"
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-state::voice", "metanoia-desktop::lib", "metanoia-desktop::voice_pitch_kittest"]
+status = "ported"
 
 [[feature]]
 id = "voice.test_voice"

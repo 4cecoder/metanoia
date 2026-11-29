@@ -137,6 +137,9 @@ impl DesktopApp {
         self.voice_capture.poll();
         self.prefetch_when_idle();
         let state = self.runtime.state();
+        if let Some(sink) = &self.audio_sink {
+            sink.set_pitch(state.settings.speech_pitch);
+        }
         if !state.reading.recorded && matches!(state.chapter, Job::Ready(_)) {
             let now_ms = now_millis();
             let ready_to_record = state

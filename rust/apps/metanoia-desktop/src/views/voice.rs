@@ -162,6 +162,42 @@ pub fn content(
                 }
             });
 
+            // Speech pitch (applied by the audio sink; varispeed, so duration changes too).
+            let mut pitch = state.settings.speech_pitch;
+            ui.horizontal(|ui| {
+                let lbl = ui.label(RichText::new("Speech pitch").color(p.fg_muted));
+                let slider = ui.add(
+                    Slider::new(&mut pitch, 0.5..=2.0)
+                        .step_by(0.05)
+                        .suffix("x")
+                        .show_value(false),
+                );
+                let slider = slider.labelled_by(lbl.id);
+                super::set_label(&slider, Role::Slider, "Speech pitch");
+                ui.label(RichText::new(format!("{pitch:.2}x")).color(p.fg_muted));
+                if slider.changed() {
+                    actions.push(Action::UpdateSettings {
+                        patch: SettingsPatch {
+                            speech_pitch: Some(pitch),
+                            ..SettingsPatch::default()
+                        },
+                    });
+                }
+            });
+
+            let mut auto_scroll = state.settings.auto_scroll_during_tts;
+            let auto_label = "Auto-scroll during narration";
+            let auto = ui.checkbox(&mut auto_scroll, auto_label);
+            super::set_label(&auto, Role::CheckBox, auto_label);
+            if auto.changed() {
+                actions.push(Action::UpdateSettings {
+                    patch: SettingsPatch {
+                        auto_scroll_during_tts: Some(auto_scroll),
+                        ..SettingsPatch::default()
+                    },
+                });
+            }
+
             ui.add_space(space::MD);
 
             // Narrator library.
