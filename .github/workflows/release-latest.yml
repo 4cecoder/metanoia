@@ -8,16 +8,10 @@ name: release-latest
 # untouched by this file. Supersedes the old release-android.yml (folded
 # in here so all four platforms share one tag-move step instead of racing
 # to force-push "latest" independently).
+# Legacy Zig/GTK pipeline: manual only since the all-Rust release (2026.11.29).
+# Removed with the Zig sources in W8.zig-removal (docs/ROADMAP.md #7).
 on:
-  push:
-    branches: ["master"]
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - 'LICENSE'
-      - '.gitignore'
-      - 'index.html*'
-      - '.well-known/**'
+  workflow_dispatch:
 
 concurrency:
   group: release-latest

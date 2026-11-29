@@ -1,68 +1,115 @@
 name: release
 
+# All-Rust desktop release. Push a date tag (e.g. 2026.11.29) after creating the GitHub release
+# with the content bundle attached (metanoia-content-<tag>.zip, built locally by `mh content sync`
+# + shards; content is not rebuilt in CI). Each job builds `metanoia` + `metanoia-tts` from rust/
+# only, bundles the content and the delta icon, and uploads its archive to that release.
 on:
   push:
     tags: ["20*.*.*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to build for"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
 
 jobs:
-  build:
-    runs-on: windows-latest
-    permissions:
-      contents: write
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            target: aarch64-apple-darwin
+            name: macos-arm64
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            name: linux-x64
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            name: windows-x64
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: Setup MSYS2
-        id: msys2
-        uses: msys2/setup-msys2@v2
         with:
-          msystem: UCRT64
-          update: true
-          install: >
-            mingw-w64-ucrt-x86_64-gtk4
-            mingw-w64-ucrt-x86_64-pkg-config
-            mingw-w64-ucrt-x86_64-sqlite3
-            mingw-w64-ucrt-x86_64-curl
-            mingw-w64-ucrt-x86_64-git
-            mingw-w64-ucrt-x86_64-nsis
+          ref: ${{ env.TAG }}
 
-      - name: Install Zig
-        shell: pwsh
+      - name: Linux system libraries (egui/wgpu, cpal)
+        if: runner.os == 'Linux'
         run: |
-          $json = Invoke-RestMethod https://ziglang.org/download/index.json
-          $url = $json.master."x86_64-windows".tarball
-          $zip = "$env:TEMP\zig.zip"
-          Invoke-WebRequest -Uri $url -OutFile $zip
-          Expand-Archive $zip -DestinationPath "$env:USERPROFILE\zig" -Force
-          $dir = (Get-ChildItem "$env:USERPROFILE\zig" -Recurse -Filter "zig.exe").DirectoryName
-          echo "$dir" | Out-File $env:GITHUB_PATH -Append
+          sudo apt-get update
+          sudo apt-get install -y libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
+            libxkbcommon-dev libwayland-dev libasound2-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: release-${{ matrix.target }}
 
       - name: Build
-        shell: msys2 {0}
-        env:
-          MSYS2_PATH_TYPE: inherit
-          # setup-msys2's default config (release: true, no `location`
-          # override) does a fresh install under "${RUNNER_TEMP}\msys64",
-          # NOT the conventional "C:\msys64" — build.zig needs the real
-          # path to find gtk4/sqlite3's import libs. See build.zig's
-          # Windows-specific block for the full story.
-          MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
-        run: bash ci/fix-msys2-libs.sh && zig build
+        working-directory: rust
+        run: cargo build --release --locked --target ${{ matrix.target }} -p metanoia-desktop -p metanoia-tts-worker
 
-      - name: Package
+      - name: Fetch content bundle from the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$TAG" --pattern "metanoia-content-$TAG.zip" --dir dl
+          mkdir -p content && unzip -q "dl/metanoia-content-$TAG.zip" -d content
+          test -f content/core.db
+
+      - name: Package (macOS .app)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          BIN=rust/target/${{ matrix.target }}/release
+          APP=dist/Metanoia.app/Contents
+          mkdir -p "$APP/MacOS" "$APP/Resources"
+          cp "$BIN/metanoia" "$BIN/metanoia-tts" "$APP/MacOS/"
+          cp -R content "$APP/Resources/content"
+          cp assets/Metanoia.icns "$APP/Resources/Metanoia.icns"
+          sed "s/__VERSION__/$TAG/g" packaging/macos/Info.plist > "$APP/Info.plist"
+          cp LICENSE "$APP/Resources/" 2>/dev/null || true
+          (cd dist && ditto -c -k --keepParent Metanoia.app "../Metanoia-$TAG-${{ matrix.name }}.zip")
+
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          BIN=rust/target/${{ matrix.target }}/release
+          D="Metanoia-$TAG-${{ matrix.name }}"
+          mkdir -p "$D"
+          cp "$BIN/metanoia" "$BIN/metanoia-tts" "$D/"
+          cp -R content "$D/content"
+          cp LICENSE "$D/" 2>/dev/null || true
+          tar czf "$D.tar.gz" "$D"
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $dist = "dist\Metanoia"
-          New-Item $dist -ItemType Directory -Force
-          Copy-Item "zig-out\bin\*" $dist -Recurse
-          Copy-Item "assets\metanoia.ico" $dist
-          $tag = "$env:GITHUB_REF_NAME"
-          $date = $tag.Split("-")[0]
-          Compress-Archive -Path "$dist\*" -DestinationPath "dist\Metanoia-$tag.zip"
+          $bin = "rust/target/${{ matrix.target }}/release"
+          $d = "Metanoia-$env:TAG-${{ matrix.name }}"
+          New-Item -ItemType Directory -Force $d | Out-Null
+          Copy-Item "$bin/metanoia.exe", "$bin/metanoia-tts.exe" $d
+          Copy-Item -Recurse content "$d/content"
+          if (Test-Path LICENSE) { Copy-Item LICENSE $d }
+          Compress-Archive -Path $d -DestinationPath "$d.zip"
 
-      - name: Release
-        uses: softprops/action-gh-release@v2
-        with:
-          name: "${{ github.ref_name }}"
-          body: "Portable Windows build — unzip and run metanoia.exe"
-          files: dist/Metanoia-*.zip
+      - name: Upload to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" Metanoia-"$TAG"-${{ matrix.name }}.* --clobber

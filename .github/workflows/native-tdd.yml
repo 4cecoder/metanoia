@@ -3,35 +3,10 @@ name: native-tdd
 # The normal test workflow protects the dependency-free reader. This workflow
 # adds the native boundary: the resident worker, the model manager, the
 # qwentts.cpp link, and an opt-in real voice-cloning smoke test.
+# Legacy Zig/GTK pipeline: manual only since the all-Rust release (2026.11.29).
+# Removed with the Zig sources in W8.zig-removal (docs/ROADMAP.md #7).
 on:
-  push:
-    branches: ["master"]
-    paths:
-      - "src/**"
-      - "aikit/**"
-      - "build.zig"
-      - "build.zig.zon"
-      - "packaging/**"
-      - "scripts/create_app_bundle.sh"
-      - ".github/workflows/native-tdd.yml"
-  pull_request:
-    paths:
-      - "src/**"
-      - "aikit/**"
-      - "build.zig"
-      - "build.zig.zon"
-      - "packaging/**"
-      - "scripts/create_app_bundle.sh"
-      - ".github/workflows/native-tdd.yml"
   workflow_dispatch:
-    inputs:
-      native_e2e:
-        description: "Download the Qwen GGUFs and run the real resident voice-cloning E2E"
-        required: false
-        default: false
-        type: boolean
-  schedule:
-    - cron: "17 7 * * 0"
 
 concurrency:
   group: native-tdd-${{ github.ref }}
