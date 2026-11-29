@@ -158,6 +158,9 @@ pub enum Action {
         index: usize,
     },
     LoadStats,
+    /// Clears all reading progress and events, then reloads the stats. The UI asks for
+    /// confirmation first.
+    ResetHistory,
     StatsLoaded {
         summary: StatsSummary,
     },
@@ -227,6 +230,7 @@ pub enum Effect {
     LoadNotes,
     LoadLibrary,
     LoadStats,
+    ClearReadingHistory,
     RecordChapterRead {
         passage: Passage,
         at_ms: i64,

@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use metanoia_core::stats::{current_streak, longest_streak, month_cutoff, week_cutoff, DAY_MILLIS};
 use metanoia_db::user::UserDb;
 use metanoia_state::{
-    BookCount, BookmarkEntry, ChapterAnnotations, ChapterCount, HighlightEntry, LibraryData,
-    NoteSummary, Passage, StatsSummary,
+    BookCount, BookmarkEntry, ChapterAnnotations, ChapterCount, HighlightEntry, LibraryCounts,
+    LibraryData, NoteSummary, Passage, ReadingHabits, StatsSummary,
 };
 use rusqlite::{params, Connection, Row};
 
@@ -158,7 +158,79 @@ pub(crate) fn stats(user: &UserDb, raw: &Connection, now_ms: i64) -> Result<Stat
             })
             .collect(),
         first_read_ms: user.first_read_timestamp().map_err(err)?,
+        week_reads: week_buckets(
+            &user
+                .reads_per_day(today.saturating_sub(6).saturating_mul(DAY_MILLIS))
+                .map_err(err)?,
+            today,
+        ),
+        habits: {
+            let slots = user.reads_by_weekday_hour().map_err(err)?;
+            ReadingHabits {
+                weekday_reads: habit_totals(&slots, |(weekday, _, _)| *weekday),
+                hour_reads: habit_totals(&slots, |(_, hour, _)| *hour),
+            }
+        },
+        library: LibraryCounts {
+            bookmarks: user.table_row_count("bookmarks").map_err(err)?,
+            highlights: user.table_row_count("highlights").map_err(err)?,
+            notes: user.table_row_count("notes").map_err(err)?,
+            favorites: user.table_row_count("lexical_favorites").map_err(err)?,
+            vocab: user.table_row_count("vocab_list").map_err(err)?,
+        },
     })
+}
+
+/// Reads per day for the seven days ending at `today` (an epoch day), oldest first.
+/// `per_day` holds `(epoch day, count)` pairs; days outside the window are ignored.
+pub(crate) fn week_buckets(per_day: &[(i64, i64)], today: i64) -> [i64; 7] {
+    let mut out = [0; 7];
+    for &(day, count) in per_day {
+        let offset = today - day;
+        if (0..7).contains(&offset) {
+            out[(6 - offset) as usize] = count;
+        }
+    }
+    out
+}
+
+/// Sums `(weekday, hour, count)` rows into `N` buckets chosen by `key`. Out-of-range keys are dropped.
+fn habit_totals<const N: usize>(
+    rows: &[(i64, i64, i64)],
+    key: impl Fn(&(i64, i64, i64)) -> i64,
+) -> [i64; N] {
+    let mut out = [0; N];
+    for row in rows {
+        if let Ok(index) = usize::try_from(key(row)) {
+            if let Some(slot) = out.get_mut(index) {
+                *slot += row.2;
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{habit_totals, week_buckets};
+
+    #[test]
+    fn week_buckets_place_today_last_and_drop_old_days() {
+        let per_day = [(10, 4), (16, 2), (17, 9), (3, 5)];
+        // Window is days 10..=16 with 16 as today: day 10 lands first, day 16 last.
+        assert_eq!(week_buckets(&per_day, 16), [4, 0, 0, 0, 0, 0, 2]);
+        assert_eq!(week_buckets(&[], 16), [0; 7]);
+    }
+
+    #[test]
+    fn habit_totals_sum_by_weekday_and_by_hour() {
+        let rows = [(4, 0, 1), (5, 13, 2), (5, 9, 3)];
+        assert_eq!(habit_totals::<7>(&rows, |r| r.0), [0, 0, 0, 0, 1, 5, 0]);
+        let by_hour = habit_totals::<24>(&rows, |r| r.1);
+        assert_eq!(by_hour[0], 1);
+        assert_eq!(by_hour[9], 3);
+        assert_eq!(by_hour[13], 2);
+    }
 }
 
 /// Distinct epoch days with a reading event, newest first.

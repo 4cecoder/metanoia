@@ -363,6 +363,10 @@ impl Runtime {
                 Effect::LoadStats => self.spawn(Job::Stats {
                     now_ms: now_millis(),
                 }),
+                Effect::ClearReadingHistory => {
+                    let result = self.user_db.clear_reading_history();
+                    self.user_write(result);
+                }
                 Effect::RecordChapterRead { passage, at_ms } => {
                     let result = self.user_db.record_chapter_read(
                         &passage.book,

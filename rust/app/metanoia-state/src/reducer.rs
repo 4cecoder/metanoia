@@ -378,6 +378,10 @@ pub fn reduce(state: &mut State, action: Action, canon: &dyn Canon) -> Vec<Effec
             state.stats = Job::Loading;
             vec![Effect::LoadStats]
         }
+        Action::ResetHistory => {
+            state.stats = Job::Loading;
+            vec![Effect::ClearReadingHistory, Effect::LoadStats]
+        }
         Action::StatsLoaded { summary } => {
             state.stats = Job::Ready(summary);
             vec![]
