@@ -12,6 +12,9 @@ on:
       tag:
         description: "Existing release tag to build for"
         required: true
+      ref:
+        description: "Commit to build (default: the tag). For a fix-forward build of an existing release."
+        required: false
 
 permissions:
   contents: write
@@ -39,7 +42,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ github.event.inputs.ref || env.TAG }}
 
       - name: Linux system libraries (egui/wgpu, cpal)
         if: runner.os == 'Linux'
