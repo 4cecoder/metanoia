@@ -662,10 +662,10 @@ status = "ported"
 id = "voice.speak_definitions"
 title = "Speak definitions on tap"
 kotlin = ["mobile/app/src/main/java/com/bytecats/metanoia/ui/screens/settings/AudioSettingsPage.kt"]
-rust = ["app/metanoia-state"]
-tests = ["metanoia-state::settings"]
+rust = ["app/metanoia-state", "apps/metanoia-desktop"]
+tests = ["metanoia-state::settings", "metanoia-state::voice_definitions", "metanoia-desktop::voice_pitch_kittest"]
 scenarios = ["tab_voice"]
-status = "porting"
+status = "ported"
 
 [[feature]]
 id = "voice.status_highlight"

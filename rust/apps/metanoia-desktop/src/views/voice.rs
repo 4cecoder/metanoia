@@ -198,6 +198,19 @@ pub fn content(
                 });
             }
 
+            let mut speak_defs = state.settings.speak_definitions_on_tap;
+            let defs_label = "Speak definitions on tap";
+            let defs = ui.checkbox(&mut speak_defs, defs_label);
+            super::set_label(&defs, Role::CheckBox, defs_label);
+            if defs.changed() {
+                actions.push(Action::UpdateSettings {
+                    patch: SettingsPatch {
+                        speak_definitions_on_tap: Some(speak_defs),
+                        ..SettingsPatch::default()
+                    },
+                });
+            }
+
             ui.add_space(space::MD);
 
             // Narrator library.

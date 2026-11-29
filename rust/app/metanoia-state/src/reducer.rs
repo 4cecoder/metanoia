@@ -1,7 +1,7 @@
 use crate::action::{Action, Effect};
 use crate::model::{
-    ChapterAnnotations, ChapterBlock, Job, MAX_WINDOW, Panel, Passage, ScrollAnchor, State,
-    StudyData, Tab, TtsStatus, Verse,
+    ChapterAnnotations, ChapterBlock, Job, LexiconView, MAX_WINDOW, Panel, Passage, ScrollAnchor,
+    State, StudyData, Tab, TtsStatus, Verse,
 };
 use crate::session::Session;
 
@@ -344,16 +344,24 @@ pub fn reduce(state: &mut State, action: Action, canon: &dyn Canon) -> Vec<Effec
         }
         Action::SelectWord { index } => select_word(state, index),
         Action::LexiconLoaded { strongs, entry } => {
+            let speak_on_tap = state.settings.speak_definitions_on_tap;
+            let mut spoken = None;
             if let Job::Ready(data) = &mut state.study {
                 let matches = data
                     .selected_word
                     .and_then(|i| data.words.get(i))
                     .is_some_and(|w| w.strongs == strongs);
                 if matches {
+                    if speak_on_tap {
+                        spoken = entry.as_ref().and_then(definition_speech);
+                    }
                     data.lexicon = entry;
                 }
             }
-            vec![]
+            match spoken {
+                Some(text) => tts_speak_text(state, &text),
+                None => vec![],
+            }
         }
         Action::LoadNotes => {
             state.notes_list = Job::Loading;
@@ -955,4 +963,19 @@ fn tts_speak_text(state: &mut State, text: &str) -> Vec<Effect> {
         text: text.to_string(),
     };
     tts_begin(state, vec![verse], None)
+}
+
+/// Text spoken for a lexicon entry on tap: "lemma: definition", or the definition alone when
+/// there is no lemma. Blank definitions are not spoken.
+fn definition_speech(entry: &LexiconView) -> Option<String> {
+    let definition = entry.definition.trim();
+    if definition.is_empty() {
+        return None;
+    }
+    let lemma = entry.lemma.trim();
+    Some(if lemma.is_empty() {
+        definition.to_string()
+    } else {
+        format!("{lemma}: {definition}")
+    })
 }

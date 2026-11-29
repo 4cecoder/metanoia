@@ -73,4 +73,10 @@ fn pitch_reaches_the_audio_sink_and_auto_scroll_checkbox_persists() {
         .click();
     h.run_steps(2);
     assert!(!h.state().state().settings.auto_scroll_during_tts);
+
+    assert!(!h.state().state().settings.speak_definitions_on_tap);
+    h.get_by_role_and_label(Role::CheckBox, "Speak definitions on tap")
+        .click();
+    h.run_steps(2);
+    assert!(h.state().state().settings.speak_definitions_on_tap);
 }
