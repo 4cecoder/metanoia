@@ -15,6 +15,7 @@ pub fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
     let version = state.passage.version.clone();
     match &state.library {
         Job::Idle => {
+            // TODO(brand-empty-state): faded emblem above this hint once `brand` lands on base.
             ui.label("Bookmarks and highlights appear here.");
         }
         Job::Loading => {

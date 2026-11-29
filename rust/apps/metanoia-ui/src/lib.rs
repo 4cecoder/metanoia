@@ -8,10 +8,10 @@ pub mod theme;
 pub mod tokens;
 
 pub use components::{
-    focus_ring, glass_button, glass_panel, glass_panel_at, icon_button, icon_toggle, paint_glass,
-    pill_button, rail_tab, section_header, segmented, set_label, set_value, stat_tile, toast,
-    verse_column_width, verse_row, verse_row_styled, Depth, GlassSink, NoGlass, VerseRowResponse,
-    VerseStyle,
+    confirm_dialog, focus_ring, glass_button, glass_panel, glass_panel_at, icon_button,
+    icon_toggle, paint_glass, pill_button, rail_tab, section_header, segmented, set_label,
+    set_value, stat_tile, toast, verse_column_width, verse_row, verse_row_styled, Confirmation,
+    Depth, GlassSink, NoGlass, VerseRowResponse, VerseStyle,
 };
 pub use icons::Icon;
 pub use theme::{current_palette, motion_secs, set_reduce_motion, Theme};
