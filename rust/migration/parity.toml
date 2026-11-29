@@ -1160,4 +1160,12 @@ tests = ["metanoia-desktop::usecases_kittest", "metanoia-harness::scenario"]
 scenarios = ["usecase_u11"]
 status = "verified"
 
+[[feature]]
+id = "release.app_icon"
+title = "Generate the macOS app icon (blue delta, all iconset sizes)"
+python = ["tools/gen_icon.py"]
+rust = ["tools/metanoia-harness"]
+tests = ["metanoia-harness::lib"]
+status = "verified"
+
 # dropped from desktop (gateway-only per docs/legacy/zig-gtk/GATEWAY_DEPRECATION_REPORT.md, or Python/STT scope removed): settings.tts_server_url, settings.gateway_connection, settings.bible_gateway_version, voice.lab_upload_sample, voice.lab_delete_voice, voice.lab_remote_discovery, global.network_discovery, library.biblegateway_scrape

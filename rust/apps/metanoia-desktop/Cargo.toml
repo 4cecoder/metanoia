@@ -20,6 +20,7 @@ metanoia-ui = { workspace = true }
 metanoia-glass = { workspace = true }
 metanoia-control = { workspace = true }
 metanoia-protocol = { workspace = true }
+metanoia-telemetry = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 base64 = "0.22"

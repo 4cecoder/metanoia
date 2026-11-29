@@ -510,6 +510,29 @@ fn extra_hook_and_unknown_commands() {
 }
 
 #[test]
+fn client_call_extra_reaches_the_extra_hook() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut server, sock) = bind(&dir);
+    let mut fake = Fake::new();
+    let sock_known = sock.clone();
+    let resp = drive(&mut server, &mut fake, move || {
+        client(&sock_known)
+            .call_extra("metrics", json!({}))
+            .unwrap()
+    });
+    assert!(resp.ok);
+    assert!(resp.value.unwrap()["frames"].as_u64().is_some());
+
+    let unknown = drive(&mut server, &mut fake, move || {
+        client(&sock)
+            .call_extra("nope", json!({ "limit": 3 }))
+            .unwrap()
+    });
+    assert!(!unknown.ok);
+    assert!(unknown.error.unwrap().contains("unknown command"));
+}
+
+#[test]
 fn pointer_file_records_socket_and_socket_removed_on_drop() {
     let dir = tempfile::tempdir().unwrap();
     let sock = dir.path().join("app.sock");

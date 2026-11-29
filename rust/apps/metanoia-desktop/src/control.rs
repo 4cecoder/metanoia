@@ -17,6 +17,7 @@ use egui::{
 use metanoia_control::{ControlServer, ControlTarget};
 use metanoia_protocol::control::TreeNode;
 use metanoia_state::Action;
+use metanoia_telemetry::{Telemetry, INSPECT_COMMANDS};
 use serde_json::{json, Value};
 
 use crate::app::DesktopApp;
@@ -35,6 +36,8 @@ pub struct ControlState {
     /// Errors from screenshot writes on the render thread.
     pub screenshot_errors: Arc<Mutex<Vec<String>>>,
     pub server: Option<ControlServer>,
+    /// Local telemetry journal and ring; answers the inspection commands. `None` if it failed to start.
+    pub telemetry: Option<Telemetry>,
 }
 
 impl std::fmt::Debug for ControlState {
@@ -50,6 +53,11 @@ impl DesktopApp {
     /// Serves the app-control protocol on `server` from now on.
     pub fn attach_control(&mut self, server: ControlServer) {
         self.control.server = Some(server);
+    }
+
+    /// Lets the inspection commands (`events`, `logs`, `crashes`, ...) read `telemetry`.
+    pub fn attach_telemetry(&mut self, telemetry: Telemetry) {
+        self.control.telemetry = Some(telemetry);
     }
 
     /// Moves the next queued input batch into `raw`. Called from `raw_input_hook`.
@@ -264,19 +272,23 @@ impl ControlTarget for DesktopControl<'_> {
         self.app.frame_number()
     }
 
-    fn extra(&mut self, cmd: &str, _args: &Value) -> Option<Result<Value, String>> {
-        match cmd {
-            "screenshot_errors" => {
-                let errors = self
-                    .app
-                    .control
-                    .screenshot_errors
-                    .lock()
-                    .map(|list| list.clone())
-                    .unwrap_or_default();
-                Some(Ok(json!(errors)))
+    fn extra(&mut self, cmd: &str, args: &Value) -> Option<Result<Value, String>> {
+        if cmd == "screenshot_errors" {
+            let errors = self
+                .app
+                .control
+                .screenshot_errors
+                .lock()
+                .map(|list| list.clone())
+                .unwrap_or_default();
+            return Some(Ok(json!(errors)));
+        }
+        match &self.app.control.telemetry {
+            Some(telemetry) => metanoia_telemetry::inspect(telemetry, cmd, args),
+            None if INSPECT_COMMANDS.contains(&cmd) => {
+                Some(Err("telemetry is not running".to_string()))
             }
-            _ => None,
+            None => None,
         }
     }
 }

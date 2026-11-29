@@ -254,6 +254,26 @@ impl Client {
         let id = self.next_id;
         self.next_id += 1;
         let line = encode_line(&Request { id, cmd });
+        self.exchange(id, &line)
+    }
+
+    /// Sends a command the typed [`Command`] enum does not model, as
+    /// `{"cmd": NAME, ...args}`. `args` must be a JSON object or `null`; other
+    /// values send no extra fields. The app answers unknown names with an
+    /// `unknown command` error.
+    pub fn call_extra(&mut self, name: &str, args: Value) -> Result<Response> {
+        let id = self.next_id;
+        self.next_id += 1;
+        let mut body = match args {
+            Value::Object(map) => map,
+            _ => serde_json::Map::new(),
+        };
+        body.insert("cmd".to_string(), Value::String(name.to_string()));
+        let line = encode_line(&serde_json::json!({ "id": id, "cmd": body }));
+        self.exchange(id, &line)
+    }
+
+    fn exchange(&mut self, id: u64, line: &str) -> Result<Response> {
         self.writer
             .write_all(line.as_bytes())
             .and_then(|()| self.writer.flush())

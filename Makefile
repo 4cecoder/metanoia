@@ -6,7 +6,7 @@ dev:
 	uv run python tools/tts_server.py
 
 icon:
-	python tools/gen_icon.py
+	cd rust && cargo run -q -p metanoia-harness -- icon
 
 # --- Build ---
 
