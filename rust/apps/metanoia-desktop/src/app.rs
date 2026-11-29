@@ -123,6 +123,8 @@ impl DesktopApp {
     /// Attaches the telemetry journal that the Voice tab's log panel reads and writes.
     /// One journal feeds both the log panel and the control server's inspect commands.
     pub fn attach_telemetry(&mut self, telemetry: metanoia_telemetry::Telemetry) {
+        // The control server (and its inspect commands) is Unix-only.
+        #[cfg(unix)]
         self.attach_control_telemetry(telemetry.clone());
         self.telemetry = Some(telemetry);
     }
