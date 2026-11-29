@@ -210,6 +210,18 @@ fn habit_totals<const N: usize>(
     out
 }
 
+/// Distinct epoch days with a reading event, newest first.
+fn reading_days_desc(raw: &Connection) -> Result<Vec<i64>, String> {
+    let mut stmt = raw
+        .prepare(
+            "SELECT DISTINCT timestamp / 86400000 AS day FROM reading_events \
+             ORDER BY day DESC",
+        )
+        .map_err(err)?;
+    let rows = stmt.query_map([], |r| r.get::<_, i64>(0)).map_err(err)?;
+    rows.collect::<Result<_, _>>().map_err(err)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{habit_totals, week_buckets};
@@ -231,16 +243,4 @@ mod tests {
         assert_eq!(by_hour[9], 3);
         assert_eq!(by_hour[13], 2);
     }
-}
-
-/// Distinct epoch days with a reading event, newest first.
-fn reading_days_desc(raw: &Connection) -> Result<Vec<i64>, String> {
-    let mut stmt = raw
-        .prepare(
-            "SELECT DISTINCT timestamp / 86400000 AS day FROM reading_events \
-             ORDER BY day DESC",
-        )
-        .map_err(err)?;
-    let rows = stmt.query_map([], |r| r.get::<_, i64>(0)).map_err(err)?;
-    rows.collect::<Result<_, _>>().map_err(err)
 }

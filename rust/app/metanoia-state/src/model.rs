@@ -255,19 +255,10 @@ pub struct StatsSummary {
 }
 
 /// When the user reads: reads per weekday (Sunday = 0) and per UTC hour.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReadingHabits {
     pub weekday_reads: [i64; 7],
     pub hour_reads: [i64; 24],
-}
-
-impl Default for ReadingHabits {
-    fn default() -> Self {
-        Self {
-            weekday_reads: [0; 7],
-            hour_reads: [0; 24],
-        }
-    }
 }
 
 /// How much the user has saved in their library.
