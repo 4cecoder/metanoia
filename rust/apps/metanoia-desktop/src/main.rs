@@ -101,7 +101,8 @@ fn main() -> ExitCode {
         viewport: egui::ViewportBuilder::default()
             .with_title("Metanoia - Bible Study")
             .with_inner_size([w as f32, h as f32])
-            .with_min_inner_size([480.0, 320.0]),
+            .with_min_inner_size([480.0, 320.0])
+            .with_icon(window_icon()),
         ..Default::default()
     };
 
@@ -153,4 +154,16 @@ fn start_control(cli: &Cli) -> Result<Option<()>, String> {
         Some(_) => Err("--control is only supported on Unix".into()),
         None => Ok(None),
     }
+}
+
+/// The window/dock icon, rasterised from the bundled emblem SVG.
+fn window_icon() -> egui::IconData {
+    const SIZE: u32 = 256;
+    metanoia_ui::brand::emblem_rgba(SIZE)
+        .map(|rgba| egui::IconData {
+            rgba,
+            width: SIZE,
+            height: SIZE,
+        })
+        .unwrap_or_default()
 }

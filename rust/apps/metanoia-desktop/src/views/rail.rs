@@ -24,8 +24,7 @@ const FULL_WIDTH_MIN: f32 = 640.0;
 
 pub fn show(ui: &mut Ui, state: &State, sink: &mut GlassPanels<'_>, actions: &mut Vec<Action>) {
     let content_rect = ui.ctx().content_rect();
-    let compact =
-        content_rect.height() < FULL_HEIGHT_MIN || content_rect.width() < FULL_WIDTH_MIN;
+    let compact = content_rect.height() < FULL_HEIGHT_MIN || content_rect.width() < FULL_WIDTH_MIN;
     let width = if compact { 124.0 } else { 196.0 };
 
     Panel::left("rail")
@@ -48,12 +47,16 @@ fn show_full(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
     ui.with_layout(Layout::top_down(Align::LEFT), |ui| {
         ui.add_space(space::SM);
         let p = metanoia_ui::current_palette(ui.ctx());
-        ui.label(
-            RichText::new("Metanoia")
-                .size(size::LG)
-                .strong()
-                .color(p.accent),
-        );
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = space::SM;
+            ui.add(metanoia_ui::brand::emblem_image(28.0));
+            ui.label(
+                RichText::new("Metanoia")
+                    .size(size::LG)
+                    .strong()
+                    .color(p.fg_primary),
+            );
+        });
         ui.add_space(space::LG);
         for (tab, label, icon) in TABS {
             let response = rail_tab(ui, icon, label, state.active_tab == tab);

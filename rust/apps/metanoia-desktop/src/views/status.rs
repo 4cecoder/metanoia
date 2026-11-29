@@ -38,7 +38,10 @@ pub fn show(
                 Job::Idle => passage_title(&state.passage),
             };
             let p = metanoia_ui::current_palette(ui.ctx());
-            ui.label(RichText::new(text).size(size::SM).color(p.fg_muted));
+            // Truncate rather than wrap: the pill is one line tall (QA 2026-11-29, 520 px).
+            ui.add(
+                egui::Label::new(RichText::new(text).size(size::SM).color(p.fg_muted)).truncate(),
+            );
             let error = state.user_error.as_deref().or(last_error);
             if let Some(err) = error {
                 toast(ui, err, true);

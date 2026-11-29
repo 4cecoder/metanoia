@@ -585,7 +585,7 @@ fn search_box(ui: &mut Ui, state: &State, actions: &mut Vec<Action>, width: f32)
     let search = ui.add(
         TextEdit::singleline(&mut query)
             .id(search_id())
-            .hint_text("Search scripture")
+            .hint_text("Search")
             .desired_width(width),
     );
     set_label(&search, Role::SearchInput, "Search");

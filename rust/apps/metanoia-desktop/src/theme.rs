@@ -42,9 +42,9 @@ pub fn apply(ctx: &Context, settings: &Settings) {
     let mode = mode(settings);
     let scale = metanoia_ui::theme::clamp_ui_scale(settings.ui_scale);
     metanoia_ui::set_reduce_motion(ctx, settings.reduce_motion);
-    let current = metanoia_ui::current_palette(ctx);
+    let applied = metanoia_ui::theme::applied_palette(ctx);
     let zoom_matches = (ctx.zoom_factor() - scale).abs() < 1e-4;
-    if current == palette && zoom_matches {
+    if applied == Some(palette) && zoom_matches {
         return;
     }
     Theme::apply_palette(ctx, mode, &palette, scale);
@@ -55,4 +55,27 @@ pub fn accent_index(settings: &Settings) -> Option<usize> {
     ACCENTS
         .iter()
         .position(|(_, hex)| parse_accent(hex) == parse_accent(&settings.accent_color))
+}
+
+#[cfg(test)]
+mod first_frame_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+
+    /// Regression (QA 2026-11-29): with default settings the "nothing changed" shortcut fired on
+    /// the very first frame, so fonts and the SVG icon loader were never installed and Greek text
+    /// and every icon rendered as tofu boxes.
+    #[test]
+    fn default_settings_install_fonts_and_icons_on_first_apply() {
+        let ctx = Context::default();
+        apply(&ctx, &Settings::default());
+        assert!(
+            metanoia_ui::fonts::is_installed(&ctx),
+            "fonts not installed"
+        );
+        assert!(
+            metanoia_ui::theme::applied_palette(&ctx).is_some(),
+            "theme never applied"
+        );
+    }
 }

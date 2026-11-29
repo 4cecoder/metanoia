@@ -15,9 +15,15 @@ fn draft_id() -> Id {
     Id::unique("metanoia.note_draft")
 }
 
-pub fn show(ui: &mut Ui, state: &State, sink: &mut GlassPanels<'_>, actions: &mut Vec<Action>) {
+pub fn show(
+    ui: &mut Ui,
+    state: &State,
+    width: f32,
+    sink: &mut GlassPanels<'_>,
+    actions: &mut Vec<Action>,
+) {
     Panel::right("inspector")
-        .exact_size(340.0)
+        .exact_size(width)
         .frame(Frame::NONE)
         .show_separator_line(false)
         .show(ui, |ui| {
@@ -32,7 +38,7 @@ fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
     section_header(ui, "Inspector");
     ui.add_space(space::SM);
     let Some(verse) = state.selection.iter().next().copied() else {
-        ui.label("Select a verse to see its study context.");
+        empty_state(ui);
         return;
     };
     ScrollArea::vertical()
@@ -172,4 +178,15 @@ pub fn lexicon_footer(ui: &mut Ui, data: &metanoia_state::StudyData) {
         RichText::new(format!("Lexicon ({}): {}", lex.license, lex.attribution)).size(size::XS);
     let footer = ui.label(text);
     set_label(&footer, Role::Label, "Lexicon attribution");
+}
+
+/// Faded emblem over a one-line hint, centred in the panel.
+fn empty_state(ui: &mut Ui) {
+    let p = metanoia_ui::current_palette(ui.ctx());
+    ui.vertical_centered(|ui| {
+        ui.add_space((ui.available_height() * 0.25).min(120.0));
+        ui.add(metanoia_ui::brand::emblem_image(72.0).tint(egui::Color32::from_white_alpha(70)));
+        ui.add_space(space::MD);
+        ui.label(RichText::new("Select a verse to see its study context.").color(p.fg_muted));
+    });
 }

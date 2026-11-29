@@ -453,8 +453,14 @@ fn paint_waveform(ui: &mut Ui, clip: &LoadedClip) {
 
     // Trim handle vertical lines.
     let handle_stroke = Stroke::new(2.0, p.accent);
-    painter.line_segment([pos2(sel_x0, rect.top()), pos2(sel_x0, rect.bottom())], handle_stroke);
-    painter.line_segment([pos2(sel_x1, rect.top()), pos2(sel_x1, rect.bottom())], handle_stroke);
+    painter.line_segment(
+        [pos2(sel_x0, rect.top()), pos2(sel_x0, rect.bottom())],
+        handle_stroke,
+    );
+    painter.line_segment(
+        [pos2(sel_x1, rect.top()), pos2(sel_x1, rect.bottom())],
+        handle_stroke,
+    );
 }
 
 fn paint_level_meter(ui: &mut Ui, level: f32, fill: Color32, border: Color32) {

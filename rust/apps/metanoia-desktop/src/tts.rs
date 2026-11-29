@@ -90,11 +90,7 @@ impl VoiceCatalog {
 
     /// Loads voices from built-ins, an optional bundled `voices.json`, and the user's
     /// `<data_dir>/voices.json` (where registered clones are saved).
-    pub fn load(
-        bundled_voices: Option<&Path>,
-        user_voices_path: PathBuf,
-        base_dir: &Path,
-    ) -> Self {
+    pub fn load(bundled_voices: Option<&Path>, user_voices_path: PathBuf, base_dir: &Path) -> Self {
         let mut cat = Self::with_builtins(Some(user_voices_path.clone()));
         if let Some(path) = bundled_voices {
             cat.merge_file(path, base_dir);
@@ -262,9 +258,7 @@ pub fn find_voices_json(starts: &[&Path]) -> Option<(PathBuf, PathBuf)> {
     starts.iter().find_map(|start| {
         start.ancestors().find_map(|dir| {
             let candidate = dir.join("data/voices.json");
-            candidate
-                .is_file()
-                .then(|| (candidate, dir.to_path_buf()))
+            candidate.is_file().then(|| (candidate, dir.to_path_buf()))
         })
     })
 }
@@ -628,9 +622,7 @@ impl DesktopAudioSink {
             *slot = None;
         }
         if slot.is_some() {
-            return slot
-                .as_mut()
-                .ok_or_else(|| "worker slot empty".to_string());
+            return slot.as_mut().ok_or_else(|| "worker slot empty".to_string());
         }
         let bin = self.config.binary.clone().ok_or_else(|| {
             "TTS worker 'metanoia-tts' not found. Build it with `cargo build -p metanoia-tts-worker` or set METANOIA_TTS_BIN.".to_string()
@@ -688,8 +680,7 @@ impl DesktopAudioSink {
             }
         }
         *slot = Some(proc);
-        slot.as_mut()
-            .ok_or_else(|| "worker slot empty".to_string())
+        slot.as_mut().ok_or_else(|| "worker slot empty".to_string())
     }
 
     fn ensure_audio(&self) {
@@ -802,10 +793,8 @@ impl AudioSink for DesktopAudioSink {
             let mut cancel_sent = false;
             loop {
                 if !cancel_sent && self.generation.load(Ordering::SeqCst) != gen {
-                    let _ = write_json_line(
-                        &mut proc.stdin,
-                        &json!({"op": "cancel", "id": req_id}),
-                    );
+                    let _ =
+                        write_json_line(&mut proc.stdin, &json!({"op": "cancel", "id": req_id}));
                     cancel_sent = true;
                 }
                 let ev = match read_json_line(&mut proc.stdout) {

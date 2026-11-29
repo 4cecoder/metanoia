@@ -270,8 +270,12 @@ impl DesktopApp {
             };
             views::top_bar::show(ui, state, &self.catalog, &mut sink, &mut actions);
             views::rail::show(ui, state, &mut sink, &mut actions);
-            if state.inspector_open {
-                views::inspector::show(ui, state, &mut sink, &mut actions);
+            if let Some(width) = views::inspector_width(
+                ctx.content_rect().width(),
+                state.inspector_open,
+                !state.selection.is_empty(),
+            ) {
+                views::inspector::show(ui, state, width, &mut sink, &mut actions);
             }
             central(
                 ui,
@@ -431,21 +435,28 @@ fn central(
                 Tab::Study => views::study::content(ui, state, actions),
                 Tab::Notes => views::notes::content(ui, state, actions),
                 Tab::Library => views::library::content(ui, state, actions),
-                Tab::Voice => views::voice::content(
-                    ui,
-                    state,
-                    voices,
-                    voice_capture,
-                    audio_sink,
-                    actions,
-                ),
-                Tab::Stats => views::stats::content(ui, state, actions),
-                Tab::Settings => {
-                    views::settings::content(ui, state, catalog, actions);
+                Tab::Voice => {
+                    views::voice::content(ui, state, voices, voice_capture, audio_sink, actions)
                 }
+                // Stats and Settings have no scroll area of their own; without one they spill under
+                // the status pill on short windows (QA 2026-11-29, 520x360).
+                Tab::Stats => {
+                    scrolling(ui, "stats", |ui| views::stats::content(ui, state, actions))
+                }
+                Tab::Settings => scrolling(ui, "settings", |ui| {
+                    views::settings::content(ui, state, catalog, actions);
+                }),
             }
         });
     });
+}
+
+/// Vertical scroll area filling the card, for tabs that lay out top-down without their own.
+fn scrolling(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
+    egui::ScrollArea::vertical()
+        .id_salt(id)
+        .auto_shrink([false, false])
+        .show(ui, add);
 }
 
 /// Delay until the next reading-timer repaint, or `None` when idle (so the app uses 0% CPU).

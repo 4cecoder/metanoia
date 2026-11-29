@@ -13,8 +13,13 @@ pub fn palette_id() -> Id {
 
 /// The palette last applied by [`Theme::apply`] (Night when nothing was applied yet).
 pub fn current_palette(ctx: &Context) -> Palette {
+    applied_palette(ctx).unwrap_or(Palette::night())
+}
+
+/// The palette last applied with [`Theme::apply_palette`], or `None` before the first apply.
+/// Use this (not [`current_palette`]) to decide whether the theme still needs installing.
+pub fn applied_palette(ctx: &Context) -> Option<Palette> {
     ctx.data(|d| d.get_temp::<Palette>(palette_id()))
-        .unwrap_or(Palette::night())
 }
 
 /// Id of the reduce-motion flag, so widgets can skip their 160 ms transitions.

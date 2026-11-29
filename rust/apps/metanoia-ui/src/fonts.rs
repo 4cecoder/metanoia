@@ -79,10 +79,14 @@ pub fn definitions() -> FontDefinitions {
     defs
 }
 
+/// True once [`install`] has run on `ctx`.
+pub fn is_installed(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("metanoia.fonts"))) == Some(true)
+}
+
 /// Installs the bundled fonts on `ctx`. Idempotent per context.
 pub fn install(ctx: &Context) {
-    let installed = ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("metanoia.fonts")));
-    if installed == Some(true) {
+    if is_installed(ctx) {
         return;
     }
     ctx.set_fonts(definitions());

@@ -155,11 +155,7 @@ pub fn grab_url_sync(url: &str, cache_dir: &Path) -> Result<LoadedClip, String> 
         .title
         .clone()
         .unwrap_or_else(|| handoff.source_url.clone());
-    Ok(LoadedClip::from_samples(
-        clip.samples,
-        label,
-        handoff.title,
-    ))
+    Ok(LoadedClip::from_samples(clip.samples, label, handoff.title))
 }
 
 /// Mix interleaved `f32` frames down to mono.
@@ -168,7 +164,13 @@ pub fn mix_f32_to_mono(interleaved: &[f32], channels: usize) -> Vec<f32> {
     if ch == 1 {
         return interleaved
             .iter()
-            .map(|&s| if s.is_finite() { s.clamp(-1.0, 1.0) } else { 0.0 })
+            .map(|&s| {
+                if s.is_finite() {
+                    s.clamp(-1.0, 1.0)
+                } else {
+                    0.0
+                }
+            })
             .collect();
     }
     let frames = interleaved.len() / ch;
@@ -701,8 +703,7 @@ impl VoiceCaptureState {
 
         let entry = voices.register_clone(&name, handoff.wav_path.clone(), ref_text.clone())?;
         if let Some(sink) = audio_sink {
-            if let Err(err) =
-                sink.register_voice(&entry.id, &handoff.wav_path, ref_text.as_deref())
+            if let Err(err) = sink.register_voice(&entry.id, &handoff.wav_path, ref_text.as_deref())
             {
                 self.feedback = Some((format!("Saved locally; worker: {err}"), true));
             } else {
@@ -744,7 +745,10 @@ mod tests {
             let t = i as f32 / sr;
             out.push((t * 240.0 * std::f32::consts::TAU).sin() * 0.35);
         }
-        out.extend(std::iter::repeat_n(0.0_f32, (silence_tail * sr).round() as usize));
+        out.extend(std::iter::repeat_n(
+            0.0_f32,
+            (silence_tail * sr).round() as usize,
+        ));
         out
     }
 
@@ -771,7 +775,10 @@ mod tests {
 
     #[test]
     fn slugify_voice_name_sanitizes_punctuation() {
-        assert_eq!(slugify_voice_name("Father John! (2026)"), "father_john_2026");
+        assert_eq!(
+            slugify_voice_name("Father John! (2026)"),
+            "father_john_2026"
+        );
         assert_eq!(slugify_voice_name("   "), "voice_clone");
     }
 

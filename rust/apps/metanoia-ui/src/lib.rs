@@ -1,6 +1,7 @@
 //! Tokyo Night Glass design system for the Metanoia desktop app: tokens, fonts, egui theme and
 //! reusable components. Behaviour lives in `metanoia-state`; this crate only draws.
 
+pub mod brand;
 pub mod components;
 pub mod fonts;
 pub mod icons;
