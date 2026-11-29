@@ -10,6 +10,7 @@ use crate::settings::SettingsPatch;
 /// User intents and effect results. Wire format: `{"type": "snake_case_name", ...}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)] // `UpdateSettings` carries the whole settings patch by design.
 pub enum Action {
     Navigate {
         passage: Passage,

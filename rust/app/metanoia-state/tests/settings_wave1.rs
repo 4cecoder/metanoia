@@ -149,15 +149,17 @@ fn wave1_save_clears_draft_so_cancel_is_noop() {
 
 #[test]
 fn wave1_settings_round_trip_json() {
-    let mut s = Settings::default();
-    s.default_book = "Romans".into();
-    s.llm_endpoint = "http://127.0.0.1:11434/v1".into();
-    s.window = Some(WindowGeometry {
-        x: 1.0,
-        y: 2.0,
-        width: 3.0,
-        height: 4.0,
-    });
+    let s = Settings {
+        default_book: "Romans".into(),
+        llm_endpoint: "http://127.0.0.1:11434/v1".into(),
+        window: Some(WindowGeometry {
+            x: 1.0,
+            y: 2.0,
+            width: 3.0,
+            height: 4.0,
+        }),
+        ..Settings::default()
+    };
     let json = serde_json::to_string(&s).unwrap();
     let back: Settings = serde_json::from_str(&json).unwrap();
     assert_eq!(back, s);
