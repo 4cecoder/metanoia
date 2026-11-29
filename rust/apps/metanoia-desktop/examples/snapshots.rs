@@ -68,7 +68,9 @@ fn main() -> ExitCode {
     println!(
         "{} ({} bytes)",
         compact_path.display(),
-        std::fs::metadata(&compact_path).map(|m| m.len()).unwrap_or(0)
+        std::fs::metadata(&compact_path)
+            .map(|m| m.len())
+            .unwrap_or(0)
     );
     let missing_path = out.join("not-in-witness.png");
     if let Err(err) = snapshot_not_in_witness(&content, data_dir.path(), &missing_path) {
@@ -78,7 +80,9 @@ fn main() -> ExitCode {
     println!(
         "{} ({} bytes)",
         missing_path.display(),
-        std::fs::metadata(&missing_path).map(|m| m.len()).unwrap_or(0)
+        std::fs::metadata(&missing_path)
+            .map(|m| m.len())
+            .unwrap_or(0)
     );
     ExitCode::SUCCESS
 }
@@ -178,9 +182,9 @@ fn snapshot_compact(content: &Path, data_dir: &Path, path: &Path) -> Result<(), 
             },
             app,
         );
-    harness.state_mut().dispatch(Action::SwitchTab {
-        tab: Tab::Reader,
-    });
+    harness
+        .state_mut()
+        .dispatch(Action::SwitchTab { tab: Tab::Reader });
     harness.state_mut().dispatch(Action::UpdateSettings {
         patch: SettingsPatch {
             theme_mode: Some("night".to_string()),
@@ -222,9 +226,9 @@ fn snapshot_not_in_witness(content: &Path, data_dir: &Path, path: &Path) -> Resu
             },
             app,
         );
-    harness.state_mut().dispatch(Action::SwitchTab {
-        tab: Tab::Reader,
-    });
+    harness
+        .state_mut()
+        .dispatch(Action::SwitchTab { tab: Tab::Reader });
     harness.state_mut().dispatch(Action::UpdateSettings {
         patch: SettingsPatch {
             theme_mode: Some("night".to_string()),
