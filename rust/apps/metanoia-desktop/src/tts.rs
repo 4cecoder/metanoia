@@ -6,7 +6,7 @@ use std::fmt;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -535,6 +535,8 @@ pub struct DesktopAudioSink {
     paused: Arc<AtomicBool>,
     active_request: Mutex<Option<String>>,
     last_error: Mutex<Option<String>>,
+    /// Narration pitch multiplier as `f32` bits (see [`DesktopAudioSink::set_pitch`]).
+    pitch_bits: AtomicU32,
 }
 
 impl fmt::Debug for DesktopAudioSink {
@@ -544,6 +546,29 @@ impl fmt::Debug for DesktopAudioSink {
             .field("generation", &self.generation.load(Ordering::Relaxed))
             .field("paused", &self.paused.load(Ordering::Relaxed))
             .finish_non_exhaustive()
+    }
+}
+
+/// Effective sample rate for pitch shifting by resampling. Playing `pitch`-times faster
+/// raises the pitch and shortens the audio; `pitch` is clamped to the settings range.
+pub fn pitch_rate(sample_rate: u32, pitch: f32) -> u32 {
+    (sample_rate as f32 * pitch.clamp(0.5, 2.0)).round() as u32
+}
+
+#[cfg(test)]
+mod pitch_tests {
+    use super::pitch_rate;
+
+    #[test]
+    fn unit_pitch_keeps_the_sample_rate() {
+        assert_eq!(pitch_rate(24_000, 1.0), 24_000);
+    }
+
+    #[test]
+    fn pitch_scales_the_effective_rate_within_the_settings_range() {
+        assert_eq!(pitch_rate(24_000, 2.0), 48_000);
+        assert_eq!(pitch_rate(24_000, 0.5), 12_000);
+        assert_eq!(pitch_rate(24_000, 9.0), 48_000);
     }
 }
 
@@ -558,7 +583,19 @@ impl DesktopAudioSink {
             paused: Arc::new(AtomicBool::new(false)),
             active_request: Mutex::new(None),
             last_error: Mutex::new(None),
+            pitch_bits: AtomicU32::new(1.0_f32.to_bits()),
         }
+    }
+
+    /// Sets the narration pitch multiplier (from `settings.speech_pitch`) for later chunks.
+    pub fn set_pitch(&self, pitch: f32) {
+        self.pitch_bits
+            .store(pitch.clamp(0.5, 2.0).to_bits(), Ordering::SeqCst);
+    }
+
+    /// The narration pitch multiplier currently applied to audio.
+    pub fn pitch(&self) -> f32 {
+        f32::from_bits(self.pitch_bits.load(Ordering::SeqCst))
     }
 
     /// Seeds known voice clones from `catalog` so they are replayed to the worker
@@ -697,7 +734,7 @@ impl DesktopAudioSink {
     fn push_audio(&self, samples: &[f32], sample_rate: u32) {
         if let Ok(guard) = self.audio.lock() {
             if let Some(audio) = guard.as_ref() {
-                audio.push(samples, sample_rate);
+                audio.push(samples, pitch_rate(sample_rate, self.pitch()));
             }
         }
     }

@@ -5,8 +5,8 @@
 use std::time::Duration;
 
 use egui::{
-    pos2, vec2, Color32, CornerRadius, Rect, RichText, Role, ScrollArea, Sense, Slider, Stroke,
-    TextEdit, Ui,
+    Color32, CornerRadius, Rect, RichText, Role, ScrollArea, Sense, Slider, Stroke, TextEdit, Ui,
+    pos2, vec2,
 };
 use metanoia_state::{Action, SettingsPatch, State, TtsStatus};
 use metanoia_ui::tokens::{size, space};
@@ -94,6 +94,42 @@ pub fn content(
                 if stop.clicked() {
                     actions.push(Action::TtsStop);
                 }
+
+                let test = pill_button(ui, "Test voice", false);
+                record(&test, Role::Button, "Test voice", None);
+                if test.clicked() {
+                    actions.push(Action::TtsTestVoice);
+                }
+            });
+
+            // Verse actions act on the lowest selected verse of the loaded chapter.
+            let selected = state.selection.iter().next().copied();
+            ui.horizontal(|ui| {
+                ui.add_enabled_ui(selected.is_some(), |ui| {
+                    let from = pill_button(ui, "Play from verse", false);
+                    record(&from, Role::Button, "Play from verse", None);
+                    if from.clicked() {
+                        if let Some(verse) = selected {
+                            actions.push(Action::TtsPlayFrom { verse });
+                        }
+                    }
+
+                    let speak = pill_button(ui, "Speak verse", false);
+                    record(&speak, Role::Button, "Speak verse", None);
+                    if speak.clicked() {
+                        if let Some(number) = selected {
+                            actions.push(Action::TtsSpeakVerse { number });
+                        }
+                    }
+
+                    let rerender = pill_button(ui, "Re-render verse", false);
+                    record(&rerender, Role::Button, "Re-render verse", None);
+                    if rerender.clicked() {
+                        if let Some(number) = selected {
+                            actions.push(Action::TtsRerenderVerse { number });
+                        }
+                    }
+                });
             });
 
             if let Some(err) = audio_sink.and_then(DesktopAudioSink::last_error) {
@@ -125,6 +161,55 @@ pub fn content(
                     });
                 }
             });
+
+            // Speech pitch (applied by the audio sink; varispeed, so duration changes too).
+            let mut pitch = state.settings.speech_pitch;
+            ui.horizontal(|ui| {
+                let lbl = ui.label(RichText::new("Speech pitch").color(p.fg_muted));
+                let slider = ui.add(
+                    Slider::new(&mut pitch, 0.5..=2.0)
+                        .step_by(0.05)
+                        .suffix("x")
+                        .show_value(false),
+                );
+                let slider = slider.labelled_by(lbl.id);
+                super::set_label(&slider, Role::Slider, "Speech pitch");
+                ui.label(RichText::new(format!("{pitch:.2}x")).color(p.fg_muted));
+                if slider.changed() {
+                    actions.push(Action::UpdateSettings {
+                        patch: SettingsPatch {
+                            speech_pitch: Some(pitch),
+                            ..SettingsPatch::default()
+                        },
+                    });
+                }
+            });
+
+            let mut auto_scroll = state.settings.auto_scroll_during_tts;
+            let auto_label = "Auto-scroll during narration";
+            let auto = ui.checkbox(&mut auto_scroll, auto_label);
+            super::set_label(&auto, Role::CheckBox, auto_label);
+            if auto.changed() {
+                actions.push(Action::UpdateSettings {
+                    patch: SettingsPatch {
+                        auto_scroll_during_tts: Some(auto_scroll),
+                        ..SettingsPatch::default()
+                    },
+                });
+            }
+
+            let mut speak_defs = state.settings.speak_definitions_on_tap;
+            let defs_label = "Speak definitions on tap";
+            let defs = ui.checkbox(&mut speak_defs, defs_label);
+            super::set_label(&defs, Role::CheckBox, defs_label);
+            if defs.changed() {
+                actions.push(Action::UpdateSettings {
+                    patch: SettingsPatch {
+                        speak_definitions_on_tap: Some(speak_defs),
+                        ..SettingsPatch::default()
+                    },
+                });
+            }
 
             ui.add_space(space::MD);
 
@@ -181,8 +266,42 @@ pub fn content(
             }
 
             ui.add_space(space::MD);
+            voice_lab_section(ui, state, actions);
+
+            ui.add_space(space::MD);
             voice_capture_section(ui, voices, capture, audio_sink, actions);
         });
+}
+
+/// Voice Lab: type text and synthesize it with the selected narrator. The draft lives in
+/// egui's temp data, so it survives frames without touching app state.
+fn voice_lab_section(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
+    section_header(ui, "Voice Lab");
+    ui.add_space(space::XS);
+
+    let draft_id = ui.make_persistent_id("metanoia.voice.lab_text");
+    let mut draft: String = ui.data_mut(|d| d.get_temp::<String>(draft_id).unwrap_or_default());
+    ui.horizontal(|ui| {
+        let edit = ui.add(
+            TextEdit::singleline(&mut draft)
+                .hint_text("Type text to speak")
+                .desired_width(360.0),
+        );
+        super::set_label(&edit, Role::TextInput, "Voice Lab text");
+
+        let busy = state.tts.status == TtsStatus::Synthesizing;
+        let can_speak = !draft.trim().is_empty() && !busy;
+        ui.add_enabled_ui(can_speak, |ui| {
+            let btn = pill_button(ui, "Synthesize", false);
+            record(&btn, Role::Button, "Synthesize", None);
+            if btn.clicked() {
+                actions.push(Action::TtsSpeakText {
+                    text: draft.trim().to_string(),
+                });
+            }
+        });
+    });
+    ui.data_mut(|d| d.insert_temp(draft_id, draft));
 }
 
 fn voice_capture_section(

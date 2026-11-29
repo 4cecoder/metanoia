@@ -74,6 +74,24 @@ pub enum Action {
         number: u16,
     },
     TtsFinished,
+    /// Starts narration at `verse` of the loaded chapter (double-click). Restarts if already playing.
+    TtsPlayFrom {
+        verse: u16,
+    },
+    /// Synthesizes only verse `number` of the loaded chapter.
+    TtsSpeakVerse {
+        number: u16,
+    },
+    /// Re-synthesizes verse `number` (fresh render, no cached audio).
+    TtsRerenderVerse {
+        number: u16,
+    },
+    /// Plays a fixed sample sentence with the selected voice.
+    TtsTestVoice,
+    /// Synthesizes arbitrary text with the selected voice (Voice Lab).
+    TtsSpeakText {
+        text: String,
+    },
     UpdateSettings {
         patch: SettingsPatch,
     },
