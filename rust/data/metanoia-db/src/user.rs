@@ -211,6 +211,14 @@ impl UserDb {
             .query_row("PRAGMA user_version", [], |r| r.get(0))?)
     }
 
+    /// Writes a consistent copy of the database to `path` with `VACUUM INTO`. Fails when
+    /// `path` already exists, so a backup never overwrites an earlier one.
+    pub fn backup_to(&self, path: &Path) -> Result<(), UserDbError> {
+        self.conn
+            .execute("VACUUM INTO ?1", [path.to_string_lossy().as_ref()])?;
+        Ok(())
+    }
+
     pub fn journal_mode(&self) -> Result<String, UserDbError> {
         Ok(self
             .conn

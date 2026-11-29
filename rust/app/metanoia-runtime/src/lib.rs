@@ -11,6 +11,7 @@
 mod audio;
 mod cache;
 mod index;
+mod integrations;
 mod persist;
 mod user_read;
 mod worker;
@@ -31,6 +32,7 @@ use serde::Serialize;
 
 pub use audio::{AudioSink, Emitter, NoopAudio};
 pub use cache::{CacheStats, CAPACITY as CHAPTER_CACHE_CAPACITY};
+pub use integrations::{notify_command, Integrations, Offline};
 
 use cache::SharedCache;
 use index::ChapterIndex;
@@ -81,6 +83,7 @@ pub struct Runtime {
     writer: persist::Writer,
     last_error: Option<String>,
     clipboard: Option<String>,
+    integrations: Arc<dyn Integrations>,
 }
 
 impl fmt::Debug for Runtime {
@@ -158,6 +161,7 @@ impl Runtime {
             writer,
             last_error: migration_error.take().or(settings_error).or(session_error),
             clipboard: None,
+            integrations: Arc::new(Offline),
         };
         if let Some(session) = session {
             runtime.dispatch(Action::Navigate {
@@ -304,6 +308,31 @@ impl Runtime {
                     let path = session_path(&self.paths.settings_json);
                     self.persist(path, &session, false);
                 }
+                Effect::LlmChat {
+                    id,
+                    endpoint,
+                    model,
+                    system,
+                    user,
+                } => {
+                    let integrations = Arc::clone(&self.integrations);
+                    self.spawn_net(move || Action::LlmFinished {
+                        id,
+                        result: integrations.llm_chat(&endpoint, &model, &system, &user),
+                    });
+                }
+                Effect::CheckUpdate { current, nightly } => {
+                    let integrations = Arc::clone(&self.integrations);
+                    self.spawn_net(move || Action::UpdateChecked {
+                        result: integrations.check_update(&current, nightly),
+                        at_ms: now_millis(),
+                    });
+                }
+                Effect::BackupUserDb { dir, at_ms } => {
+                    let result = backup_user_db(&self.user_db, Path::new(&dir), at_ms);
+                    self.dispatch(Action::BackupFinished { result, at_ms });
+                }
+                Effect::Notify { title, body } => integrations::notify(&title, &body),
                 Effect::LoadAnnotations(passage) => self.spawn(Job::Annotations(passage)),
                 Effect::SetHighlight {
                     passage,
@@ -404,6 +433,27 @@ impl Runtime {
         }
     }
 
+    /// Runs `work` on a detached thread and reports its action. Counts as in flight until
+    /// the action has been sent, so `run_until_idle` waits for it.
+    fn spawn_net(&mut self, work: impl FnOnce() -> Action + Send + 'static) {
+        let channel = self.channel.clone();
+        let spawned = std::thread::Builder::new()
+            .name("metanoia-net".to_string())
+            .spawn(move || {
+                channel.send_action(work());
+                channel.send(Msg::Done);
+            });
+        match spawned {
+            Ok(_) => self.in_flight += 1,
+            Err(e) => self.last_error = Some(format!("could not start a network task: {e}")),
+        }
+    }
+
+    /// Replaces the network and platform services (the desktop injects the adapters here).
+    pub fn set_integrations(&mut self, integrations: Arc<dyn Integrations>) {
+        self.integrations = integrations;
+    }
+
     fn spawn(&mut self, job: Job) {
         if self.jobs.send(job).is_ok() {
             self.in_flight += 1;
@@ -411,6 +461,13 @@ impl Runtime {
             self.last_error = Some("worker pool is not running".to_string());
         }
     }
+}
+
+/// Copies the user database into `dir` as `metanoia-user-<at_ms>.db`. Creates the folder.
+fn backup_user_db(user_db: &UserDb, dir: &Path, at_ms: i64) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
+    let target = dir.join(format!("metanoia-user-{at_ms}.db"));
+    user_db.backup_to(&target).map_err(|e| e.to_string())
 }
 
 /// Rewrites user rows keyed by the old English/NKJV numbering to canonical LXX keys
