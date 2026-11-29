@@ -123,6 +123,8 @@ pub enum Action {
     SelectWord {
         index: usize,
     },
+    /// Saves the study lexicon entry as a favorite, or removes it when it already is one.
+    ToggleLexiconFavorite,
     LexiconLoaded {
         strongs: String,
         entry: Option<LexiconView>,
@@ -225,6 +227,14 @@ pub enum Effect {
         verse: u16,
     },
     LoadLexicon {
+        strongs: String,
+    },
+    SaveFavorite {
+        strongs: String,
+        lemma: String,
+        definition: String,
+    },
+    DeleteFavorite {
         strongs: String,
     },
     LoadNotes,

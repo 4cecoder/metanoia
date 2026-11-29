@@ -363,6 +363,18 @@ impl Runtime {
                 Effect::LoadStats => self.spawn(Job::Stats {
                     now_ms: now_millis(),
                 }),
+                Effect::SaveFavorite {
+                    strongs,
+                    lemma,
+                    definition,
+                } => {
+                    let result = self.user_db.save_favorite(&strongs, &lemma, &definition);
+                    self.user_write(result);
+                }
+                Effect::DeleteFavorite { strongs } => {
+                    let result = self.user_db.delete_favorite(&strongs);
+                    self.user_write(result);
+                }
                 Effect::ClearReadingHistory => {
                     let result = self.user_db.clear_reading_history();
                     self.user_write(result);

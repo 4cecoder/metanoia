@@ -15,7 +15,7 @@ mod store;
 pub use action::{Action, Effect};
 pub use model::{
     BookCount, BookmarkEntry, ChapterAnnotations, ChapterBlock, ChapterCount, CrossRefView,
-    HighlightEntry, Job, LibraryCounts, LexiconView, LibraryData, NoteSummary, Panel, Panels,
+    HighlightEntry, Job, LexiconView, LibraryCounts, LibraryData, NoteSummary, Panel, Panels,
     Passage, ReaderWindow, ReadingClock, ReadingHabits, ScrollAnchor, SearchHit, State,
     StatsSummary, StudyData, StudyWord, Tab, Tts, TtsStatus, Verse, MAX_WINDOW,
 };

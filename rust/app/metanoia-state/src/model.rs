@@ -175,6 +175,8 @@ pub struct LexiconView {
     pub license: String,
     /// Attribution line the license requires.
     pub attribution: String,
+    /// The user saved this entry as a favorite.
+    pub favorite: bool,
 }
 
 /// Study context for one verse: interlinear, cross references, and the lexicon

@@ -28,7 +28,10 @@ fn reset_history_clears_reading_data_then_reloads_stats() {
         ..State::default()
     };
     let effects = reduce(&mut s, Action::ResetHistory, &NoBooks);
-    assert_eq!(effects, vec![Effect::ClearReadingHistory, Effect::LoadStats]);
+    assert_eq!(
+        effects,
+        vec![Effect::ClearReadingHistory, Effect::LoadStats]
+    );
     assert_eq!(s.stats, Job::Loading);
 }
 
