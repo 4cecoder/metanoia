@@ -128,6 +128,11 @@ pub fn reduce(state: &mut State, action: Action, canon: &dyn Canon) -> Vec<Effec
             }
             vec![]
         }
+        Action::TtsPlayFrom { verse } => tts_restart_at(state, Some(verse), true),
+        Action::TtsSpeakVerse { number } => tts_restart_at(state, Some(number), false),
+        Action::TtsRerenderVerse { number } => tts_restart_at(state, Some(number), false),
+        Action::TtsTestVoice => tts_speak_sample(state),
+        Action::TtsSpeakText { text } => tts_speak_text(state, &text),
         Action::TtsFinished => {
             state.tts.status = TtsStatus::Idle;
             state.tts.current_verse = None;
@@ -893,4 +898,61 @@ fn tts_play(state: &mut State) -> Vec<Effect> {
         }
         TtsStatus::Synthesizing | TtsStatus::Playing => vec![],
     }
+}
+
+/// Sample sentence for the Voice tab's "Test voice" button.
+const TEST_VOICE_SAMPLE: &str = "This is a sample of the selected narrator voice.";
+
+/// Starts synthesis of `verses` with the selected voice. Any narration already
+/// running is stopped first, so the new request replaces it.
+fn tts_begin(state: &mut State, verses: Vec<Verse>, current: Option<u16>) -> Vec<Effect> {
+    let mut effects = Vec::new();
+    if state.tts.status != TtsStatus::Idle {
+        effects.push(Effect::StopAudio);
+    }
+    state.tts.status = TtsStatus::Synthesizing;
+    state.tts.current_verse = current;
+    effects.push(Effect::Synthesize {
+        verses,
+        voice: state.tts.voice.clone(),
+    });
+    effects
+}
+
+/// Narrates verse `number` of the loaded chapter, and every verse after it when
+/// `to_end` is set. An unknown verse (or no loaded chapter) leaves state untouched.
+fn tts_restart_at(state: &mut State, number: Option<u16>, to_end: bool) -> Vec<Effect> {
+    let Some(number) = number else {
+        return vec![];
+    };
+    let verses: &[Verse] = match &state.chapter {
+        Job::Ready(v) => v,
+        _ => return vec![],
+    };
+    let Some(start) = verses.iter().position(|v| v.number == number) else {
+        return vec![];
+    };
+    let end = if to_end { verses.len() } else { start + 1 };
+    let slice = verses[start..end].to_vec();
+    tts_begin(state, slice, Some(number))
+}
+
+fn tts_speak_sample(state: &mut State) -> Vec<Effect> {
+    let verse = Verse {
+        number: 0,
+        text: TEST_VOICE_SAMPLE.to_string(),
+    };
+    tts_begin(state, vec![verse], None)
+}
+
+fn tts_speak_text(state: &mut State, text: &str) -> Vec<Effect> {
+    let text = text.trim();
+    if text.is_empty() {
+        return vec![];
+    }
+    let verse = Verse {
+        number: 0,
+        text: text.to_string(),
+    };
+    tts_begin(state, vec![verse], None)
 }

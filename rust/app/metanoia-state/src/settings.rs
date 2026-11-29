@@ -8,6 +8,10 @@ pub struct Settings {
     pub selected_voice: String,
     pub speech_speed: f32,
     pub speech_temperature: f32,
+    /// Narration pitch multiplier (0.5-2.0); applied by the audio sink.
+    pub speech_pitch: f32,
+    /// Scroll the reader to the verse being spoken.
+    pub auto_scroll_during_tts: bool,
     pub custom_model_dir: String,
     pub gateway_ip: String,
     pub gateway_port: String,
@@ -61,6 +65,8 @@ impl Default for Settings {
             selected_voice: "qwen_tts_2b".to_string(),
             speech_speed: 1.0,
             speech_temperature: 0.5,
+            speech_pitch: 1.0,
+            auto_scroll_during_tts: true,
             custom_model_dir: String::new(),
             gateway_ip: "192.168.122.2".to_string(),
             gateway_port: "8000".to_string(),
@@ -99,6 +105,8 @@ pub struct SettingsPatch {
     pub selected_voice: Option<String>,
     pub speech_speed: Option<f32>,
     pub speech_temperature: Option<f32>,
+    pub speech_pitch: Option<f32>,
+    pub auto_scroll_during_tts: Option<bool>,
     pub custom_model_dir: Option<String>,
     pub gateway_ip: Option<String>,
     pub gateway_port: Option<String>,
@@ -140,6 +148,8 @@ impl Settings {
             selected_voice,
             speech_speed,
             speech_temperature,
+            speech_pitch,
+            auto_scroll_during_tts,
             custom_model_dir,
             gateway_ip,
             gateway_port,
@@ -169,6 +179,7 @@ impl Settings {
         );
         self.speech_speed = self.speech_speed.clamp(0.5, 2.0);
         self.speech_temperature = self.speech_temperature.clamp(0.1, 1.0);
+        self.speech_pitch = self.speech_pitch.clamp(0.5, 2.0);
         self.english_font_size = self.english_font_size.clamp(10, 48);
         self.ancient_font_size = self.ancient_font_size.clamp(10, 48);
         self.ui_scale = self.ui_scale.clamp(0.8, 1.6);
