@@ -1,5 +1,6 @@
 package com.bytecats.metanoia.reader
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -99,11 +100,20 @@ class ReaderActivity : ComponentActivity() {
                 }
                 val core = CoreViewModel(handle)
                 core.dispatch(CoreAction.navigate(startPassage(start, books)))
+                intent?.dataString?.let { core.dispatch(CoreAction.openLink(it)) }
                 vm = core
             } catch (t: Throwable) {
                 failure = t.message ?: t.javaClass.simpleName
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        // Still opening: onCreate reads the new intent once the core is up.
+        val core = vm ?: return
+        intent.dataString?.let { core.dispatch(CoreAction.openLink(it)) }
     }
 
     override fun onDestroy() {

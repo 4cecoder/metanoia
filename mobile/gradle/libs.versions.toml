@@ -9,7 +9,6 @@ navigationCompose = "2.8.7"
 splashscreen = "1.0.1"
 onnxruntimeMobile = "1.18.0"
 okhttp = "4.12.0"
-jsoup = "1.17.2"
 uiTextGoogleFonts = "1.7.8"
 junit = "4.13.2"
 mockitoCore = "5.11.0"
@@ -33,7 +32,6 @@ androidx-navigation-compose = { group = "androidx.navigation", name = "navigatio
 androidx-core-splashscreen = { group = "androidx.core", name = "core-splashscreen", version.ref = "splashscreen" }
 onnxruntime-mobile = { group = "com.microsoft.onnxruntime", name = "onnxruntime-mobile", version.ref = "onnxruntimeMobile" }
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
-jsoup = { group = "org.jsoup", name = "jsoup", version.ref = "jsoup" }
 androidx-compose-ui-text-google-fonts = { group = "androidx.compose.ui", name = "ui-text-google-fonts", version.ref = "uiTextGoogleFonts" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 mockito-core = { group = "org.mockito", name = "mockito-core", version.ref = "mockitoCore" }

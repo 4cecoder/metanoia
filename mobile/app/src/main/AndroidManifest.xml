@@ -39,21 +39,17 @@
         <!-- Rust-core reader: the launcher entry for the Android cut. -->
         <activity
             android:name=".reader.ReaderActivity"
-            android:exported="true">
+            android:exported="true"
+            android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
-        <activity
-            android:name=".MainActivity"
-            android:exported="true"
-            android:launchMode="singleTask">
 
             <!-- Custom-scheme deep link: metanoia://bible/<book>/<chapter>[/<verse>]
                  Works immediately for any other app/browser that constructs
                  this URI — no verification or hosting needed. See
-                 com.bytecats.metanoia.bible.DeepLink and
+                 com.bytecats.metanoia.reader.parseBibleLink and
                  docs/ANDROID_DEEP_LINKS.md. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

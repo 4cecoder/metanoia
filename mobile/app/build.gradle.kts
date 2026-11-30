@@ -129,7 +129,6 @@ dependencies {
 
     // --- UTILS ---
     implementation(libs.okhttp)
-    implementation(libs.jsoup)
 
     implementation(libs.androidx.compose.ui.text.google.fonts)
 
