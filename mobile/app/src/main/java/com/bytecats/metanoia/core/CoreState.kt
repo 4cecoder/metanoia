@@ -558,6 +558,9 @@ object CoreAction {
     fun openVerse(passage: Passage, verse: Int): String =
         obj("open_verse", "passage" to passage, "verse" to verse)
 
+    /** Opens a `metanoia://bible/...` or `https://metanoia.bytecats.codes/bible/...` link (parsed in Rust). */
+    fun openLink(uri: String): String = obj("open_link", "uri" to uri)
+
     fun openSearch(): String = obj("open_search")
 
     fun closeSearch(): String = obj("close_search")

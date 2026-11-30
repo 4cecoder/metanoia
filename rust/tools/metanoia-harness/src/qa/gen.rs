@@ -577,6 +577,8 @@ pub fn action_tag(action: &Action) -> &'static str {
         Action::LibraryLoaded { .. } => "library_loaded",
         Action::LibraryFailed { .. } => "library_failed",
         Action::OpenVerse { .. } => "open_verse",
+        Action::OpenLink { .. } => "open_link",
+        Action::LinkResolved { .. } => "link_resolved",
         Action::OpenSearch => "open_search",
         Action::CloseSearch => "close_search",
         Action::ClearSearch => "clear_search",

@@ -190,6 +190,17 @@ pub enum Action {
     LibraryFailed {
         error: String,
     },
+    /// Opens a Bible link (`metanoia://bible/John/3/16`); see [`crate::parse_link`].
+    OpenLink {
+        uri: String,
+    },
+    /// Result of `Effect::ResolveLink`: the work id, or `None` when no book matched `book`.
+    LinkResolved {
+        book: String,
+        work: Option<String>,
+        chapter: u16,
+        verse: Option<u16>,
+    },
     /// Shows a passage with one verse selected (library entries, notes, search hits).
     OpenVerse {
         passage: Passage,
@@ -308,6 +319,13 @@ pub enum Effect {
         model: String,
         system: String,
         user: String,
+    },
+    /// Resolves a link's book name to a work id, then opens it (`OpenVerse` or `Navigate`)
+    /// in the current witness. An unknown book sets `user_error`.
+    ResolveLink {
+        book: String,
+        chapter: u16,
+        verse: Option<u16>,
     },
     /// Asks GitHub for the latest release; the result comes back as `UpdateChecked`.
     CheckUpdate {

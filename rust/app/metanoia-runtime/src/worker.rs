@@ -42,6 +42,11 @@ pub(crate) enum Job {
         query: String,
         version: String,
     },
+    ResolveLink {
+        book: String,
+        chapter: u16,
+        verse: Option<u16>,
+    },
     Synthesize {
         verses: Vec<Verse>,
         voice: String,
@@ -188,6 +193,22 @@ fn worker_loop(
                     },
                 };
                 channel.send_action(action);
+            }
+            Job::ResolveLink {
+                book,
+                chapter,
+                verse,
+            } => {
+                let work = match &readers.content {
+                    Ok(db) => db.resolve_work(&book).ok().flatten(),
+                    Err(_) => None,
+                };
+                channel.send_action(Action::LinkResolved {
+                    book,
+                    work,
+                    chapter,
+                    verse,
+                });
             }
             Job::Synthesize { verses, voice } => audio.synthesize(verses, voice, channel.emitter()),
             Job::Annotations(passage) => {
