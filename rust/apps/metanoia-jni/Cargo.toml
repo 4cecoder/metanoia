@@ -12,10 +12,10 @@ crate-type = ["cdylib", "rlib"]
 jni = "0.21"
 metanoia-runtime = { workspace = true }
 metanoia-assets = { workspace = true }
+metanoia-db = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
-metanoia-db = { workspace = true }
 tempfile = { workspace = true }
 
 [lints]

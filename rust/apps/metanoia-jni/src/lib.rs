@@ -17,6 +17,7 @@
 // `extern "system"` functions, so this crate opts out of that lint.
 #![allow(unsafe_code)]
 
+pub mod books;
 pub mod core_thread;
 pub mod error;
 pub mod handles;

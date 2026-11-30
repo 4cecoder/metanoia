@@ -50,6 +50,18 @@ object NativeCore {
         return nativeResolvePacks(obbDir, filesDir, packageName)
     }
 
+    /**
+     * The book list of [canon] (`"orthodox"` by default) from the core, as JSON
+     * `[{id,title,section,chapters}]` in canon order. Parse with `BookCatalog.parse`.
+     */
+    fun booksJson(contentDir: String, canon: String): String {
+        check(loaded)
+        return nativeBooks(contentDir, canon)
+    }
+
+    @JvmStatic
+    private external fun nativeBooks(contentDir: String, canon: String): String
+
     @JvmStatic
     private external fun nativeInit(contentDir: String, userDb: String, settingsJson: String): Long
 

@@ -57,6 +57,7 @@ import kotlinx.coroutines.withContext
  */
 class ReaderActivity : ComponentActivity() {
     private var vm by mutableStateOf<CoreViewModel?>(null)
+    private var books by mutableStateOf<List<BookEntry>>(emptyList())
     private var failure by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -69,7 +70,7 @@ class ReaderActivity : ComponentActivity() {
                     when {
                         failure != null -> Centered { Text("Could not start: $failure") }
                         core == null -> Centered { CircularProgressIndicator() }
-                        else -> ReaderScreen(core)
+                        else -> ReaderScreen(core, books)
                     }
                 }
             }
@@ -78,6 +79,7 @@ class ReaderActivity : ComponentActivity() {
             try {
                 val handle = withContext(Dispatchers.IO) {
                     val dir = ContentInstaller.ensureInstalled(applicationContext)
+                    books = BookCatalog.parse(NativeCore.booksJson(dir.absolutePath, Witnesses.DEFAULT_CANON))
                     NativeCore.open(
                         contentDir = dir.absolutePath,
                         userDb = File(filesDir, "user.db").absolutePath,
@@ -104,23 +106,24 @@ private fun Centered(content: @Composable () -> Unit) =
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { content() }
 
 @Composable
-private fun ReaderScreen(core: CoreViewModel) {
+private fun ReaderScreen(core: CoreViewModel, books: List<BookEntry>) {
     val state by core.state.collectAsState()
     var picking by remember { mutableStateOf(false) }
     var searching by remember { mutableStateOf(false) }
+    val titles = remember(books) { books.associate { it.id to it.title } }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Header(state, core, onPick = { picking = !picking; searching = false }, onSearch = { searching = !searching; picking = false })
+        Header(state, core, titles, onPick = { picking = !picking; searching = false }, onSearch = { searching = !searching; picking = false })
         HorizontalDivider()
         when {
-            picking -> BookPicker(core) { picking = false }
-            searching -> SearchPane(state, core) { searching = false }
+            picking -> BookPicker(core, books) { picking = false }
+            searching -> SearchPane(state, core, titles) { searching = false }
             else -> ChapterView(state)
         }
     }
 }
 
 @Composable
-private fun Header(state: CoreState, core: CoreViewModel, onPick: () -> Unit, onSearch: () -> Unit) {
+private fun Header(state: CoreState, core: CoreViewModel, titles: Map<String, String>, onPick: () -> Unit, onSearch: () -> Unit) {
     val p = state.passage
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp),
@@ -129,7 +132,7 @@ private fun Header(state: CoreState, core: CoreViewModel, onPick: () -> Unit, on
     ) {
         TextButton(onClick = { core.dispatch(CoreAction.prevChapter()) }) { Text("‹") }
         TextButton(onClick = onPick) {
-            Text("${Books.title(p.book)} ${p.chapter}", fontWeight = FontWeight.SemiBold)
+            Text("${titles[p.book] ?: p.book} ${p.chapter}", fontWeight = FontWeight.SemiBold)
         }
         TextButton(onClick = onSearch) { Text("Search") }
         TextButton(onClick = { core.dispatch(CoreAction.nextChapter()) }) { Text("›") }
@@ -139,7 +142,13 @@ private fun Header(state: CoreState, core: CoreViewModel, onPick: () -> Unit, on
 @Composable
 private fun ChapterView(state: CoreState) {
     when (val job = state.chapter) {
-        is Job.Ready -> VerseList(job.value, state.settings.ancientFontSize)
+        is Job.Ready ->
+            if (job.value.isEmpty()) {
+                // The witness lacks this book: the core settles it as empty, not as an error.
+                Centered { Text("Not in ${witnessLabel(state.passage.version)}", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            } else {
+                VerseList(job.value, state.settings.ancientFontSize)
+            }
         is Job.Failed -> Centered { Text("Could not load chapter: ${job.message}") }
         else -> Centered { CircularProgressIndicator() }
     }
@@ -159,18 +168,38 @@ private fun VerseList(verses: List<Verse>, fontSize: Int) {
     }
 }
 
+private fun witnessLabel(id: String): String = when (id) {
+    Witnesses.GREEK_BIBLE -> "Greek Bible"
+    Witnesses.ENGLISH_BIBLE -> "English Bible"
+    else -> id
+}
+
 @Composable
-private fun BookPicker(core: CoreViewModel, done: () -> Unit) {
+private fun BookPicker(core: CoreViewModel, books: List<BookEntry>, done: () -> Unit) {
     var book by remember { mutableStateOf<BookEntry?>(null) }
     val current = book
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         if (current == null) {
-            items(Books.all, key = { it.id }) { b ->
-                Text(
-                    b.title,
-                    fontSize = 18.sp,
-                    modifier = Modifier.fillMaxWidth().clickable { book = b }.padding(vertical = 12.dp),
-                )
+            var lastSection: String? = null
+            for (b in books) {
+                if (b.section != lastSection) {
+                    lastSection = b.section
+                    item(key = "section-${b.section}") {
+                        Text(
+                            b.section,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
+                        )
+                    }
+                }
+                item(key = b.id) {
+                    Text(
+                        b.title,
+                        fontSize = 18.sp,
+                        modifier = Modifier.fillMaxWidth().clickable { book = b }.padding(vertical = 12.dp),
+                    )
+                }
             }
         } else {
             item {
@@ -191,7 +220,7 @@ private fun BookPicker(core: CoreViewModel, done: () -> Unit) {
 }
 
 @Composable
-private fun SearchPane(state: CoreState, core: CoreViewModel, done: () -> Unit) {
+private fun SearchPane(state: CoreState, core: CoreViewModel, titles: Map<String, String>, done: () -> Unit) {
     var query by remember { mutableStateOf(state.searchQuery) }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -216,7 +245,7 @@ private fun SearchPane(state: CoreState, core: CoreViewModel, done: () -> Unit) 
                         }.padding(vertical = 8.dp),
                     ) {
                         Text(
-                            "${Books.title(hit.passage.book)} ${hit.passage.chapter}:${hit.passage.verse ?: ""}",
+                            "${titles[hit.passage.book] ?: hit.passage.book} ${hit.passage.chapter}:${hit.passage.verse ?: ""}",
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(hit.text)
