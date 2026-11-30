@@ -76,3 +76,30 @@ fn default_sim_params_are_the_spec_values() {
 fn ambient_force_is_zero_at_zero_amplitude() {
     assert_eq!(ambient_force(3.0, 4.0, 1.0, 32, 32, 0.0), [0.0, 0.0]);
 }
+
+#[test]
+fn glass_repaints_only_as_often_as_it_needs() {
+    use metanoia_glass::{repaint_policy, Quality, AMBIENT_FRAME};
+    use std::time::Duration;
+    // Interacting: full rate.
+    assert_eq!(
+        repaint_policy(Quality::Fluid, false, true, true),
+        Some(Duration::ZERO)
+    );
+    // Idle fluid drift: throttled, not the display rate (was a full core while idle).
+    assert_eq!(
+        repaint_policy(Quality::Fluid, false, false, true),
+        Some(AMBIENT_FRAME)
+    );
+    // Reduce motion, idle: stops.
+    assert_eq!(repaint_policy(Quality::Fluid, true, false, true), None);
+    // Background window: never animates.
+    assert_eq!(repaint_policy(Quality::Fluid, false, true, false), None);
+    // Static only animates while touched; Off never.
+    assert_eq!(repaint_policy(Quality::Static, false, false, true), None);
+    assert_eq!(
+        repaint_policy(Quality::Static, false, true, true),
+        Some(Duration::ZERO)
+    );
+    assert_eq!(repaint_policy(Quality::Off, false, true, true), None);
+}
