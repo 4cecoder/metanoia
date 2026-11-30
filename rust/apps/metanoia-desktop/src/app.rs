@@ -33,6 +33,8 @@ pub struct DesktopApp {
     voices: VoiceCatalog,
     voice_capture: VoiceCaptureState,
     audio_sink: Option<Arc<DesktopAudioSink>>,
+    /// When the voices file was last checked for changes.
+    last_voice_check: Option<Instant>,
     /// wgpu state from eframe. `None` when the renderer is not wgpu; the UI then paints frosted fallbacks.
     render_state: Option<eframe::egui_wgpu::RenderState>,
     glass: Option<Glass>,
@@ -104,6 +106,7 @@ impl DesktopApp {
             voices: VoiceCatalog::default(),
             voice_capture: VoiceCaptureState::new(&crate::paths::default_data_dir()),
             audio_sink: None,
+            last_voice_check: None,
             render_state: None,
             glass: None,
             glass_key: None,
@@ -162,6 +165,22 @@ impl DesktopApp {
     /// Configures the directory where voice capture caches clips and saves cloned WAVs.
     pub fn set_voice_data_dir(&mut self, data_dir: &std::path::Path) {
         self.voice_capture.set_data_dir(data_dir);
+    }
+
+    /// Picks up voice clones added while the app runs (checked about once a second).
+    fn refresh_voices(&mut self) {
+        let due = self
+            .last_voice_check
+            .is_none_or(|t| t.elapsed() >= Duration::from_secs(1));
+        if !due {
+            return;
+        }
+        self.last_voice_check = Some(Instant::now());
+        if self.voices.reload_if_changed() {
+            if let Some(sink) = &self.audio_sink {
+                sink.seed_clones(&self.voices);
+            }
+        }
     }
 
     /// Accesses the voice catalog (built-in narrators + user clones).
@@ -376,6 +395,7 @@ impl DesktopApp {
         self.frame += 1;
         ui_registry::begin_frame();
         self.sync_glass();
+        self.refresh_voices();
         let settings = self.runtime.state().settings.clone();
         theme::apply(&ctx, &settings);
         self.persist_window(&ctx);
