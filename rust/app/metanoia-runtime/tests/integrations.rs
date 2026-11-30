@@ -197,3 +197,28 @@ fn backup_into_an_unwritable_place_reports_an_error() {
     assert!(rt.state().backup_error.is_some());
     assert_eq!(rt.state().settings.last_backup_millis, 0);
 }
+
+#[test]
+fn narrator_choice_survives_a_restart() {
+    // Founder ask (2026-11-30): narrator selections should persist across restarts.
+    let f = fixture();
+    {
+        let mut rt = Runtime::new(f.paths.clone()).unwrap();
+        patch(
+            &mut rt,
+            SettingsPatch {
+                selected_voice: Some("tommy".into()),
+                speech_speed: Some(1.2),
+                ..Default::default()
+            },
+        );
+    }
+    let rt = Runtime::new(f.paths.clone()).unwrap();
+    let state = rt.state();
+    assert_eq!(state.settings.selected_voice, "tommy");
+    assert_eq!(
+        state.tts.voice, "tommy",
+        "narration must use the saved voice, not the default"
+    );
+    assert!((state.settings.speech_speed - 1.2).abs() < 1e-6);
+}
