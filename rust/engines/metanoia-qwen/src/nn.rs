@@ -192,6 +192,7 @@ impl Q8Matrix {
                 vec_dot_q8_0_unpacked(&scales[base..base + nb], &qs[base..base + nb], x0)
             };
             let fill = |r0: usize, y_chunk: &mut [f32]| {
+                #[cfg_attr(not(target_arch = "aarch64"), allow(unused_mut))]
                 let mut ri = 0;
                 #[cfg(target_arch = "aarch64")]
                 if neon_dotprod::available() {
