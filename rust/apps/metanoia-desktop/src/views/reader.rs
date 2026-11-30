@@ -1011,6 +1011,19 @@ fn focused_row(ui: &mut Ui, pass: &mut Pass<'_>, verse: &Verse) -> Rect {
                 ui.close();
             }
         };
+        item(
+            ui,
+            "Play this verse",
+            "Play this verse",
+            VerseCommand::PlayVerse,
+        );
+        item(
+            ui,
+            "Play from here",
+            "Play from here",
+            VerseCommand::PlayFrom,
+        );
+        ui.separator();
         item(ui, "Copy", "Copy verse with reference", VerseCommand::Copy);
         item(
             ui,
@@ -1055,6 +1068,10 @@ enum VerseCommand {
     Copy,
     /// Just this verse's text, no reference.
     CopyTextOnly,
+    /// Narrate only this verse.
+    PlayVerse,
+    /// Narrate from this verse to the end of the chapter.
+    PlayFrom,
     Study,
 }
 
@@ -1092,6 +1109,8 @@ fn run_verse_command(
             actions.push(Action::CopyVerse);
         }
         VerseCommand::CopyTextOnly => ui.ctx().copy_text(verse.text.clone()),
+        VerseCommand::PlayVerse => actions.push(Action::TtsSpeakVerse { number: n }),
+        VerseCommand::PlayFrom => actions.push(Action::TtsPlayFrom { verse: n }),
         VerseCommand::Study => {
             if !state.inspector_open {
                 actions.push(Action::ToggleInspector);

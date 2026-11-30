@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -338,7 +338,9 @@ impl Default for WorkerConfig {
             voices_json: None,
             base_dir: None,
             model_dir: std::env::var_os("METANOIA_MODEL_DIR").map(PathBuf::from),
-            use_metal: cfg!(target_os = "macos"),
+            // CPU by default: Metal measured slower for this token-by-token decode (RTF 9.6 vs
+            // 6.5 on CPU, 2026-11-29), and release workers are built without the feature.
+            use_metal: false,
             headless_audio: false,
         }
     }
@@ -523,6 +525,18 @@ fn fill_samples<T: Copy>(
         let sample = guard.pop_front().map(&convert).unwrap_or(silence);
         frame.fill(sample);
     }
+}
+
+/// Whether held narration audio can start playing without the speaker running dry: only when
+/// synthesis is clearly faster than real time (audio seconds produced per wall second >= 1.2)
+/// and a small cushion is buffered. Otherwise the caller holds the whole verse until it's done.
+pub fn should_start_playback(buffered_secs: f32, elapsed_secs: f32) -> bool {
+    const CUSHION_SECS: f32 = 0.4;
+    const MIN_SPEED: f32 = 1.2;
+    if buffered_secs < CUSHION_SECS {
+        return false;
+    }
+    buffered_secs / elapsed_secs.max(1e-3) >= MIN_SPEED
 }
 
 /// Desktop `AudioSink` backed by the resident `metanoia-tts` worker binary and `cpal`.
@@ -828,6 +842,13 @@ impl AudioSink for DesktopAudioSink {
             }
 
             let mut cancel_sent = false;
+            // Jitter buffer: hold chunks until playback can run without gaps (see
+            // `should_start_playback`). Pushing each chunk on arrival starved the speaker while
+            // synthesis was slower than real time ("glitchy even doing 'hi there'", 2026-11-29).
+            let started_at = Instant::now();
+            let mut held: Vec<f32> = Vec::new();
+            let mut held_rate = 24_000u32;
+            let mut streaming = false;
             loop {
                 if !cancel_sent && self.generation.load(Ordering::SeqCst) != gen {
                     let _ =
@@ -851,12 +872,28 @@ impl AudioSink for DesktopAudioSink {
                         let rate = ev["sample_rate"].as_u64().unwrap_or(24_000) as u32;
                         if let Some(b64) = ev["pcm_b64"].as_str() {
                             match pcm16_le_b64_to_f32(b64) {
-                                Ok(samples) => self.push_audio(&samples, rate),
+                                Ok(samples) if streaming => self.push_audio(&samples, rate),
+                                Ok(samples) => {
+                                    held.extend_from_slice(&samples);
+                                    held_rate = rate;
+                                    let buffered = held.len() as f32 / rate.max(1) as f32;
+                                    let elapsed = started_at.elapsed().as_secs_f32();
+                                    if should_start_playback(buffered, elapsed) {
+                                        self.push_audio(&held, rate);
+                                        held.clear();
+                                        streaming = true;
+                                    }
+                                }
                                 Err(err) => self.set_error(err),
                             }
                         }
                     }
-                    "done" => break,
+                    "done" => {
+                        if !held.is_empty() && self.generation.load(Ordering::SeqCst) == gen {
+                            self.push_audio(&held, held_rate);
+                        }
+                        break;
+                    }
                     "error" => {
                         let msg = ev["message"]
                             .as_str()
@@ -966,6 +1003,26 @@ mod tests {
         assert_eq!(out.len(), 480);
         assert!((out[0] - 0.0).abs() < 1e-5);
         assert!((out[240] - 0.5).abs() < 1e-2);
+    }
+
+    #[test]
+    fn playback_streams_only_when_synthesis_outpaces_real_time() {
+        // 7x slower than real time (today's CPU path): never stream, hold the verse.
+        assert!(!should_start_playback(0.5, 3.5));
+        assert!(!should_start_playback(2.0, 14.0));
+        // Faster than real time with a cushion: start right away.
+        assert!(should_start_playback(0.5, 0.2));
+        // Too little audio buffered, however fast: wait.
+        assert!(!should_start_playback(0.1, 0.01));
+        // Just barely real time is not enough margin.
+        assert!(!should_start_playback(1.0, 1.0));
+    }
+
+    #[test]
+    fn worker_defaults_to_cpu_not_metal() {
+        // Regression: the app passed --metal to a worker built without Metal, which then
+        // refused to start ("TTS worker closed stdout unexpectedly", 2026.11.29).
+        assert!(!WorkerConfig::default().use_metal);
     }
 
     #[test]

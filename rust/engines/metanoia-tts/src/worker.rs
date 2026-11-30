@@ -174,7 +174,9 @@ fn run_synth<E: Engine, W: Write>(
     }
     Ok(json!({"event":"done","id":s.id,"ok":true,"output":s.output,
         "sample_rate":OUTPUT_SAMPLE_RATE,"samples":stats.samples,"chunks":stats.chunks,
-        "cancelled":cancelled || stats.cancelled}))
+        "cancelled":cancelled || stats.cancelled,
+        "timings_ms": stats.timings_ms.iter().map(|(k, v)| (k.clone(), json!((v * 10.0).round() / 10.0))).collect::<serde_json::Map<_, _>>(),
+        "stops": stats.stops}))
 }
 
 /// Serves requests until `shutdown` or end of input. One engine, resident for the whole loop.

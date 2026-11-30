@@ -171,3 +171,47 @@ fn rerender_test_voice_and_voice_lab_synthesize() {
         "In the beginning was the Word."
     );
 }
+
+#[test]
+fn reader_right_click_plays_one_verse_or_from_here() {
+    let data = tempfile::tempdir().unwrap();
+    let calls: Recorded = Arc::default();
+    let mut h = build_harness(data.path(), calls.clone());
+    h.state_mut().dispatch(Action::Navigate {
+        passage: Passage::new("eng-web", "John", 3, None),
+    });
+    for _ in 0..200 {
+        h.state_mut().wait_idle(Duration::from_millis(25));
+        h.run_steps(1);
+        if matches!(h.state().state().chapter, Job::Ready(_)) {
+            break;
+        }
+    }
+
+    // Founder ask (2026-11-29): the verse menu should play a single verse.
+    h.get_by_label("Verse 2").click_secondary();
+    h.run();
+    h.get_by_label("Play this verse").click();
+    wait_for_calls(&mut h, &calls, 1);
+    let numbers: Vec<u16> = calls.lock().unwrap()[0]
+        .0
+        .iter()
+        .map(|v| v.number)
+        .collect();
+    assert_eq!(numbers, vec![2]);
+
+    h.get_by_label("Verse 3").click_secondary();
+    h.run();
+    h.get_by_label("Play from here").click();
+    wait_for_calls(&mut h, &calls, 2);
+    let numbers: Vec<u16> = calls.lock().unwrap()[1]
+        .0
+        .iter()
+        .map(|v| v.number)
+        .collect();
+    assert_eq!(numbers.first(), Some(&3));
+    assert!(
+        numbers.len() > 1,
+        "plays on to the end of the chapter: {numbers:?}"
+    );
+}
