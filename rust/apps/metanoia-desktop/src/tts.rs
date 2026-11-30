@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use base64::Engine as _;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -377,6 +377,10 @@ struct AudioOutput {
     device_name: String,
     /// Last CoreAudio/cpal stream error. A failed stream is reopened on the next Play.
     stream_error: Arc<Mutex<Option<String>>>,
+    /// Samples (device rate) the device has actually played, and samples queued so far.
+    /// Verse highlights follow `played`, so they stay in sync while later verses synthesize.
+    played: Arc<AtomicU64>,
+    queued: Arc<AtomicU64>,
 }
 
 /// Silence pushed ahead of narration so the output device (Bluetooth routes in particular)
@@ -401,16 +405,20 @@ impl AudioOutput {
                 buffer,
                 device_name: String::new(),
                 stream_error,
+                played: Arc::new(AtomicU64::new(0)),
+                queued: Arc::new(AtomicU64::new(0)),
             };
         }
         let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<Option<u32>>(1);
         let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
         let buf = buffer.clone();
         let errs = stream_error.clone();
+        let played = Arc::new(AtomicU64::new(0));
+        let played_cb = played.clone();
         let spawned = std::thread::Builder::new()
             .name("metanoia-audio-out".into())
             .spawn(move || {
-                let opened = Self::try_open_cpal(buf, paused, errs);
+                let opened = Self::try_open_cpal(buf, paused, errs, played_cb);
                 match opened {
                     Some((stream, rate)) => {
                         let _ = ready_tx.send(Some(rate));
@@ -430,6 +438,8 @@ impl AudioOutput {
                     buffer,
                     device_name: default_output_name().unwrap_or_default(),
                     stream_error,
+                    played,
+                    queued: Arc::new(AtomicU64::new(0)),
                 };
                 out.push(&vec![0.0; (LEAD_IN_SECS * 24_000.0) as usize], 24_000);
                 return out;
@@ -444,7 +454,22 @@ impl AudioOutput {
             buffer,
             device_name: String::new(),
             stream_error,
+            played,
+            queued: Arc::new(AtomicU64::new(0)),
         }
+    }
+
+    /// Playback position in device samples. Headless (no device draining): everything queued
+    /// counts as played, so callers never wait on a device that isn't there.
+    fn position(&self) -> u64 {
+        if self._shutdown.is_none() {
+            return self.queued.load(Ordering::SeqCst);
+        }
+        self.played.load(Ordering::SeqCst)
+    }
+
+    fn queued(&self) -> u64 {
+        self.queued.load(Ordering::SeqCst)
     }
 
     /// True when this stream should be replaced: it errored, or the default output route changed.
@@ -468,6 +493,7 @@ impl AudioOutput {
         buffer: Arc<Mutex<VecDeque<f32>>>,
         paused: Arc<AtomicBool>,
         errors: Arc<Mutex<Option<String>>>,
+        played: Arc<AtomicU64>,
     ) -> Option<(cpal::Stream, u32)> {
         let host = cpal::default_host();
         let device = host.default_output_device()?;
@@ -486,11 +512,12 @@ impl AudioOutput {
             cpal::SampleFormat::F32 => {
                 let buf = buffer.clone();
                 let p = paused.clone();
+                let pl = played.clone();
                 device
                     .build_output_stream(
                         &stream_config,
                         move |data: &mut [f32], _| {
-                            fill_samples(&buf, &p, channels, data, |s| s);
+                            fill_samples(&buf, &p, &pl, channels, data, |s| s);
                         },
                         err_fn,
                         None,
@@ -500,11 +527,12 @@ impl AudioOutput {
             cpal::SampleFormat::I16 => {
                 let buf = buffer.clone();
                 let p = paused.clone();
+                let pl = played.clone();
                 device
                     .build_output_stream(
                         &stream_config,
                         move |data: &mut [i16], _| {
-                            fill_samples(&buf, &p, channels, data, |s| {
+                            fill_samples(&buf, &p, &pl, channels, data, |s| {
                                 (s.clamp(-1.0, 1.0) * 32767.0).round() as i16
                             });
                         },
@@ -516,11 +544,12 @@ impl AudioOutput {
             cpal::SampleFormat::U16 => {
                 let buf = buffer.clone();
                 let p = paused.clone();
+                let pl = played.clone();
                 device
                     .build_output_stream(
                         &stream_config,
                         move |data: &mut [u16], _| {
-                            fill_samples(&buf, &p, channels, data, |s| {
+                            fill_samples(&buf, &p, &pl, channels, data, |s| {
                                 ((s.clamp(-1.0, 1.0) * 0.5 + 0.5) * 65535.0).round() as u16
                             });
                         },
@@ -535,34 +564,36 @@ impl AudioOutput {
         Some((stream, sample_rate))
     }
 
-    fn push(&self, samples: &[f32], src_rate: u32) {
+    /// Queues `samples`; returns the playback position (device samples) where they start.
+    fn push(&self, samples: &[f32], src_rate: u32) -> u64 {
+        let converted = resample_linear(samples, src_rate, self.sample_rate);
+        let start = self
+            .queued
+            .fetch_add(converted.len() as u64, Ordering::SeqCst);
         if self._shutdown.is_none() {
             // Headless mode: no device is draining the buffer, so discard after decoding.
-            return;
+            return start;
         }
-        let converted = resample_linear(samples, src_rate, self.sample_rate);
         if let Ok(mut buf) = self.buffer.lock() {
             buf.extend(converted);
         }
+        start
     }
 
     fn clear(&self) {
         if let Ok(mut buf) = self.buffer.lock() {
             buf.clear();
+            // Dropped samples never play: move the queue end back to the play head.
+            self.queued
+                .store(self.played.load(Ordering::SeqCst), Ordering::SeqCst);
         }
-    }
-
-    fn is_empty(&self) -> bool {
-        if self._shutdown.is_none() {
-            return true;
-        }
-        self.buffer.lock().map(|b| b.is_empty()).unwrap_or(true)
     }
 }
 
 fn fill_samples<T: Copy>(
     buffer: &Mutex<VecDeque<f32>>,
     paused: &AtomicBool,
+    played: &AtomicU64,
     channels: usize,
     out: &mut [T],
     convert: impl Fn(f32) -> T,
@@ -579,23 +610,41 @@ fn fill_samples<T: Copy>(
             return;
         }
     };
+    let mut popped = 0u64;
     for frame in out.chunks_mut(channels) {
-        let sample = guard.pop_front().map(&convert).unwrap_or(silence);
+        let sample = match guard.pop_front() {
+            Some(s) => {
+                popped += 1;
+                convert(s)
+            }
+            None => silence,
+        };
         frame.fill(sample);
     }
+    played.fetch_add(popped, Ordering::SeqCst);
 }
 
-/// Whether held narration audio can start playing without the speaker running dry: only when
-/// synthesis is clearly faster than real time (audio seconds produced per wall second >= 1.2)
-/// and a small cushion is buffered. Otherwise the caller holds the whole verse until it's done.
-pub fn should_start_playback(buffered_secs: f32, elapsed_secs: f32) -> bool {
-    const CUSHION_SECS: f32 = 0.4;
-    const MIN_SPEED: f32 = 1.2;
-    if buffered_secs < CUSHION_SECS {
-        return false;
-    }
-    buffered_secs / elapsed_secs.max(1e-3) >= MIN_SPEED
+/// Trims a verse's leading and trailing silence to fixed, natural margins (`lead` / `tail`
+/// seconds), so consecutive verses flow with an even pause instead of the model's variable
+/// dead air. Audio below `threshold` amplitude counts as silence; all-silent input is kept.
+pub fn trim_silence(samples: &[f32], rate: u32, lead: f32, tail: f32, threshold: f32) -> &[f32] {
+    let loud = |x: &f32| x.abs() > threshold;
+    let (Some(first), Some(last)) = (
+        samples.iter().position(loud),
+        samples.iter().rposition(loud),
+    ) else {
+        return samples;
+    };
+    let lead_n = (lead * rate as f32) as usize;
+    let tail_n = (tail * rate as f32) as usize;
+    let start = first.saturating_sub(lead_n);
+    let end = (last + 1 + tail_n).min(samples.len());
+    &samples[start..end]
 }
+
+/// How much synthesized audio may sit queued ahead of the play head. Bounded so Stop and
+/// Pause stay instant and a long chapter doesn't synthesize far ahead of the listener.
+const MAX_LOOKAHEAD_SECS: f32 = 20.0;
 
 /// Desktop `AudioSink` backed by the resident `metanoia-tts` worker binary and `cpal`.
 pub struct DesktopAudioSink {
@@ -821,10 +870,39 @@ impl DesktopAudioSink {
         }
     }
 
-    fn push_audio(&self, samples: &[f32], sample_rate: u32) {
-        if let Ok(guard) = self.audio.lock() {
-            if let Some(audio) = guard.as_ref() {
-                audio.push(samples, pitch_rate(sample_rate, self.pitch()));
+    /// Queues audio; returns where it starts in the playback timeline.
+    fn push_audio(&self, samples: &[f32], sample_rate: u32) -> Option<u64> {
+        let guard = self.audio.lock().ok()?;
+        let audio = guard.as_ref()?;
+        Some(audio.push(samples, pitch_rate(sample_rate, self.pitch())))
+    }
+
+    /// Seconds of audio queued but not yet played.
+    fn lookahead_secs(&self) -> f32 {
+        self.audio
+            .lock()
+            .ok()
+            .and_then(|g| {
+                g.as_ref().map(|a| {
+                    a.queued().saturating_sub(a.position()) as f32 / a.sample_rate.max(1) as f32
+                })
+            })
+            .unwrap_or(0.0)
+    }
+
+    /// Emits `TtsVerseStarted` for every queued verse whose audio the device has reached.
+    fn emit_due(&self, marks: &mut VecDeque<(u16, u64)>, emit: &Emitter) {
+        let pos = self
+            .audio
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(AudioOutput::position));
+        let Some(pos) = pos else {
+            return;
+        };
+        while marks.front().is_some_and(|&(_, start)| pos >= start) {
+            if let Some((number, _)) = marks.pop_front() {
+                emit(Action::TtsVerseStarted { number });
             }
         }
     }
@@ -834,25 +912,6 @@ impl DesktopAudioSink {
             if let Some(audio) = guard.as_ref() {
                 audio.clear();
             }
-        }
-    }
-
-    fn wait_audio_drain(&self, gen: u64) {
-        loop {
-            if self.generation.load(Ordering::SeqCst) != gen {
-                self.clear_audio();
-                return;
-            }
-            let empty = self
-                .audio
-                .lock()
-                .ok()
-                .and_then(|g| g.as_ref().map(AudioOutput::is_empty))
-                .unwrap_or(true);
-            if empty {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(15));
         }
     }
 
@@ -892,13 +951,21 @@ impl AudioSink for DesktopAudioSink {
             }
         };
 
+        // Pipeline: verse N+1 synthesizes while verse N plays, so a chapter reads without a
+        // synthesis pause at every verse boundary (founder: "it pauses in between each verse").
+        // Each verse's start position is remembered; its highlight fires when playback gets there.
+        let mut marks: VecDeque<(u16, u64)> = VecDeque::new();
         for verse in &verses {
             if !self.wait_while_paused(gen) {
                 return;
             }
-            emit(Action::TtsVerseStarted {
-                number: verse.number,
-            });
+            // Bound the lookahead so Stop/Pause stay instant.
+            while self.generation.load(Ordering::SeqCst) == gen
+                && self.lookahead_secs() > MAX_LOOKAHEAD_SECS
+            {
+                self.emit_due(&mut marks, &emit);
+                std::thread::sleep(Duration::from_millis(20));
+            }
             let req_id = format!("g{gen}-v{}", verse.number);
             if let Ok(mut active) = self.active_request.lock() {
                 *active = Some(req_id.clone());
@@ -918,13 +985,10 @@ impl AudioSink for DesktopAudioSink {
             }
 
             let mut cancel_sent = false;
-            // Jitter buffer: hold chunks until playback can run without gaps (see
-            // `should_start_playback`). Pushing each chunk on arrival starved the speaker while
-            // synthesis was slower than real time ("glitchy even doing 'hi there'", 2026-11-29).
-            let started_at = Instant::now();
+            // Whole verses are queued (then silence-trimmed): pushing chunks as they arrived
+            // starved the speaker while synthesis ran slower than real time ("glitchy").
             let mut held: Vec<f32> = Vec::new();
             let mut held_rate = 24_000u32;
-            let mut streaming = false;
             loop {
                 if !cancel_sent && self.generation.load(Ordering::SeqCst) != gen {
                     let _ =
@@ -940,33 +1004,28 @@ impl AudioSink for DesktopAudioSink {
                         return;
                     }
                 };
+                // Keep highlights moving while the next verse synthesizes.
+                self.emit_due(&mut marks, &emit);
                 match ev["event"].as_str().unwrap_or_default() {
                     "chunk" => {
                         if self.generation.load(Ordering::SeqCst) != gen {
                             continue;
                         }
-                        let rate = ev["sample_rate"].as_u64().unwrap_or(24_000) as u32;
+                        held_rate = ev["sample_rate"].as_u64().unwrap_or(24_000) as u32;
                         if let Some(b64) = ev["pcm_b64"].as_str() {
                             match pcm16_le_b64_to_f32(b64) {
-                                Ok(samples) if streaming => self.push_audio(&samples, rate),
-                                Ok(samples) => {
-                                    held.extend_from_slice(&samples);
-                                    held_rate = rate;
-                                    let buffered = held.len() as f32 / rate.max(1) as f32;
-                                    let elapsed = started_at.elapsed().as_secs_f32();
-                                    if should_start_playback(buffered, elapsed) {
-                                        self.push_audio(&held, rate);
-                                        held.clear();
-                                        streaming = true;
-                                    }
-                                }
+                                Ok(samples) => held.extend_from_slice(&samples),
                                 Err(err) => self.set_error(err),
                             }
                         }
                     }
                     "done" => {
                         if !held.is_empty() && self.generation.load(Ordering::SeqCst) == gen {
-                            self.push_audio(&held, held_rate);
+                            let trimmed = trim_silence(&held, held_rate, 0.04, 0.22, 0.01);
+                            if let Some(start) = self.push_audio(trimmed, held_rate) {
+                                marks.push_back((verse.number, start));
+                                self.emit_due(&mut marks, &emit);
+                            }
                         }
                         break;
                     }
@@ -989,7 +1048,18 @@ impl AudioSink for DesktopAudioSink {
             if self.generation.load(Ordering::SeqCst) != gen {
                 return;
             }
-            self.wait_audio_drain(gen);
+        }
+
+        // Let the queue play out, still advancing highlights.
+        loop {
+            if self.generation.load(Ordering::SeqCst) != gen {
+                return;
+            }
+            self.emit_due(&mut marks, &emit);
+            if marks.is_empty() && self.lookahead_secs() <= 0.0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(15));
         }
 
         if self.generation.load(Ordering::SeqCst) == gen {
@@ -1083,16 +1153,21 @@ mod tests {
     }
 
     #[test]
-    fn playback_streams_only_when_synthesis_outpaces_real_time() {
-        // 7x slower than real time (today's CPU path): never stream, hold the verse.
-        assert!(!should_start_playback(0.5, 3.5));
-        assert!(!should_start_playback(2.0, 14.0));
-        // Faster than real time with a cushion: start right away.
-        assert!(should_start_playback(0.5, 0.2));
-        // Too little audio buffered, however fast: wait.
-        assert!(!should_start_playback(0.1, 0.01));
-        // Just barely real time is not enough margin.
-        assert!(!should_start_playback(1.0, 1.0));
+    fn trim_silence_keeps_even_margins_around_speech() {
+        let rate = 1000;
+        let mut v = vec![0.0f32; 500];
+        v.extend(vec![0.5f32; 100]);
+        v.extend(vec![0.0f32; 900]);
+        let t = trim_silence(&v, rate, 0.04, 0.22, 0.01);
+        // 40 ms lead + 100 speech + 220 ms tail.
+        assert_eq!(t.len(), 40 + 100 + 220);
+        assert!(t[40] > 0.4 && t[39] == 0.0);
+        // All-silent audio is left alone.
+        let quiet = vec![0.0f32; 50];
+        assert_eq!(trim_silence(&quiet, rate, 0.04, 0.22, 0.01).len(), 50);
+        // Margins never run past the ends.
+        let edge = vec![0.5f32; 10];
+        assert_eq!(trim_silence(&edge, rate, 0.04, 0.22, 0.01).len(), 10);
     }
 
     #[test]
