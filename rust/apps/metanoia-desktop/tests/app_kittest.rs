@@ -423,3 +423,52 @@ fn voice_tab_picks_narrator_and_controls_play_pause_stop() {
     assert_eq!(harness.state().state().tts.status, TtsStatus::Idle);
     assert_eq!(harness.state().state().tts.current_verse, None);
 }
+
+/// Clipboard text egui was asked to copy in the last frame, if any.
+fn copied_text(harness: &Harness<'_, DesktopApp>) -> Option<String> {
+    harness
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .find_map(|c| match c {
+            egui::OutputCommand::CopyText(t) => Some(t.clone()),
+            _ => None,
+        })
+}
+
+/// Runs frames until something is copied (or gives up).
+fn wait_for_copy(harness: &mut Harness<'_, DesktopApp>) -> Option<String> {
+    for _ in 0..100 {
+        harness.state_mut().wait_idle(Duration::from_millis(20));
+        harness.run_steps(1);
+        if let Some(text) = copied_text(harness) {
+            return Some(text);
+        }
+    }
+    None
+}
+
+#[test]
+fn right_click_verse_menu_copies_with_reference_and_text_only() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let mut harness = harness_for(data_dir.path());
+    harness.state_mut().dispatch(Action::Navigate {
+        passage: Passage::new("greek-bible", "John", 1, None),
+    });
+    settle(&mut harness, "John", 1);
+
+    // Founder report (2026-11-29): right-clicking a verse did nothing, so there was no way to copy.
+    harness.get_by_label("Verse 1").click_secondary();
+    harness.run();
+    harness.get_by_label("Copy verse with reference").click();
+    let copied = wait_for_copy(&mut harness).expect("Copy put text on the clipboard");
+    assert!(copied.starts_with("John 1:1 "), "{copied}");
+    assert!(copied.contains("λόγος"), "{copied}");
+
+    harness.get_by_label("Verse 1").click_secondary();
+    harness.run();
+    harness.get_by_label("Copy verse text only").click();
+    let copied = wait_for_copy(&mut harness).expect("Copy text only put text on the clipboard");
+    assert!(copied.starts_with("Ἐν ἀρχῇ"), "{copied}");
+}

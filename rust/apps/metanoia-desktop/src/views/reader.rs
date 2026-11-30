@@ -991,37 +991,114 @@ fn focused_row(ui: &mut Ui, pass: &mut Pass<'_>, verse: &Verse) -> Rect {
     if r.row.clicked() {
         actions.push(Action::SelectVerse { number: n });
     }
-    if r.highlight.clicked() {
-        select_only(state, n, actions);
-        let color = if user_highlight.is_some() {
-            None
-        } else {
-            Some("gold".to_string())
+    let hover_command = [
+        (r.highlight.clicked(), VerseCommand::Highlight),
+        (r.note.clicked(), VerseCommand::Note),
+        (r.bookmark.clicked(), VerseCommand::Bookmark),
+        (r.copy.clicked(), VerseCommand::Copy),
+        (r.study.clicked(), VerseCommand::Study),
+    ]
+    .into_iter()
+    .find_map(|(clicked, cmd)| clicked.then_some(cmd));
+    // Right-click menu: the same commands plus "Copy text only" (founder report 2026-11-29).
+    let mut menu_command = None;
+    r.row.context_menu(|ui| {
+        let mut item = |ui: &mut Ui, text: &str, label: &str, cmd: VerseCommand| {
+            let response = ui.button(text);
+            super::set_label(&response, Role::Button, label);
+            if response.clicked() {
+                menu_command = Some(cmd);
+                ui.close();
+            }
         };
-        actions.push(Action::HighlightVerse { color });
-    }
-    if r.note.clicked() {
-        select_only(state, n, actions);
-        if !state.inspector_open {
-            actions.push(Action::ToggleInspector);
-        }
-        ui.ctx().memory_mut(|m| m.request_focus(note_editor_id()));
-    }
-    if r.bookmark.clicked() {
-        select_only(state, n, actions);
-        actions.push(Action::ToggleBookmark);
-    }
-    if r.copy.clicked() {
-        select_only(state, n, actions);
-        actions.push(Action::CopyVerse);
-    }
-    if r.study.clicked() {
-        if !state.inspector_open {
-            actions.push(Action::ToggleInspector);
-        }
-        select_only(state, n, actions);
+        item(ui, "Copy", "Copy verse with reference", VerseCommand::Copy);
+        item(
+            ui,
+            "Copy text only",
+            "Copy verse text only",
+            VerseCommand::CopyTextOnly,
+        );
+        ui.separator();
+        let highlight = if user_highlight.is_some() {
+            "Remove highlight"
+        } else {
+            "Highlight"
+        };
+        item(
+            ui,
+            highlight,
+            "Highlight from menu",
+            VerseCommand::Highlight,
+        );
+        item(ui, "Add note", "Add note from menu", VerseCommand::Note);
+        let bookmark = if bookmarked {
+            "Remove bookmark"
+        } else {
+            "Bookmark"
+        };
+        item(ui, bookmark, "Bookmark from menu", VerseCommand::Bookmark);
+        item(ui, "Study", "Study from menu", VerseCommand::Study);
+    });
+    if let Some(cmd) = hover_command.or(menu_command) {
+        run_verse_command(ui, state, verse, user_highlight.is_some(), cmd, actions);
     }
     r.row.rect
+}
+
+/// What a verse's hover buttons and right-click menu can do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VerseCommand {
+    Highlight,
+    Note,
+    Bookmark,
+    /// Every selected verse with its reference (the verse itself if it isn't selected).
+    Copy,
+    /// Just this verse's text, no reference.
+    CopyTextOnly,
+    Study,
+}
+
+fn run_verse_command(
+    ui: &Ui,
+    state: &State,
+    verse: &Verse,
+    highlighted: bool,
+    cmd: VerseCommand,
+    actions: &mut Vec<Action>,
+) {
+    let n = verse.number;
+    match cmd {
+        VerseCommand::Highlight => {
+            select_only(state, n, actions);
+            let color = (!highlighted).then(|| "gold".to_string());
+            actions.push(Action::HighlightVerse { color });
+        }
+        VerseCommand::Note => {
+            select_only(state, n, actions);
+            if !state.inspector_open {
+                actions.push(Action::ToggleInspector);
+            }
+            ui.ctx().memory_mut(|m| m.request_focus(note_editor_id()));
+        }
+        VerseCommand::Bookmark => {
+            select_only(state, n, actions);
+            actions.push(Action::ToggleBookmark);
+        }
+        VerseCommand::Copy => {
+            // Keep a multi-verse selection that includes this verse; otherwise copy just this one.
+            if !state.selection.contains(&n) {
+                select_only(state, n, actions);
+            }
+            actions.push(Action::CopyVerse);
+        }
+        VerseCommand::CopyTextOnly => ui.ctx().copy_text(verse.text.clone()),
+        VerseCommand::Study => {
+            if !state.inspector_open {
+                actions.push(Action::ToggleInspector);
+            }
+            select_only(state, n, actions);
+        }
+    }
 }
 
 /// Whether the reader should scroll to verse `n` for narration: only the verse being spoken,

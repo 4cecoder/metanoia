@@ -3109,7 +3109,6 @@ dependencies = [
 name = "metanoia-desktop"
 version = "2026.11.29"
 dependencies = [
- "arboard",
  "base64 0.22.1",
  "cpal",
  "eframe",

@@ -433,10 +433,8 @@ impl DesktopApp {
             self.dispatch(action);
         }
         if let Some(text) = self.runtime.take_clipboard() {
-            if let Ok(mut clipboard) = arboard::Clipboard::new() {
-                // A failed clipboard write is not fatal; the verse text stays readable in the reader.
-                let _ = clipboard.set_text(text);
-            }
+            // Through egui, so eframe writes the OS clipboard and tests can observe it.
+            ctx.copy_text(text);
         }
 
         if let Some(glass) = self.glass.as_mut() {

@@ -30,7 +30,6 @@ serde_json = { workspace = true }
 base64 = "0.22"
 cpal = "0.15"
 image = { version = "0.25", default-features = false, features = ["png"] }
-arboard = "3"
 eframe = { version = "0.37.0", default-features = false, features = ["wgpu", "accesskit", "default_fonts", "wayland", "x11"] }
 egui = "0.37.0"
 
