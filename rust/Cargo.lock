@@ -3060,6 +3060,7 @@ name = "metanoia-asr"
 version = "2026.11.30"
 dependencies = [
  "candle-core",
+ "hound",
  "serde",
  "serde_json",
  "tempfile",
@@ -3141,6 +3142,7 @@ dependencies = [
  "egui_kittest",
  "image",
  "jiff",
+ "metanoia-asr",
  "metanoia-control",
  "metanoia-core",
  "metanoia-db",

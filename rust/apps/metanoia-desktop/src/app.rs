@@ -221,6 +221,11 @@ impl DesktopApp {
         &self.voices
     }
 
+    /// Mutable voice catalog (tests register clones directly).
+    pub fn voices_mut(&mut self) -> &mut VoiceCatalog {
+        &mut self.voices
+    }
+
     /// Mutable access to voice capture state (waveform clip editor, import/grab, mic).
     pub fn voice_capture_mut(&mut self) -> &mut VoiceCaptureState {
         &mut self.voice_capture

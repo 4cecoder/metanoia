@@ -6,6 +6,7 @@
 //! - Clean [`MediaError`] mapping with stable error codes and retryability flags
 
 pub mod clip;
+pub mod model_download;
 
 use std::path::{Path, PathBuf};
 
@@ -20,6 +21,9 @@ pub use mediagrab::download::HttpClient;
 pub use mediagrab::download::ReqwestHttpClient;
 pub use mediagrab::url::MediaKind;
 pub use mediagrab::GrabRequest;
+pub use model_download::{
+    ensure_model_file, is_present as model_is_present, model_path, ModelDownloadError, ModelFile,
+};
 
 use mediagrab::error::GrabError;
 use mediagrab::js_eval::{JsEvaluator, MiniJsEvaluator};

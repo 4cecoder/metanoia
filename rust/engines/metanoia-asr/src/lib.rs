@@ -11,7 +11,9 @@ pub mod decode;
 pub mod dtw;
 pub mod mel;
 pub mod model;
+pub mod tokenizer;
 pub mod vad;
+pub mod verify;
 
 use std::path::Path;
 
@@ -111,12 +113,17 @@ impl Default for TranscribeOptions {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Vocab {
     tokens: Vec<String>,
+    /// Pieces use the GPT-2 byte-level alphabet (Hugging Face Whisper tokenizers).
+    byte_level: bool,
 }
 
 impl Vocab {
     /// Builds a vocabulary from an explicit list of token strings indexed by token ID.
     pub fn from_tokens(tokens: Vec<String>) -> Self {
-        Self { tokens }
+        Self {
+            tokens,
+            byte_level: false,
+        }
     }
 
     /// Builds a deterministic readable vocabulary for synthetic tests (`vocab_size` entries).
@@ -155,7 +162,10 @@ impl Vocab {
                 tokens.push(format!(" w{i}"));
             }
         }
-        Self { tokens }
+        Self {
+            tokens,
+            byte_level: false,
+        }
     }
 
     /// Returns the string piece for `id`, or `""` if out of bounds.
@@ -166,20 +176,33 @@ impl Vocab {
     /// Decodes a sequence of non-special token IDs into trimmed text.
     pub fn decode_tokens(&self, ids: &[u32], special: &SpecialTokens) -> String {
         let mut out = String::new();
+        let mut bytes: Vec<u8> = Vec::new();
         for &id in ids {
-            if id == special.eot
-                || id == special.sot
-                || id == special.transcribe
-                || id == special.translate
-                || id == special.no_speech
-                || id == special.no_timestamps
-                || decode::is_timestamp_token(id, special)
-            {
+            if is_control_token(id, special) {
                 continue;
             }
-            out.push_str(self.piece(id));
+            if self.byte_level {
+                tokenizer::piece_bytes(self.piece(id), &mut bytes);
+            } else {
+                out.push_str(self.piece(id));
+            }
+        }
+        if self.byte_level {
+            out = String::from_utf8_lossy(&bytes).into_owned();
         }
         out.trim().to_string()
+    }
+
+    /// Builds a byte-level vocabulary from a Hugging Face `tokenizer.json` body.
+    pub fn from_tokenizer_json(json: &str, n_vocab: usize) -> Result<(Self, Vec<(String, u32)>)> {
+        let table = tokenizer::parse_tokenizer_json(json, n_vocab)?;
+        Ok((
+            Self {
+                tokens: table.tokens,
+                byte_level: true,
+            },
+            table.languages,
+        ))
     }
 
     /// Groups non-special token IDs into word spans `(word, relative_token_indices, mean_prob)`
@@ -190,16 +213,12 @@ impl Vocab {
         probs: &[f32],
         special: &SpecialTokens,
     ) -> Vec<(String, Vec<usize>, f32)> {
+        if self.byte_level {
+            return self.group_words_byte_level(ids, probs, special);
+        }
         let mut words: Vec<(String, Vec<usize>, Vec<f32>)> = Vec::new();
         for (idx, &id) in ids.iter().enumerate() {
-            if id == special.eot
-                || id == special.sot
-                || id == special.transcribe
-                || id == special.translate
-                || id == special.no_speech
-                || id == special.no_timestamps
-                || decode::is_timestamp_token(id, special)
-            {
+            if is_control_token(id, special) {
                 continue;
             }
             let piece = self.piece(id);
@@ -235,6 +254,61 @@ impl Vocab {
     }
 }
 
+impl Vocab {
+    fn group_words_byte_level(
+        &self,
+        ids: &[u32],
+        probs: &[f32],
+        special: &SpecialTokens,
+    ) -> Vec<(String, Vec<usize>, f32)> {
+        let mut words: Vec<(Vec<u8>, Vec<usize>, Vec<f32>)> = Vec::new();
+        for (idx, &id) in ids.iter().enumerate() {
+            if is_control_token(id, special) {
+                continue;
+            }
+            let piece = self.piece(id);
+            if piece.is_empty() {
+                continue;
+            }
+            let prob = probs.get(idx).copied().unwrap_or(1.0);
+            let starts_new = piece.starts_with('\u{0120}') || words.is_empty();
+            let mut bytes = Vec::new();
+            tokenizer::piece_bytes(piece, &mut bytes);
+            while bytes.first() == Some(&b' ') {
+                bytes.remove(0);
+            }
+            if bytes.is_empty() {
+                continue;
+            }
+            if starts_new {
+                words.push((bytes, vec![idx], vec![prob]));
+            } else if let Some(last) = words.last_mut() {
+                last.0.extend_from_slice(&bytes);
+                last.1.push(idx);
+                last.2.push(prob);
+            }
+        }
+        words
+            .into_iter()
+            .map(|(w, idxs, ps)| {
+                let mean_p = ps.iter().sum::<f32>() / ps.len().max(1) as f32;
+                (String::from_utf8_lossy(&w).into_owned(), idxs, mean_p)
+            })
+            .collect()
+    }
+}
+
+fn is_control_token(id: u32, special: &SpecialTokens) -> bool {
+    id == special.eot
+        || id == special.sot
+        || id == special.transcribe
+        || id == special.translate
+        || id == special.no_speech
+        || id == special.no_timestamps
+        || id > special.eot && id < special.timestamp_begin && special.vocab_size >= 51_865
+        || decode::is_timestamp_token(id, special)
+}
+
 /// Engine-agnostic Automatic Speech Recognition trait.
 pub trait AsrEngine: Send + Sync {
     /// Transcribes 16 kHz mono f32 audio into a [`Transcript`].
@@ -256,6 +330,8 @@ pub struct WhisperAsr {
     pub mel: MelExtractor,
     pub vocab: Vocab,
     pub special: SpecialTokens,
+    /// Language code -> token id (empty for English-only or synthetic models).
+    pub languages: Vec<(String, u32)>,
 }
 
 impl WhisperAsr {
@@ -282,7 +358,68 @@ impl WhisperAsr {
             mel,
             vocab,
             special,
+            languages: Vec::new(),
         })
+    }
+
+    /// Loads a Hugging Face-layout quantized GGUF (candle's `model-tiny-q80.gguf`) plus its
+    /// `tokenizer.json`, enabling multilingual language selection and byte-level detokenizing.
+    pub fn from_gguf_with_tokenizer(
+        gguf: impl AsRef<Path>,
+        tokenizer_json: impl AsRef<Path>,
+        device: &Device,
+    ) -> Result<Self> {
+        let mut asr = Self::from_gguf(gguf, device)?;
+        let json = std::fs::read_to_string(tokenizer_json)?;
+        let (vocab, languages) = Vocab::from_tokenizer_json(&json, asr.model.config.n_vocab)?;
+        asr.vocab = vocab;
+        asr.languages = languages;
+        Ok(asr)
+    }
+
+    /// [`Self::from_gguf_with_tokenizer`] on the CPU device.
+    pub fn from_gguf_with_tokenizer_cpu(
+        gguf: impl AsRef<Path>,
+        tokenizer_json: impl AsRef<Path>,
+    ) -> Result<Self> {
+        Self::from_gguf_with_tokenizer(gguf, tokenizer_json, &Device::Cpu)
+    }
+
+    /// Prompt tokens for a chunk: `[sot, <lang>, transcribe]` on multilingual models
+    /// (language auto-detected from the encoder output when `language` is `None`).
+    fn prompt_for(
+        &self,
+        encoder_out: &Tensor,
+        language: Option<&str>,
+        with_timestamps: bool,
+    ) -> Result<Vec<u32>> {
+        let mut prompt = vec![self.special.sot];
+        if !self.languages.is_empty() {
+            let lang = match language.and_then(|l| self.languages.iter().find(|(c, _)| c == l)) {
+                Some((_, id)) => *id,
+                None => self.detect_language(encoder_out)?,
+            };
+            prompt.push(lang);
+        }
+        prompt.push(self.special.transcribe);
+        if !with_timestamps {
+            prompt.push(self.special.no_timestamps);
+        }
+        Ok(prompt)
+    }
+
+    /// Picks the most likely language token with one decoder step over `[sot]`.
+    fn detect_language(&self, encoder_out: &Tensor) -> Result<u32> {
+        let mut kv = self.model.new_kv_cache();
+        let tok = Tensor::from_slice(&[self.special.sot], (1, 1), &self.model.device)?;
+        let out = self.model.decode(&tok, encoder_out, &mut kv, false)?;
+        let logits = out.logits.i((0, 0))?.to_vec1::<f32>()?;
+        self.languages
+            .iter()
+            .filter_map(|(_, id)| logits.get(*id as usize).map(|l| (*id, *l)))
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(id, _)| id)
+            .ok_or_else(|| Error::Decode("no language tokens".into()))
     }
 
     /// Builds a deterministic synthetic [`WhisperAsr`] engine for offline tests.
@@ -300,6 +437,7 @@ impl WhisperAsr {
             mel,
             vocab,
             special,
+            languages: Vec::new(),
         })
     }
 
@@ -344,16 +482,26 @@ impl WhisperAsr {
             &chunk.samples[..]
         };
 
-        let mel_spec = self.mel.extract(audio_slice)?;
+        // Real Whisper models are trained on 30 s windows: pad with silence to the full window.
+        let full_window = self.model.config.n_audio_ctx == WHISPER_N_FRAMES / 2;
+        let mel_spec = if full_window {
+            self.mel.extract_chunk_30s(audio_slice)?
+        } else {
+            self.mel.extract(audio_slice)?
+        };
         let mel_tensor = mel_spec.to_tensor(&self.model.device)?;
         let encoder_out = self.model.encode(&mel_tensor)?;
-        let enc_frames = encoder_out.dim(1)?;
+        let enc_total = encoder_out.dim(1)?;
+        // Encoder frames that cover real audio (the rest is padding).
+        let enc_frames = (audio_slice.len() / self.mel.config.hop_length)
+            .div_ceil(2)
+            .clamp(1, enc_total);
 
-        let prompt = self
-            .special
-            .default_prompt(!opts.decode.suppression.suppress_timestamps);
-
-        let mut captured_attn_rows: Vec<Vec<f32>> = Vec::new();
+        let prompt = self.prompt_for(
+            &encoder_out,
+            opts.language.as_deref(),
+            !opts.decode.suppression.suppress_timestamps,
+        )?;
 
         let decoded = if opts.decode.beam_size <= 1 {
             // Fast path: incremental KV cache + per-step cross-attention capture.
@@ -363,18 +511,10 @@ impl WhisperAsr {
                 let new_tokens = &history[processed_len..];
                 let tok_tensor =
                     Tensor::from_slice(new_tokens, (1, new_tokens.len()), &self.model.device)?;
-                let out = self.model.decode(
-                    &tok_tensor,
-                    &encoder_out,
-                    &mut kv_cache,
-                    opts.word_timestamps,
-                )?;
+                let out = self
+                    .model
+                    .decode(&tok_tensor, &encoder_out, &mut kv_cache, false)?;
                 processed_len = history.len();
-
-                if opts.word_timestamps && !out.cross_attentions.is_empty() {
-                    let row = average_last_step_cross_attn(&out.cross_attentions, enc_frames)?;
-                    captured_attn_rows.push(row);
-                }
 
                 let seq_len = out.logits.dim(1)?;
                 let last_logits = out.logits.i((0, seq_len - 1))?.to_vec1::<f32>()?;
@@ -401,14 +541,9 @@ impl WhisperAsr {
 
         let words = if opts.word_timestamps && !word_groups.is_empty() && enc_frames > 0 {
             let n_toks = decoded.tokens.len();
-            let flat_attn = if captured_attn_rows.len() >= n_toks && n_toks > 0 {
-                let mut flat = Vec::with_capacity(n_toks * enc_frames);
-                for row in captured_attn_rows.iter().take(n_toks) {
-                    flat.extend_from_slice(row);
-                }
-                flat
-            } else {
-                // Re-run a single teacher-forced pass with cross-attention capture (e.g. after beam search).
+            let flat_attn = {
+                // One teacher-forced pass over prompt + tokens captures cross-attention; the row
+                // for text token i is the attention of the decoder position that *consumes* it.
                 let mut full_seq = prompt.clone();
                 full_seq.extend_from_slice(&decoded.tokens);
                 let mut kv_cache = self.model.new_kv_cache();
@@ -419,6 +554,7 @@ impl WhisperAsr {
                     .decode(&tok_tensor, &encoder_out, &mut kv_cache, true)?;
                 average_sequence_cross_attn(
                     &out.cross_attentions,
+                    &alignment_heads(&self.model.config),
                     prompt.len(),
                     n_toks,
                     enc_frames,
@@ -495,51 +631,44 @@ impl AsrEngine for WhisperAsr {
     }
 }
 
-fn average_last_step_cross_attn(layer_attns: &[Tensor], enc_frames: usize) -> Result<Vec<f32>> {
-    let mut acc = vec![0.0f32; enc_frames];
-    let mut count = 0usize;
-    for attn in layer_attns {
-        // attn shape: [1, n_head, q_len, enc_frames]
-        let (_, n_head, q_len, frames) = attn.dims4()?;
-        if frames != enc_frames || q_len == 0 {
-            continue;
-        }
-        let last = attn.i((0, .., q_len - 1, ..))?.to_vec2::<f32>()?;
-        for head_row in last.iter().take(n_head) {
-            for (dst, &src) in acc.iter_mut().zip(head_row.iter()) {
-                *dst += src;
-            }
-            count += 1;
-        }
+/// Cross-attention heads OpenAI found to track word timing (`(layer, head)`), by model size.
+/// Falls back to every head of the last half of the decoder layers.
+fn alignment_heads(config: &WhisperConfig) -> Vec<(usize, usize)> {
+    if config.n_text_layer == 4 && config.n_text_head == 6 && config.n_vocab >= 51_865 {
+        // whisper "tiny" (multilingual).
+        return vec![(2, 2), (3, 0), (3, 2), (3, 3), (3, 4), (3, 5)];
     }
-    if count > 0 {
-        let inv = 1.0 / count as f32;
-        for v in &mut acc {
-            *v *= inv;
-        }
-    }
-    Ok(acc)
+    let first = config.n_text_layer / 2;
+    (first..config.n_text_layer)
+        .flat_map(|l| (0..config.n_text_head).map(move |h| (l, h)))
+        .collect()
 }
 
+/// Averages the alignment heads' cross-attention for `n_toks` rows starting at `offset`,
+/// keeping the first `used_frames` encoder frames. Returns `[n_toks * used_frames]`.
 fn average_sequence_cross_attn(
     layer_attns: &[Tensor],
+    heads: &[(usize, usize)],
     offset: usize,
     n_toks: usize,
-    enc_frames: usize,
+    used_frames: usize,
 ) -> Result<Vec<f32>> {
-    let mut acc = vec![0.0f32; n_toks * enc_frames];
+    let mut acc = vec![0.0f32; n_toks * used_frames];
     let mut count = 0usize;
-    for attn in layer_attns {
+    for (layer, attn) in layer_attns.iter().enumerate() {
         let (_, n_head, q_len, frames) = attn.dims4()?;
-        if frames != enc_frames || offset + n_toks > q_len {
+        if used_frames > frames || offset + n_toks > q_len {
             continue;
         }
         for h in 0..n_head {
+            if !heads.contains(&(layer, h)) {
+                continue;
+            }
             let slice = attn
-                .i((0, h, offset..offset + n_toks, ..))?
+                .i((0, h, offset..offset + n_toks, ..used_frames))?
                 .to_vec2::<f32>()?;
             for (t, row) in slice.iter().enumerate() {
-                let dst = &mut acc[t * enc_frames..(t + 1) * enc_frames];
+                let dst = &mut acc[t * used_frames..(t + 1) * used_frames];
                 for (d, &s) in dst.iter_mut().zip(row.iter()) {
                     *d += s;
                 }

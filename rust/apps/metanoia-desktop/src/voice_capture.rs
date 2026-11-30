@@ -17,6 +17,7 @@ use metanoia_media::{
     waveform_peaks, ClipRange, GrabRequest, MediaService, ReqwestHttpClient, TARGET_SAMPLE_RATE,
 };
 
+use crate::asr_verify::{AsrState, JobKind, SelKey, VoiceCheckState, VoiceToCheck};
 use crate::clip_player::ClipPlayer;
 use crate::tts::{DesktopAudioSink, VoiceCatalog, VoiceEntry};
 use crate::voice_wizard::{self, Gate, SavedVoice, WizardState};
@@ -582,6 +583,10 @@ pub struct VoiceCaptureState {
     pub feedback: Option<(String, bool)>,
     /// Wizard navigation state (steps, source card, saved voice).
     pub wizard: WizardState,
+    /// Whisper verifier: Auto-transcribe, transcript check, model download progress.
+    pub asr: AsrState,
+    /// "Check voices" batch over the registered clones.
+    pub voice_check: VoiceCheckState,
     /// Where "Export clip" writes; `None` means `~/Downloads`.
     pub export_dir: Option<PathBuf>,
     cache_dir: PathBuf,
@@ -617,6 +622,8 @@ impl VoiceCaptureState {
             loaded_clip: None,
             feedback: None,
             wizard: WizardState::default(),
+            asr: AsrState::new(data_dir),
+            voice_check: VoiceCheckState::default(),
             export_dir: None,
             cache_dir: data_dir.join("media_cache"),
             clones_dir: data_dir.join("voices"),
@@ -631,6 +638,7 @@ impl VoiceCaptureState {
     pub fn set_data_dir(&mut self, data_dir: &Path) {
         self.cache_dir = data_dir.join("media_cache");
         self.clones_dir = data_dir.join("voices");
+        self.asr.set_data_dir(data_dir);
     }
 
     pub fn cache_dir(&self) -> &Path {
@@ -674,10 +682,82 @@ impl VoiceCaptureState {
                 self.voice_name = suggested.clone();
             }
         }
+        self.asr.reset();
         self.transcript.clear();
         self.loaded_clip = Some(clip);
         self.feedback = None;
         self.wizard.on_clip_loaded();
+    }
+
+    /// Identity of the current trimmed selection (what the verifier analysed).
+    pub fn asr_key(&self) -> Option<SelKey> {
+        self.loaded_clip
+            .as_ref()
+            .map(|c| SelKey::new(c.samples_24k.len(), c.trim_start, c.trim_end))
+    }
+
+    /// Per-frame verifier driver for the Transcript and Save steps: collects finished jobs,
+    /// debounces selection changes, and applies an Auto-transcribe result to the transcript.
+    pub fn asr_tick(&mut self, ctx: &egui::Context) {
+        let Some(clip) = &self.loaded_clip else {
+            return;
+        };
+        let key = SelKey::new(clip.samples_24k.len(), clip.trim_start, clip.trim_end);
+        self.asr.tick(ctx, key, &self.transcript, || {
+            clip.selection_samples().to_vec()
+        });
+        if let Some(text) = self.asr.take_fill() {
+            self.transcript = text;
+            ctx.request_repaint();
+        }
+    }
+
+    /// Auto-transcribe: fills the transcript from Whisper on the trimmed selection (downloads the
+    /// speech model first if needed; runs off the UI thread).
+    pub fn start_auto_transcribe(&mut self, ctx: &egui::Context) {
+        self.start_asr(JobKind::Transcribe, ctx);
+    }
+
+    /// Check transcript now (also downloads the model if needed).
+    pub fn start_verify(&mut self, ctx: &egui::Context) {
+        self.start_asr(JobKind::Verify, ctx);
+    }
+
+    fn start_asr(&mut self, kind: JobKind, ctx: &egui::Context) {
+        let (Some(clip), Some(key)) = (&self.loaded_clip, self.asr_key()) else {
+            return;
+        };
+        if kind == JobKind::Transcribe {
+            if let Some(h) = self.asr.heard_for(key) {
+                self.transcript = h.text();
+                return;
+            }
+        }
+        self.asr
+            .start(kind, key, clip.selection_samples().to_vec(), ctx);
+    }
+
+    /// Verdict for the current transcript on the current selection, once the check has run.
+    pub fn verification(&self) -> Option<&metanoia_asr::verify::Verification> {
+        self.asr.verification(&self.transcript, self.asr_key()?)
+    }
+
+    /// Starts "Check voices" over every registered clone (reads their stored clip + transcript).
+    pub fn start_check_voices(&mut self, voices: &VoiceCatalog, ctx: &egui::Context) {
+        let Some(provider) = self.asr.provider() else {
+            return;
+        };
+        let list: Vec<VoiceToCheck> = voices
+            .clones()
+            .into_iter()
+            .map(|v| VoiceToCheck {
+                id: v.id.clone(),
+                label: v.label.clone(),
+                audio: v.reference_audio.clone(),
+                text: v.reference_text.clone(),
+            })
+            .collect();
+        self.voice_check.start(provider, list, ctx);
     }
 
     /// Facts the wizard's Next / Save gates depend on.
@@ -762,6 +842,7 @@ impl VoiceCaptureState {
 
     /// Poll any in-flight URL grab or file import job.
     pub fn poll(&mut self) {
+        self.voice_check.poll();
         if self.player.as_ref().is_some_and(ClipPlayer::is_finished) {
             self.player = None;
         }

@@ -2,6 +2,7 @@
 //! narrator library, and the entry to the "Clone a voice" wizard (see `voice_wizard`).
 
 use egui::{RichText, Role, ScrollArea, Slider, TextEdit, Ui};
+use metanoia_asr::verify::Verdict;
 use metanoia_state::{Action, SettingsPatch, State, TtsStatus};
 use metanoia_ui::tokens::{size, space};
 use metanoia_ui::{current_palette, pill_button, section_header, toast};
@@ -34,7 +35,7 @@ pub fn content(
         .show(ui, |ui| {
             section_header(ui, "Voice Narration");
             ui.add_space(space::SM);
-            clone_voice_button(ui, capture);
+            clone_voice_button(ui, capture, voices);
             ui.add_space(space::SM);
 
             // Playback status summary.
@@ -363,8 +364,9 @@ fn telemetry_log_section(ui: &mut Ui, telemetry: Option<&Telemetry>) {
 }
 
 /// Entry point to the "Clone a voice" wizard (the wizard itself takes over the tab).
-fn clone_voice_button(ui: &mut Ui, capture: &mut VoiceCaptureState) {
+fn clone_voice_button(ui: &mut Ui, capture: &mut VoiceCaptureState, voices: &VoiceCatalog) {
     let p = current_palette(ui.ctx());
+    let ctx = ui.ctx().clone();
     ui.horizontal(|ui| {
         let open = pill_button(ui, "Clone a voice", true);
         record(&open, Role::Button, "Clone a voice", None);
@@ -377,4 +379,68 @@ fn clone_voice_button(ui: &mut Ui, capture: &mut VoiceCaptureState) {
                 .color(p.fg_muted),
         );
     });
+    check_voices_section(ui, capture, voices, &ctx);
+}
+
+/// "Check voices": verifies every registered clone (reference clip + stored transcript) with
+/// Whisper and lists a verdict per voice. Read-only: it never touches the clones.
+fn check_voices_section(
+    ui: &mut Ui,
+    capture: &mut VoiceCaptureState,
+    voices: &VoiceCatalog,
+    ctx: &egui::Context,
+) {
+    let p = current_palette(ui.ctx());
+    let running = capture.voice_check.is_running();
+    let has_clones = !voices.clones().is_empty();
+    ui.add_space(space::XS);
+    ui.horizontal(|ui| {
+        ui.add_enabled_ui(!running && has_clones, |ui| {
+            let b = pill_button(ui, "Check voices", false);
+            super::set_label(&b, Role::Button, "Check voices");
+            if b.clicked() {
+                capture.start_check_voices(voices, ctx);
+            }
+        });
+        let hint = if !has_clones {
+            "No cloned voices yet.".to_string()
+        } else if let Some((done, total)) = capture.voice_check.progress {
+            format!("Checking {done} of {total}...")
+        } else if capture.asr.model_ready() {
+            "Compare each clone's transcript with its audio.".to_string()
+        } else {
+            format!(
+                "Compare each clone's transcript with its audio (downloads a {} MB speech model once).",
+                crate::asr_verify::whisper_download_mb()
+            )
+        };
+        ui.label(RichText::new(hint).size(size::SM).color(p.fg_muted));
+    });
+    if running {
+        ctx.request_repaint_after(std::time::Duration::from_millis(200));
+    }
+    if let Some(err) = capture.voice_check.error.clone() {
+        toast(ui, &err, true);
+    }
+    for r in &capture.voice_check.results {
+        let line = r.summary();
+        let color = match r.verdict() {
+            Some(Verdict::Match) => p.accent_teal,
+            Some(Verdict::Close) => p.gold,
+            Some(Verdict::Mismatch) => p.danger,
+            None => p.fg_muted,
+        };
+        let row = ui.label(RichText::new(&line).size(size::SM).color(color));
+        super::set_label(&row, Role::ListItem, &line);
+        if let crate::asr_verify::VoiceOutcome::Verified { hints, .. } = &r.outcome {
+            for h in hints {
+                let hl = ui.label(
+                    RichText::new(format!("   {h}"))
+                        .size(size::SM)
+                        .color(p.fg_muted),
+                );
+                super::set_label(&hl, Role::ListItem, h);
+            }
+        }
+    }
 }
