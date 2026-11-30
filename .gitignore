@@ -158,3 +158,4 @@ rust/target/
 
 # Built by cargo-ndk (mh build android); never commit .so
 mobile/app/src/main/jniLibs/
+mobile/app/src/main/assets/content/
