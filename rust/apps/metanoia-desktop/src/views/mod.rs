@@ -18,6 +18,7 @@ pub mod status;
 pub mod study;
 pub mod top_bar;
 pub mod voice;
+pub mod voice_wizard;
 
 /// Left-rail tabs in rail order: tab, accessible label (also the visible name), icon.
 pub const TABS: [(Tab, &str, Icon); 8] = [

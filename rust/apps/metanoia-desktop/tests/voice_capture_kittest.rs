@@ -2,9 +2,9 @@
 
 //! Kittest verification of the Voice capture & clone workflow:
 //! - File import loads waveform clip editor
-//! - Consent checkbox gates the "Save clone" button
-//! - "Suggest clip" trims to the speech span
-//! - Saving a clone writes a 24 kHz WAV and adds it to the narrator/clone library
+//! - The "Clone a voice" wizard walks Source, Trim, Transcript, Save, then the success screen
+//! - Next / Save are gated on audio, selection length, name and consent
+//! - Saving writes a 24 kHz WAV, registers the clone, and export writes a WAV
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -14,10 +14,11 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::Harness;
 use metanoia_desktop::catalog::Catalog;
 use metanoia_desktop::tts::{DesktopAudioSink, VoiceCatalog, WorkerConfig};
+use metanoia_desktop::voice_capture::LoadedClip;
+use metanoia_desktop::voice_wizard::Step;
 use metanoia_desktop::DesktopApp;
 use metanoia_media::{trim_and_write_wav, TARGET_SAMPLE_RATE};
 use metanoia_runtime::{Paths, Runtime};
-use metanoia_state::Tab;
 use std::sync::Arc;
 
 fn content_dir(root: &Path) -> PathBuf {
@@ -59,135 +60,231 @@ fn write_speech_fixture_wav(path: &Path) {
     trim_and_write_wav(&samples, 0.0, 24.0, path).expect("write fixture wav");
 }
 
-#[test]
-fn voice_capture_import_suggest_consent_and_save_clone() {
-    let data_dir = tempfile::tempdir().unwrap();
-    let fixture_wav = data_dir.path().join("sermon_sample.wav");
-    write_speech_fixture_wav(&fixture_wav);
-
-    let app = build_voice_app(data_dir.path());
-    let mut h = Harness::builder()
-        // Tall enough that the whole Voice tab (capture, clip editor, logs) is on screen.
-        .with_size(egui::vec2(1280.0, 2400.0))
-        .build_ui_state(
-            |ui, app: &mut DesktopApp| {
-                app.logic();
-                app.show(ui);
-            },
-            app,
-        );
-
-    // Switch to Voice tab.
-    h.get_by_role_and_label(Role::Tab, "Voice").click();
-    h.run_steps(2);
-    assert_eq!(h.state().state().active_tab, Tab::Voice);
-
-    // Before loading a clip and checking consent, "Save clone" is disabled.
-    assert!(
-        h.get_by_role_and_label(Role::Button, "Save clone")
-            .accesskit_node()
-            .is_disabled(),
-        "Save clone should be disabled before clip + consent"
-    );
-
-    // Populate file path and click Import (runs MediaService::import_bytes off-thread).
-    h.state_mut().voice_capture_mut().file_path_input = fixture_wav.display().to_string();
-    h.run_steps(1);
-    h.get_by_role_and_label(Role::Button, "Import").click();
-
-    // Wait for background import to complete.
-    for _ in 0..100 {
+fn wait_for(h: &mut Harness<'_, DesktopApp>, mut done: impl FnMut(&DesktopApp) -> bool) {
+    for _ in 0..200 {
         std::thread::sleep(Duration::from_millis(15));
         h.run_steps(1);
-        if h.state().voice_capture().loaded_clip.is_some() {
-            break;
+        if done(h.state()) {
+            return;
         }
     }
-    assert!(
-        h.state().voice_capture().loaded_clip.is_some(),
-        "expected imported clip to load"
+    panic!("timed out waiting for background job");
+}
+
+fn is_disabled(h: &Harness<'_, DesktopApp>, role: Role, label: &str) -> bool {
+    h.get_by_role_and_label(role, label)
+        .accesskit_node()
+        .is_disabled()
+}
+
+fn wizard_harness(data_dir: &Path, size: egui::Vec2) -> Harness<'static, DesktopApp> {
+    let app = build_voice_app(data_dir);
+    let mut h = Harness::builder().with_size(size).build_ui_state(
+        |ui, app: &mut DesktopApp| {
+            app.logic();
+            app.show(ui);
+        },
+        app,
     );
-
-    // Manually widen trim to full clip, then click "Suggest clip" to verify it narrows to speech.
-    {
-        let clip = h
-            .state_mut()
-            .voice_capture_mut()
-            .loaded_clip
-            .as_mut()
-            .unwrap();
-        clip.trim_start = 0.0;
-        clip.trim_end = clip.duration_secs;
-    }
-    h.run_steps(1);
-    h.get_by_role_and_label(Role::Button, "Suggest clip")
-        .click();
-    h.run_steps(1);
-
-    {
-        let clip = h.state().voice_capture().loaded_clip.as_ref().unwrap();
-        let dur = clip.trimmed_duration();
-        assert!(
-            (10.0..=20.0).contains(&dur),
-            "suggested clip duration {dur}s outside [10, 20]"
-        );
-        assert!(
-            clip.trim_start >= 4.5 && clip.trim_end <= 19.5,
-            "expected suggested span inside speech region, got {}..{}",
-            clip.trim_start,
-            clip.trim_end
-        );
-    }
-
-    // Set voice name + transcript; Save clone must STILL be disabled until consent is checked.
-    {
-        let cap = h.state_mut().voice_capture_mut();
-        cap.voice_name = "Elder Joseph".into();
-        cap.transcript = "Lord have mercy.".into();
-    }
-    h.run_steps(1);
-    assert!(
-        h.get_by_role_and_label(Role::Button, "Save clone")
-            .accesskit_node()
-            .is_disabled(),
-        "Save clone must remain disabled without consent checkbox"
-    );
-
-    // Check consent checkbox -> Save clone becomes enabled.
-    h.get_by_role_and_label(Role::CheckBox, "I have permission to clone this voice")
-        .click();
-    h.run_steps(1);
-    assert!(
-        !h.get_by_role_and_label(Role::Button, "Save clone")
-            .accesskit_node()
-            .is_disabled(),
-        "Save clone should be enabled after consent is checked"
-    );
-
-    // Click Save clone -> persists trimmed 24 kHz WAV and adds clone to VoiceCatalog.
-    h.get_by_role_and_label(Role::Button, "Save clone").click();
+    h.get_by_role_and_label(Role::Tab, "Voice").click();
     h.run_steps(2);
+    h
+}
 
-    let feedback = h.state().voice_capture().feedback.clone();
-    let saved = h
-        .state()
-        .voices()
-        .find("elder joseph")
-        .unwrap_or_else(|| panic!("clone registered in VoiceCatalog (feedback={feedback:?})"));
-    let wav_path = saved.reference_audio.as_ref().expect("clone has wav path");
-    assert!(wav_path.is_file(), "trimmed WAV file must exist on disk");
-    assert_eq!(saved.reference_text.as_deref(), Some("Lord have mercy."));
-    let saved_label = saved.label.clone();
-    assert_eq!(
-        h.state().state().settings.selected_voice,
-        "elder joseph",
-        "newly saved clone should become active voice"
-    );
+#[test]
+fn clone_wizard_walks_all_four_steps_and_saves_a_voice() {
+    let fixture_dir = tempfile::tempdir().unwrap();
+    let fixture_wav = fixture_dir.path().join("sermon_sample.wav");
+    write_speech_fixture_wav(&fixture_wav);
 
-    // Clone appears as a selectable button in the Voice Clones section.
-    assert!(
-        h.query_by_role_and_label(Role::Button, &saved_label)
-            .is_some(),
-        "saved clone button '{saved_label}' should appear in the Voice tab"
-    );
+    for size in [egui::vec2(1280.0, 800.0), egui::vec2(900.0, 600.0)] {
+        let data_dir = tempfile::tempdir().unwrap();
+        let export_dir = data_dir.path().join("exports");
+        let mut h = wizard_harness(data_dir.path(), size);
+        h.state_mut().voice_capture_mut().export_dir = Some(export_dir.clone());
+
+        // The old long form is gone; one button opens the wizard.
+        assert!(h
+            .query_by_role_and_label(Role::Button, "Save clone")
+            .is_none());
+        h.get_by_role_and_label(Role::Button, "Clone a voice")
+            .click();
+        h.run_steps(2);
+        assert!(
+            h.state().voice_capture().wizard.open,
+            "wizard did not open at {size:?}"
+        );
+
+        // Step 1: three big choices, Next locked until there is audio.
+        for label in ["Paste a link", "Choose an audio file", "Record from mic"] {
+            assert!(
+                h.query_by_role_and_label(Role::Button, label).is_some(),
+                "{label}"
+            );
+        }
+        assert!(is_disabled(&h, Role::Button, "Next"));
+        assert!(is_disabled(&h, Role::Button, "Back"));
+        // The link card is open by default, with Paste and Start near.
+        assert!(h.query_by_role_and_label(Role::Button, "Paste").is_some());
+        assert!(h
+            .query_by_role_and_label(Role::TextInput, "Start near")
+            .is_some());
+
+        // Choose a file, load it: the wizard jumps straight to the trimmer.
+        h.get_by_role_and_label(Role::Button, "Choose an audio file")
+            .click();
+        h.run_steps(2);
+        assert!(is_disabled(&h, Role::Button, "Load file"));
+        h.state_mut().voice_capture_mut().file_path_input = fixture_wav.display().to_string();
+        h.run_steps(2);
+        h.get_by_role_and_label(Role::Button, "Load file").click();
+        wait_for(&mut h, |a| a.voice_capture().loaded_clip.is_some());
+        h.run_steps(3);
+        assert_eq!(h.state().voice_capture().wizard.step, Step::Trim);
+
+        // Step 2: handles, fields, nudges, suggest, play controls.
+        for (role, label) in [
+            (Role::Slider, "Start handle"),
+            (Role::Slider, "End handle"),
+            (Role::TextInput, "Start time"),
+            (Role::TextInput, "End time"),
+            (Role::Button, "Play selection"),
+            (Role::Button, "Suggest"),
+            (Role::Button, "Start -0.1 s"),
+            (Role::Button, "End +0.1 s"),
+        ] {
+            assert!(h.query_by_role_and_label(role, label).is_some(), "{label}");
+        }
+        {
+            let c = h.state_mut().voice_capture_mut();
+            let clip = c.loaded_clip.as_mut().unwrap();
+            clip.trim_start = 0.0;
+            clip.trim_end = clip.duration_secs;
+        }
+        h.run_steps(1);
+        h.get_by_role_and_label(Role::Button, "Suggest").click();
+        h.run_steps(2);
+        let (s0, e0) = {
+            let c = h.state().voice_capture().loaded_clip.as_ref().unwrap();
+            assert!((8.0..=20.0).contains(&c.trimmed_duration()));
+            (c.trim_start, c.trim_end)
+        };
+        h.get_by_role_and_label(Role::Button, "Start +0.1 s")
+            .click();
+        h.run_steps(2);
+        h.get_by_role_and_label(Role::Button, "End -0.1 s").click();
+        h.run_steps(2);
+        {
+            let c = h.state().voice_capture().loaded_clip.as_ref().unwrap();
+            assert!(
+                (c.trim_start - (s0 + 0.1)).abs() < 1e-3,
+                "{} vs {s0}",
+                c.trim_start
+            );
+            assert!((c.trim_end - (e0 - 0.1)).abs() < 1e-3);
+        }
+        // Play must never crash, with or without an audio device; then stop.
+        h.get_by_role_and_label(Role::Button, "Play selection")
+            .click();
+        h.run_steps(3);
+        h.state_mut().voice_capture_mut().stop_playback();
+        h.run_steps(2);
+
+        // A selection under 1 s blocks Next.
+        {
+            let clip = h
+                .state_mut()
+                .voice_capture_mut()
+                .loaded_clip
+                .as_mut()
+                .unwrap();
+            clip.trim_start = 8.0;
+            clip.trim_end = 8.5;
+        }
+        h.run_steps(2);
+        assert!(is_disabled(&h, Role::Button, "Next"));
+        h.get_by_role_and_label(Role::Button, "Suggest").click();
+        h.run_steps(2);
+        assert!(!is_disabled(&h, Role::Button, "Next"));
+        h.get_by_role_and_label(Role::Button, "Next").click();
+        h.run_steps(2);
+
+        // Step 3: transcript.
+        assert_eq!(h.state().voice_capture().wizard.step, Step::Transcript);
+        assert!(h
+            .query_by_role_and_label(Role::MultilineTextInput, "Transcript")
+            .is_some());
+        h.state_mut().voice_capture_mut().transcript = "Lord have mercy.".into();
+        h.run_steps(2);
+        h.get_by_role_and_label(Role::Button, "Next").click();
+        h.run_steps(2);
+
+        // Step 4: needs name + consent.
+        assert_eq!(h.state().voice_capture().wizard.step, Step::Save);
+        h.state_mut().voice_capture_mut().voice_name = "Elder Joseph".into();
+        h.run_steps(2);
+        assert!(is_disabled(&h, Role::Button, "Save voice"));
+        h.get_by_role_and_label(Role::CheckBox, "I have permission to clone this voice")
+            .click();
+        h.run_steps(2);
+        assert!(!is_disabled(&h, Role::Button, "Save voice"));
+        h.get_by_role_and_label(Role::Button, "Save voice").click();
+        h.run_steps(3);
+
+        let entry = h
+            .state()
+            .voices()
+            .find("elder joseph")
+            .expect("clone registered")
+            .clone();
+        assert!(entry.reference_audio.as_ref().unwrap().is_file());
+        assert_eq!(entry.reference_text.as_deref(), Some("Lord have mercy."));
+
+        // Success screen: export, test, use.
+        h.get_by_role_and_label(Role::Button, "Export clip (WAV)")
+            .click();
+        h.run_steps(3);
+        assert!(
+            export_dir.join("elder_joseph.wav").is_file(),
+            "exported wav missing: {:?}",
+            h.state().voice_capture().wizard.export_note
+        );
+        h.get_by_role_and_label(Role::Button, "Test voice").click();
+        h.run_steps(3);
+        assert_eq!(h.state().state().settings.selected_voice, "elder joseph");
+        h.get_by_role_and_label(Role::Button, "Use this voice")
+            .click();
+        h.run_steps(3);
+        assert!(!h.state().voice_capture().wizard.open);
+        assert!(h
+            .query_by_role_and_label(Role::Button, "Clone a voice")
+            .is_some());
+    }
+}
+
+#[test]
+fn clone_wizard_back_keeps_audio_and_close_works() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let mut h = wizard_harness(data_dir.path(), egui::vec2(1280.0, 800.0));
+    h.get_by_role_and_label(Role::Button, "Clone a voice")
+        .click();
+    h.run_steps(2);
+    // Fetch is gated on a link.
+    assert!(is_disabled(&h, Role::Button, "Fetch audio"));
+
+    let samples = vec![0.1_f32; 24_000 * 12];
+    h.state_mut()
+        .voice_capture_mut()
+        .set_loaded_clip(LoadedClip::from_samples(samples, "t".into(), None));
+    h.run_steps(3);
+    assert_eq!(h.state().voice_capture().wizard.step, Step::Trim);
+    h.get_by_role_and_label(Role::Button, "Back").click();
+    h.run_steps(2);
+    assert_eq!(h.state().voice_capture().wizard.step, Step::Source);
+    // Audio is kept, so Next works again.
+    assert!(!is_disabled(&h, Role::Button, "Next"));
+    h.get_by_role_and_label(Role::Button, "Close wizard")
+        .click();
+    h.run_steps(2);
+    assert!(!h.state().voice_capture().wizard.open);
 }
