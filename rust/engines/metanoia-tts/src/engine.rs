@@ -37,7 +37,7 @@ pub struct AudioChunk {
 }
 
 /// Summary of one `synthesize` call.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct SynthStats {
     /// Chunks handed to the sink.
     pub chunks: usize,
@@ -45,6 +45,11 @@ pub struct SynthStats {
     pub samples: usize,
     /// True when the sink returned `false` and synthesis stopped early.
     pub cancelled: bool,
+    /// Per-stage wall time in milliseconds (engine-specific names, e.g. `talker`, `codec`).
+    pub timings_ms: Vec<(String, f64)>,
+    /// Why generation stopped for each text unit (e.g. `eos`, `max_new`): `max_new` means the
+    /// model never produced its stop token and ran to the length cap.
+    pub stops: Vec<String>,
 }
 
 /// A speech synthesis backend.

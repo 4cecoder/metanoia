@@ -699,13 +699,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "calloop"
+version = "0.14.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "43b32313e937c8721c9d17ee9bf60699a6402b4b7c2cb6ac1bee0ffcaa4b4e5e"
+dependencies = [
+ "bitflags 2.13.2",
+ "polling",
+ "rustix 1.1.6",
+ "tracing",
+]
+
+[[package]]
 name = "calloop-wayland-source"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "95a66a987056935f7efce4ab5668920b5d0dac4a7c99991a67395f13702ddd20"
 dependencies = [
- "calloop",
+ "calloop 0.13.0",
  "rustix 0.38.44",
+ "wayland-backend",
+ "wayland-client",
+]
+
+[[package]]
+name = "calloop-wayland-source"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "138efcf0940a02ebf0cc8d1eff41a1682a46b431630f4c52450d6265876021fa"
+dependencies = [
+ "calloop 0.14.5",
+ "rustix 1.1.6",
  "wayland-backend",
  "wayland-client",
 ]
@@ -1460,6 +1484,7 @@ dependencies = [
  "objc2-ui-kit 0.3.2",
  "profiling",
  "raw-window-handle",
+ "smithay-clipboard",
  "web-time",
  "windows-sys 0.61.2",
  "winit",
@@ -3032,7 +3057,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-asr"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "candle-core",
  "serde",
@@ -3043,7 +3068,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-assets"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "hex",
  "serde",
@@ -3056,7 +3081,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-content"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "clap",
  "hex",
@@ -3077,7 +3102,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-control"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "crossbeam-channel",
  "metanoia-protocol",
@@ -3088,7 +3113,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-core"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "serde",
  "serde_json",
@@ -3097,7 +3122,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-db"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "rusqlite",
  "serde",
@@ -3107,9 +3132,8 @@ dependencies = [
 
 [[package]]
 name = "metanoia-desktop"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
- "arboard",
  "base64 0.22.1",
  "cpal",
  "eframe",
@@ -3127,6 +3151,7 @@ dependencies = [
  "metanoia-runtime",
  "metanoia-state",
  "metanoia-telemetry",
+ "metanoia-tts",
  "metanoia-ui",
  "metanoia-update",
  "serde",
@@ -3136,7 +3161,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-glass"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "bytemuck",
  "eframe",
@@ -3147,7 +3172,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-harness"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "clap",
  "flate2",
@@ -3167,7 +3192,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-insights"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "metanoia-core",
  "metanoia-telemetry",
@@ -3181,7 +3206,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-jni"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "jni 0.21.1",
  "metanoia-assets",
@@ -3193,7 +3218,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-llm"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "reqwest",
  "serde_json",
@@ -3202,7 +3227,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-media"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "hex",
  "hound",
@@ -3215,7 +3240,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-protocol"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "serde",
  "serde_json",
@@ -3225,7 +3250,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-qwen"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "candle-core",
  "libm",
@@ -3238,7 +3263,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-runtime"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "crossbeam-channel",
  "metanoia-core",
@@ -3253,7 +3278,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-scrape"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "reqwest",
  "scraper",
@@ -3263,7 +3288,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-state"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "serde",
  "serde_json",
@@ -3271,7 +3296,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-sync"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "proptest",
  "rusqlite",
@@ -3283,7 +3308,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-telemetry"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "serde",
  "serde_json",
@@ -3295,7 +3320,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-tts"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "hound",
  "reqwest",
@@ -3307,7 +3332,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-tts-worker"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "metanoia-qwen",
  "metanoia-tts",
@@ -3317,7 +3342,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-ui"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "egui",
  "egui_extras",
@@ -3327,7 +3352,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-update"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "reqwest",
  "serde_json",
@@ -5299,8 +5324,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3457dea1f0eb631b4034d61d4d8c32074caa6cd1ab2d59f2327bd8461e2c0016"
 dependencies = [
  "bitflags 2.13.2",
- "calloop",
- "calloop-wayland-source",
+ "calloop 0.13.0",
+ "calloop-wayland-source 0.3.0",
  "cursor-icon",
  "libc",
  "log",
@@ -5315,6 +5340,44 @@ dependencies = [
  "wayland-protocols-wlr",
  "wayland-scanner",
  "xkeysym",
+]
+
+[[package]]
+name = "smithay-client-toolkit"
+version = "0.20.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0512da38f5e2b31201a93524adb8d3136276fa4fe4aafab4e1f727a82b534cc0"
+dependencies = [
+ "bitflags 2.13.2",
+ "calloop 0.14.5",
+ "calloop-wayland-source 0.4.1",
+ "cursor-icon",
+ "libc",
+ "log",
+ "memmap2",
+ "rustix 1.1.6",
+ "thiserror 2.0.21",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-csd-frame",
+ "wayland-cursor",
+ "wayland-protocols",
+ "wayland-protocols-experimental",
+ "wayland-protocols-misc",
+ "wayland-protocols-wlr",
+ "wayland-scanner",
+ "xkeysym",
+]
+
+[[package]]
+name = "smithay-clipboard"
+version = "0.7.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "71704c03f739f7745053bde45fa203a46c58d25bc5c4efba1d9a60e9dba81226"
+dependencies = [
+ "libc",
+ "smithay-client-toolkit 0.20.0",
+ "wayland-backend",
 ]
 
 [[package]]
@@ -5443,8 +5506,10 @@ checksum = "5773a4c030a19d9bfaa090f49746ff35c75dfddfa700df7a5939d5e076a57039"
 dependencies = [
  "lazy_static",
  "symphonia-bundle-mp3",
+ "symphonia-codec-aac",
  "symphonia-codec-vorbis",
  "symphonia-core",
+ "symphonia-format-isomp4",
  "symphonia-format-ogg",
  "symphonia-metadata",
 ]
@@ -5459,6 +5524,17 @@ dependencies = [
  "log",
  "symphonia-core",
  "symphonia-metadata",
+]
+
+[[package]]
+name = "symphonia-codec-aac"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4c263845aa86881416849c1729a54c7f55164f8b96111dba59de46849e73a790"
+dependencies = [
+ "lazy_static",
+ "log",
+ "symphonia-core",
 ]
 
 [[package]]
@@ -5483,6 +5559,19 @@ dependencies = [
  "bytemuck",
  "lazy_static",
  "log",
+]
+
+[[package]]
+name = "symphonia-format-isomp4"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "243739585d11f81daf8dac8d9f3d18cc7898f6c09a259675fc364b382c30e0a5"
+dependencies = [
+ "encoding_rs",
+ "log",
+ "symphonia-core",
+ "symphonia-metadata",
+ "symphonia-utils-xiph",
 ]
 
 [[package]]
@@ -5905,6 +5994,7 @@ version = "0.1.44"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "63e71662fa4b2a2c3a26f570f037eb95bb1f85397f3cd8076caed2f026a6d100"
 dependencies = [
+ "log",
  "pin-project-lite",
  "tracing-attributes",
  "tracing-core",
@@ -6313,6 +6403,32 @@ dependencies = [
  "bitflags 2.13.2",
  "wayland-backend",
  "wayland-client",
+ "wayland-scanner",
+]
+
+[[package]]
+name = "wayland-protocols-experimental"
+version = "20250721.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40a1f863128dcaaec790d7b4b396cc9b9a7a079e878e18c47e6c2d2c5a8dcbb1"
+dependencies = [
+ "bitflags 2.13.2",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-scanner",
+]
+
+[[package]]
+name = "wayland-protocols-misc"
+version = "0.3.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6e9567599ef23e09b8dad6e429e5738d4509dfc46b3b21f32841a304d16b29c8"
+dependencies = [
+ "bitflags 2.13.2",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
  "wayland-scanner",
 ]
 
@@ -6900,7 +7016,7 @@ dependencies = [
  "bitflags 2.13.2",
  "block2 0.5.1",
  "bytemuck",
- "calloop",
+ "calloop 0.13.0",
  "cfg_aliases",
  "concurrent-queue",
  "core-foundation",
@@ -6921,7 +7037,7 @@ dependencies = [
  "raw-window-handle",
  "redox_syscall 0.4.1",
  "rustix 0.38.44",
- "smithay-client-toolkit",
+ "smithay-client-toolkit 0.19.2",
  "smol_str",
  "tracing",
  "unicode-segmentation",

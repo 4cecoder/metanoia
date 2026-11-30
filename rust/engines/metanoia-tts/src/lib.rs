@@ -7,6 +7,7 @@ use std::io;
 
 pub mod chunk;
 pub mod engine;
+pub mod estimate;
 pub mod null;
 pub mod protocol;
 #[cfg(feature = "net")]

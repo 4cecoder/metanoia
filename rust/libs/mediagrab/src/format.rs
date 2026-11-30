@@ -68,12 +68,15 @@ impl AudioFormat {
     pub fn codec_preference_rank(&self) -> u8 {
         let codec_lower = self.codec.to_ascii_lowercase();
         let mime_lower = self.mime_type.to_ascii_lowercase();
-        if codec_lower.contains("opus") || mime_lower.contains("audio/webm") {
-            3
-        } else if codec_lower.contains("mp4a")
+        // Decodable first: symphonia (pure Rust) decodes AAC in MP4 but has no Opus decoder, so
+        // m4a/aac outranks opus/webm, unlike yt-dlp's bestaudio (founder's grab failed decoding
+        // WebM/Opus, 2026-11-30).
+        if codec_lower.contains("mp4a")
             || codec_lower.contains("aac")
             || mime_lower.contains("audio/mp4")
         {
+            3
+        } else if codec_lower.contains("opus") || mime_lower.contains("audio/webm") {
             2
         } else if self.is_audio_only() {
             1
@@ -83,8 +86,8 @@ impl AudioFormat {
     }
 }
 
-/// Select the best audio-only format matching yt-dlp's `bestaudio` preference for mediagrab:
-/// prefer `opus`/`webm`, then `m4a`/`aac`, then other audio codecs, ordered by bitrate
+/// Select the best audio-only format we can decode: prefer `m4a`/`aac`, then `opus`/`webm`,
+/// then other audio codecs, ordered by bitrate
 /// (then sample rate, then itag as deterministic tiebreaker).
 pub fn select_best_audio(formats: &[AudioFormat]) -> Option<&AudioFormat> {
     formats

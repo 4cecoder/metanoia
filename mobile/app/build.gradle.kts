@@ -36,10 +36,16 @@ android {
         // Was hardcoded to 1/"1.0" forever, so every nightly build looked
         // identical to Android and to a user checking Settings > App Info —
         // no way to tell which build is actually installed short of BuildConfig.
-        // versionCode = total commit count: monotonically increasing across
-        // this repo's history by construction, exactly what Android wants.
-        versionCode = gitCommitCount()
-        versionName = "1.0.${gitCommitCount()}-g${gitCommitSha().take(7)}"
+        // versionCode = release date + build number (yyyyMMddNN), e.g. 2026.11.30 -> 2026113001.
+        // Must exceed every earlier install: the commit-count scheme went backwards on the
+        // Rust-core branch (264 < 373 on the founder's phone, INSTALL_FAILED_VERSION_DOWNGRADE).
+        // The release version comes from rust/Cargo.toml's workspace version.
+        val releaseVersion = rootProject.file("../rust/Cargo.toml").readLines()
+            .firstOrNull { it.startsWith("version = ") }
+            ?.substringAfter('"')?.substringBefore('"') ?: "2026.11.30"
+        val (y, m, d) = releaseVersion.split('.').map { it.toInt() }
+        versionCode = (y * 10000 + m * 100 + d) * 100 + 1
+        versionName = "$releaseVersion-g${gitCommitSha().take(7)}"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "GIT_COMMIT_SHA", "\"${gitCommitSha()}\"")
     }

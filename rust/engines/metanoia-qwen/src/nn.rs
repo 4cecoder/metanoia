@@ -244,6 +244,16 @@ pub fn quantize_rows_q8_0(x: &[f32], inn: usize) -> Result<Vec<Vec<Q8Block>>> {
 /// Four-lane int8 dot product for one 32-element Q8_0 block (exact NEON dotprod lane layout).
 #[inline(always)]
 fn lane_sums_i8(wq: &[i8; QK8_0], xq: &[i8; QK8_0]) -> [i32; 4] {
+    #[cfg(target_arch = "aarch64")]
+    if neon_dotprod::available() {
+        return neon_dotprod::lane_sums(wq, xq);
+    }
+    lane_sums_i8_scalar(wq, xq)
+}
+
+/// Portable reference for [`lane_sums_i8`]: lane `j` sums bytes `4j..4j+4` and `16+4j..16+4j+4`,
+/// the lanes two `vdotq_s32` calls over the 32-byte block produce.
+fn lane_sums_i8_scalar(wq: &[i8; QK8_0], xq: &[i8; QK8_0]) -> [i32; 4] {
     let mut p = [0i32; 4];
     for (j, pj) in p.iter_mut().enumerate() {
         let a = 4 * j;
@@ -258,6 +268,47 @@ fn lane_sums_i8(wq: &[i8; QK8_0], xq: &[i8; QK8_0]) -> [i32; 4] {
             + i32::from(wq[b + 3]) * i32::from(xq[b + 3]);
     }
     p
+}
+
+/// ARM `sdot` (FEAT_DotProd: every Apple Silicon Mac, Pixel Tensor, recent Snapdragons): 16
+/// int8 multiply-adds per instruction. Integer sums are exact, so results equal the scalar
+/// path bit for bit (and match ggml's NEON dotprod branch, which uses the same two calls).
+#[cfg(target_arch = "aarch64")]
+#[allow(unsafe_code)]
+// vdotq_s32 is stable since Rust 1.98; the workspace builds with the toolchain pinned in
+// rust-toolchain.toml (1.100), so the crate keeps its declared MSRV for everything else.
+#[allow(clippy::incompatible_msrv)]
+mod neon_dotprod {
+    use super::QK8_0;
+    use std::arch::aarch64::{vdupq_n_s32, vld1q_s8, vst1q_s32};
+    use std::sync::OnceLock;
+
+    pub fn available() -> bool {
+        static HAS: OnceLock<bool> = OnceLock::new();
+        *HAS.get_or_init(|| std::arch::is_aarch64_feature_detected!("dotprod"))
+    }
+
+    pub fn lane_sums(wq: &[i8; QK8_0], xq: &[i8; QK8_0]) -> [i32; 4] {
+        // SAFETY: callers check `available()` first, so the CPU supports FEAT_DotProd.
+        unsafe { lane_sums_dotprod(wq, xq) }
+    }
+
+    #[target_feature(enable = "neon,dotprod")]
+    unsafe fn lane_sums_dotprod(wq: &[i8; QK8_0], xq: &[i8; QK8_0]) -> [i32; 4] {
+        // SAFETY: both arrays are exactly 32 bytes, so the two 16-byte loads at offsets 0 and 16
+        // stay in bounds, and `out` is a 4-lane i32 buffer for the store.
+        unsafe {
+            let w0 = vld1q_s8(wq.as_ptr());
+            let w1 = vld1q_s8(wq.as_ptr().add(16));
+            let x0 = vld1q_s8(xq.as_ptr());
+            let x1 = vld1q_s8(xq.as_ptr().add(16));
+            let acc = std::arch::aarch64::vdotq_s32(vdupq_n_s32(0), w0, x0);
+            let acc = std::arch::aarch64::vdotq_s32(acc, w1, x1);
+            let mut out = [0i32; 4];
+            vst1q_s32(out.as_mut_ptr(), acc);
+            out
+        }
+    }
 }
 
 /// Bit-exact `ggml_vec_dot_q8_0_q8_0` (NEON dotprod branch) on pre-unpacked weight blocks.
@@ -896,6 +947,30 @@ mod tests {
                 assert!((got - want).abs() < 0.05, "got {got}, want {want}");
             }
         }
+    }
+
+    #[test]
+    fn lane_sums_fast_path_equals_scalar_reference() {
+        // Deterministic pseudo-random blocks covering the full i8 range, including -128.
+        let mut seed = 0x9e37_79b9_u32;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            (seed & 0xff) as u8 as i8
+        };
+        for _ in 0..2000 {
+            let mut w = [0i8; QK8_0];
+            let mut x = [0i8; QK8_0];
+            w.iter_mut().for_each(|v| *v = next());
+            x.iter_mut().for_each(|v| *v = next());
+            assert_eq!(lane_sums_i8(&w, &x), lane_sums_i8_scalar(&w, &x));
+        }
+        let extreme = [i8::MIN; QK8_0];
+        assert_eq!(
+            lane_sums_i8(&extreme, &extreme),
+            lane_sums_i8_scalar(&extreme, &extreme)
+        );
     }
 
     #[test]

@@ -14,6 +14,7 @@ use base64::Engine as _;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use metanoia_runtime::{AudioSink, Emitter};
 use metanoia_state::{Action, Verse};
+use metanoia_tts::estimate::SpeedEstimator;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -271,20 +272,26 @@ pub fn find_worker_binary() -> Option<PathBuf> {
             return Some(p);
         }
     }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let name = if cfg!(windows) {
-                "metanoia-tts.exe"
-            } else {
-                "metanoia-tts"
-            };
-            let sibling = dir.join(name);
-            if sibling.is_file() {
-                return Some(sibling);
-            }
-        }
-    }
-    None
+    let exe = std::env::current_exe().ok()?;
+    worker_beside(exe.parent()?)
+}
+
+/// The worker next to the app binary. In a dev tree (`target/debug/metanoia`) the optimized
+/// `target/release/metanoia-tts` is preferred: a debug worker is ~10x slower, and without this
+/// fallback a plain `cargo run` found no worker at all ("TTS worker 'metanoia-tts' not found").
+pub fn worker_beside(exe_dir: &Path) -> Option<PathBuf> {
+    let name = if cfg!(windows) {
+        "metanoia-tts.exe"
+    } else {
+        "metanoia-tts"
+    };
+    let release = (exe_dir.file_name() == Some(std::ffi::OsStr::new("debug")))
+        .then(|| exe_dir.parent().map(|t| t.join("release").join(name)))
+        .flatten();
+    release
+        .into_iter()
+        .chain(std::iter::once(exe_dir.join(name)))
+        .find(|p| p.is_file())
 }
 
 /// Decodes base64-encoded little-endian signed 16-bit mono PCM into normalized `f32` samples.
@@ -329,6 +336,8 @@ pub struct WorkerConfig {
     pub use_metal: bool,
     /// Skip opening a real `cpal` audio device (for headless tests).
     pub headless_audio: bool,
+    /// Where the learned synthesis speed is kept between sessions (`tts_speed.json`).
+    pub speed_file: Option<PathBuf>,
 }
 
 impl Default for WorkerConfig {
@@ -338,8 +347,11 @@ impl Default for WorkerConfig {
             voices_json: None,
             base_dir: None,
             model_dir: std::env::var_os("METANOIA_MODEL_DIR").map(PathBuf::from),
-            use_metal: cfg!(target_os = "macos"),
+            // CPU by default: Metal measured slower for this token-by-token decode (RTF 9.6 vs
+            // 6.5 on CPU, 2026-11-29), and release workers are built without the feature.
+            use_metal: false,
             headless_audio: false,
+            speed_file: None,
         }
     }
 }
@@ -365,25 +377,52 @@ struct AudioOutput {
     _shutdown: Option<std::sync::mpsc::Sender<()>>,
     sample_rate: u32,
     buffer: Arc<Mutex<VecDeque<f32>>>,
+    /// Output device this stream is bound to (empty when headless or unknown).
+    device_name: String,
+    /// Last CoreAudio/cpal stream error. A failed stream is reopened on the next Play.
+    stream_error: Arc<Mutex<Option<String>>>,
+    /// Samples (device rate) the device has actually played, and samples queued so far.
+    /// Verse highlights follow `played`, so they stay in sync while later verses synthesize.
+    played: Arc<AtomicU64>,
+    queued: Arc<AtomicU64>,
+}
+
+/// Silence pushed ahead of narration so the output device (Bluetooth routes in particular)
+/// is running before the first syllable instead of swallowing it.
+const LEAD_IN_SECS: f32 = 0.2;
+
+/// Name of the current default output device, used to notice route changes between plays.
+fn default_output_name() -> Option<String> {
+    cpal::default_host()
+        .default_output_device()
+        .and_then(|d| d.name().ok())
 }
 
 impl AudioOutput {
     fn open(headless: bool, paused: Arc<AtomicBool>) -> Self {
         let buffer = Arc::new(Mutex::new(VecDeque::<f32>::new()));
+        let stream_error = Arc::new(Mutex::new(None));
         if headless {
             return Self {
                 _shutdown: None,
                 sample_rate: 24_000,
                 buffer,
+                device_name: String::new(),
+                stream_error,
+                played: Arc::new(AtomicU64::new(0)),
+                queued: Arc::new(AtomicU64::new(0)),
             };
         }
         let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<Option<u32>>(1);
         let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
         let buf = buffer.clone();
+        let errs = stream_error.clone();
+        let played = Arc::new(AtomicU64::new(0));
+        let played_cb = played.clone();
         let spawned = std::thread::Builder::new()
             .name("metanoia-audio-out".into())
             .spawn(move || {
-                let opened = Self::try_open_cpal(buf, paused);
+                let opened = Self::try_open_cpal(buf, paused, errs, played_cb);
                 match opened {
                     Some((stream, rate)) => {
                         let _ = ready_tx.send(Some(rate));
@@ -397,23 +436,68 @@ impl AudioOutput {
             });
         if spawned.is_ok() {
             if let Ok(Some(sample_rate)) = ready_rx.recv() {
-                return Self {
+                let out = Self {
                     _shutdown: Some(stop_tx),
                     sample_rate,
                     buffer,
+                    device_name: default_output_name().unwrap_or_default(),
+                    stream_error,
+                    played,
+                    queued: Arc::new(AtomicU64::new(0)),
                 };
+                out.push(&vec![0.0; (LEAD_IN_SECS * 24_000.0) as usize], 24_000);
+                return out;
             }
+        }
+        if let Ok(mut e) = stream_error.lock() {
+            *e = Some("could not open the audio output device".into());
         }
         Self {
             _shutdown: None,
             sample_rate: 24_000,
             buffer,
+            device_name: String::new(),
+            stream_error,
+            played,
+            queued: Arc::new(AtomicU64::new(0)),
         }
+    }
+
+    /// Playback position in device samples. Headless (no device draining): everything queued
+    /// counts as played, so callers never wait on a device that isn't there.
+    fn position(&self) -> u64 {
+        if self._shutdown.is_none() {
+            return self.queued.load(Ordering::SeqCst);
+        }
+        self.played.load(Ordering::SeqCst)
+    }
+
+    fn queued(&self) -> u64 {
+        self.queued.load(Ordering::SeqCst)
+    }
+
+    /// True when this stream should be replaced: it errored, or the default output route changed.
+    fn stale(&self) -> bool {
+        if self._shutdown.is_none() {
+            return false;
+        }
+        let errored = self
+            .stream_error
+            .lock()
+            .map(|e| e.is_some())
+            .unwrap_or(true);
+        errored || default_output_name().is_some_and(|n| n != self.device_name)
+    }
+
+    fn take_error(&self) -> Option<String> {
+        self.stream_error.lock().ok().and_then(|mut e| e.take())
     }
 
     fn try_open_cpal(
         buffer: Arc<Mutex<VecDeque<f32>>>,
         paused: Arc<AtomicBool>,
+        errors: Arc<Mutex<Option<String>>>,
+        played: Arc<AtomicU64>,
     ) -> Option<(cpal::Stream, u32)> {
         let host = cpal::default_host();
         let device = host.default_output_device()?;
@@ -421,16 +505,23 @@ impl AudioOutput {
         let channels = usize::from(config.channels()).max(1);
         let sample_rate = config.sample_rate().0;
         let stream_config: cpal::StreamConfig = config.clone().into();
-        let err_fn = |_err: cpal::StreamError| {};
+        // Stream errors used to be dropped, so a dead stream played into the void until another
+        // app woke the device ("only plays when I hit play on a YouTube video", 2026-11-30).
+        let err_fn = move |err: cpal::StreamError| {
+            if let Ok(mut e) = errors.lock() {
+                *e = Some(format!("audio output: {err}"));
+            }
+        };
         let stream = match config.sample_format() {
             cpal::SampleFormat::F32 => {
                 let buf = buffer.clone();
                 let p = paused.clone();
+                let pl = played.clone();
                 device
                     .build_output_stream(
                         &stream_config,
                         move |data: &mut [f32], _| {
-                            fill_samples(&buf, &p, channels, data, |s| s);
+                            fill_samples(&buf, &p, &pl, channels, data, |s| s);
                         },
                         err_fn,
                         None,
@@ -440,11 +531,12 @@ impl AudioOutput {
             cpal::SampleFormat::I16 => {
                 let buf = buffer.clone();
                 let p = paused.clone();
+                let pl = played.clone();
                 device
                     .build_output_stream(
                         &stream_config,
                         move |data: &mut [i16], _| {
-                            fill_samples(&buf, &p, channels, data, |s| {
+                            fill_samples(&buf, &p, &pl, channels, data, |s| {
                                 (s.clamp(-1.0, 1.0) * 32767.0).round() as i16
                             });
                         },
@@ -456,11 +548,12 @@ impl AudioOutput {
             cpal::SampleFormat::U16 => {
                 let buf = buffer.clone();
                 let p = paused.clone();
+                let pl = played.clone();
                 device
                     .build_output_stream(
                         &stream_config,
                         move |data: &mut [u16], _| {
-                            fill_samples(&buf, &p, channels, data, |s| {
+                            fill_samples(&buf, &p, &pl, channels, data, |s| {
                                 ((s.clamp(-1.0, 1.0) * 0.5 + 0.5) * 65535.0).round() as u16
                             });
                         },
@@ -475,34 +568,36 @@ impl AudioOutput {
         Some((stream, sample_rate))
     }
 
-    fn push(&self, samples: &[f32], src_rate: u32) {
+    /// Queues `samples`; returns the playback position (device samples) where they start.
+    fn push(&self, samples: &[f32], src_rate: u32) -> u64 {
+        let converted = resample_linear(samples, src_rate, self.sample_rate);
+        let start = self
+            .queued
+            .fetch_add(converted.len() as u64, Ordering::SeqCst);
         if self._shutdown.is_none() {
             // Headless mode: no device is draining the buffer, so discard after decoding.
-            return;
+            return start;
         }
-        let converted = resample_linear(samples, src_rate, self.sample_rate);
         if let Ok(mut buf) = self.buffer.lock() {
             buf.extend(converted);
         }
+        start
     }
 
     fn clear(&self) {
         if let Ok(mut buf) = self.buffer.lock() {
             buf.clear();
+            // Dropped samples never play: move the queue end back to the play head.
+            self.queued
+                .store(self.played.load(Ordering::SeqCst), Ordering::SeqCst);
         }
-    }
-
-    fn is_empty(&self) -> bool {
-        if self._shutdown.is_none() {
-            return true;
-        }
-        self.buffer.lock().map(|b| b.is_empty()).unwrap_or(true)
     }
 }
 
 fn fill_samples<T: Copy>(
     buffer: &Mutex<VecDeque<f32>>,
     paused: &AtomicBool,
+    played: &AtomicU64,
     channels: usize,
     out: &mut [T],
     convert: impl Fn(f32) -> T,
@@ -519,11 +614,44 @@ fn fill_samples<T: Copy>(
             return;
         }
     };
+    let mut popped = 0u64;
     for frame in out.chunks_mut(channels) {
-        let sample = guard.pop_front().map(&convert).unwrap_or(silence);
+        let sample = match guard.pop_front() {
+            Some(s) => {
+                popped += 1;
+                convert(s)
+            }
+            None => silence,
+        };
         frame.fill(sample);
     }
+    played.fetch_add(popped, Ordering::SeqCst);
 }
+
+/// Trims a verse's leading and trailing silence to fixed, natural margins (`lead` / `tail`
+/// seconds), so consecutive verses flow with an even pause instead of the model's variable
+/// dead air. Audio below `threshold` amplitude counts as silence; all-silent input is kept.
+pub fn trim_silence(samples: &[f32], rate: u32, lead: f32, tail: f32, threshold: f32) -> &[f32] {
+    let loud = |x: &f32| x.abs() > threshold;
+    let (Some(first), Some(last)) = (
+        samples.iter().position(loud),
+        samples.iter().rposition(loud),
+    ) else {
+        return samples;
+    };
+    let lead_n = (lead * rate as f32) as usize;
+    let tail_n = (tail * rate as f32) as usize;
+    let start = first.saturating_sub(lead_n);
+    let end = (last + 1 + tail_n).min(samples.len());
+    &samples[start..end]
+}
+
+/// How much synthesized audio may sit queued ahead of the play head. Bounded so Stop and
+/// Pause stay instant and a long chapter doesn't synthesize far ahead of the listener.
+const MAX_LOOKAHEAD_SECS: f32 = 20.0;
+
+/// How many upcoming verses the playback-start decision looks at.
+const PLAN_WINDOW_VERSES: usize = 6;
 
 /// Desktop `AudioSink` backed by the resident `metanoia-tts` worker binary and `cpal`.
 pub struct DesktopAudioSink {
@@ -537,6 +665,8 @@ pub struct DesktopAudioSink {
     last_error: Mutex<Option<String>>,
     /// Narration pitch multiplier as `f32` bits (see [`DesktopAudioSink::set_pitch`]).
     pitch_bits: AtomicU32,
+    /// Learned synthesis speed: when to start playback so a reading never stalls.
+    speed: Mutex<SpeedEstimator>,
 }
 
 impl fmt::Debug for DesktopAudioSink {
@@ -574,6 +704,12 @@ mod pitch_tests {
 
 impl DesktopAudioSink {
     pub fn new(config: WorkerConfig) -> Self {
+        let speed = config
+            .speed_file
+            .as_deref()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default();
         Self {
             config,
             worker: Mutex::new(None),
@@ -584,6 +720,7 @@ impl DesktopAudioSink {
             active_request: Mutex::new(None),
             last_error: Mutex::new(None),
             pitch_bits: AtomicU32::new(1.0_f32.to_bits()),
+            speed: Mutex::new(speed),
         }
     }
 
@@ -720,21 +857,94 @@ impl DesktopAudioSink {
         slot.as_mut().ok_or_else(|| "worker slot empty".to_string())
     }
 
+    /// Opens the output fresh on the current default device when there is none, or when the
+    /// existing stream errored or the system output route changed since it was opened.
     fn ensure_audio(&self) {
         if let Ok(mut guard) = self.audio.lock() {
+            if let Some(err) = guard.as_ref().and_then(AudioOutput::take_error) {
+                self.set_error(err);
+                *guard = None;
+            }
+            if guard.as_ref().is_some_and(AudioOutput::stale) {
+                *guard = None;
+            }
             if guard.is_none() {
-                *guard = Some(AudioOutput::open(
-                    self.config.headless_audio,
-                    self.paused.clone(),
-                ));
+                let out = AudioOutput::open(self.config.headless_audio, self.paused.clone());
+                if let Some(err) = out.take_error() {
+                    self.set_error(err);
+                }
+                *guard = Some(out);
             }
         }
     }
 
-    fn push_audio(&self, samples: &[f32], sample_rate: u32) {
-        if let Ok(guard) = self.audio.lock() {
-            if let Some(audio) = guard.as_ref() {
-                audio.push(samples, pitch_rate(sample_rate, self.pitch()));
+    /// Releases the output device once narration is over, so the app holds no audio stream
+    /// while idle and the next Play binds to whatever device is then the default.
+    fn release_audio(&self) {
+        if let Ok(mut guard) = self.audio.lock() {
+            *guard = None;
+        }
+    }
+
+    /// Queues audio; returns where it starts in the playback timeline.
+    fn push_audio(&self, samples: &[f32], sample_rate: u32) -> Option<u64> {
+        let guard = self.audio.lock().ok()?;
+        let audio = guard.as_ref()?;
+        Some(audio.push(samples, pitch_rate(sample_rate, self.pitch())))
+    }
+
+    /// Queues held verses back to back and records where each starts.
+    fn flush_held(&self, held: &mut Vec<(u16, Vec<f32>, u32)>, marks: &mut VecDeque<(u16, u64)>) {
+        for (number, audio, rate) in held.drain(..) {
+            if let Some(start) = self.push_audio(&audio, rate) {
+                marks.push_back((number, start));
+            }
+        }
+    }
+
+    /// Folds one verse's timing into the speed estimator and saves it.
+    fn learn_speed(&self, chars: usize, audio_secs: f64, compute_secs: f64) {
+        let Ok(mut speed) = self.speed.lock() else {
+            return;
+        };
+        speed.observe(chars, audio_secs, compute_secs);
+        if let (Some(path), Ok(json)) = (&self.config.speed_file, serde_json::to_string(&*speed)) {
+            // Best effort: a lost estimate only costs one slower start next session.
+            let _ = std::fs::write(path, json);
+        }
+    }
+
+    /// Learned real-time factor (compute seconds per audio second) for this device.
+    pub fn speed(&self) -> SpeedEstimator {
+        self.speed.lock().map(|s| *s).unwrap_or_default()
+    }
+
+    /// Seconds of audio queued but not yet played.
+    fn lookahead_secs(&self) -> f32 {
+        self.audio
+            .lock()
+            .ok()
+            .and_then(|g| {
+                g.as_ref().map(|a| {
+                    a.queued().saturating_sub(a.position()) as f32 / a.sample_rate.max(1) as f32
+                })
+            })
+            .unwrap_or(0.0)
+    }
+
+    /// Emits `TtsVerseStarted` for every queued verse whose audio the device has reached.
+    fn emit_due(&self, marks: &mut VecDeque<(u16, u64)>, emit: &Emitter) {
+        let pos = self
+            .audio
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(AudioOutput::position));
+        let Some(pos) = pos else {
+            return;
+        };
+        while marks.front().is_some_and(|&(_, start)| pos >= start) {
+            if let Some((number, _)) = marks.pop_front() {
+                emit(Action::TtsVerseStarted { number });
             }
         }
     }
@@ -744,25 +954,6 @@ impl DesktopAudioSink {
             if let Some(audio) = guard.as_ref() {
                 audio.clear();
             }
-        }
-    }
-
-    fn wait_audio_drain(&self, gen: u64) {
-        loop {
-            if self.generation.load(Ordering::SeqCst) != gen {
-                self.clear_audio();
-                return;
-            }
-            let empty = self
-                .audio
-                .lock()
-                .ok()
-                .and_then(|g| g.as_ref().map(AudioOutput::is_empty))
-                .unwrap_or(true);
-            if empty {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(15));
         }
     }
 
@@ -802,13 +993,26 @@ impl AudioSink for DesktopAudioSink {
             }
         };
 
-        for verse in &verses {
+        // Pipeline: verse N+1 synthesizes while verse N plays, so a chapter reads without a
+        // synthesis pause at every verse boundary (founder: "it pauses in between each verse").
+        // Each verse's start position is remembered; its highlight fires when playback gets there.
+        let mut marks: VecDeque<(u16, u64)> = VecDeque::new();
+        // Playback is held until the speed estimator says the queued verses cover the predicted
+        // render time of what follows: one short wait up front, then no stalls.
+        let mut held_verses: Vec<(u16, Vec<f32>, u32)> = Vec::new();
+        let mut released = false;
+        for (index, verse) in verses.iter().enumerate() {
+            let render_started = std::time::Instant::now();
             if !self.wait_while_paused(gen) {
                 return;
             }
-            emit(Action::TtsVerseStarted {
-                number: verse.number,
-            });
+            // Bound the lookahead so Stop/Pause stay instant.
+            while self.generation.load(Ordering::SeqCst) == gen
+                && self.lookahead_secs() > MAX_LOOKAHEAD_SECS
+            {
+                self.emit_due(&mut marks, &emit);
+                std::thread::sleep(Duration::from_millis(20));
+            }
             let req_id = format!("g{gen}-v{}", verse.number);
             if let Ok(mut active) = self.active_request.lock() {
                 *active = Some(req_id.clone());
@@ -828,6 +1032,10 @@ impl AudioSink for DesktopAudioSink {
             }
 
             let mut cancel_sent = false;
+            // Whole verses are queued (then silence-trimmed): pushing chunks as they arrived
+            // starved the speaker while synthesis ran slower than real time ("glitchy").
+            let mut held: Vec<f32> = Vec::new();
+            let mut held_rate = 24_000u32;
             loop {
                 if !cancel_sent && self.generation.load(Ordering::SeqCst) != gen {
                     let _ =
@@ -843,20 +1051,60 @@ impl AudioSink for DesktopAudioSink {
                         return;
                     }
                 };
+                // Keep highlights moving while the next verse synthesizes.
+                self.emit_due(&mut marks, &emit);
                 match ev["event"].as_str().unwrap_or_default() {
                     "chunk" => {
                         if self.generation.load(Ordering::SeqCst) != gen {
                             continue;
                         }
-                        let rate = ev["sample_rate"].as_u64().unwrap_or(24_000) as u32;
+                        held_rate = ev["sample_rate"].as_u64().unwrap_or(24_000) as u32;
                         if let Some(b64) = ev["pcm_b64"].as_str() {
                             match pcm16_le_b64_to_f32(b64) {
-                                Ok(samples) => self.push_audio(&samples, rate),
+                                Ok(samples) => held.extend_from_slice(&samples),
                                 Err(err) => self.set_error(err),
                             }
                         }
                     }
-                    "done" => break,
+                    "done" => {
+                        if !held.is_empty() && self.generation.load(Ordering::SeqCst) == gen {
+                            let audio_secs = held.len() as f64 / f64::from(held_rate.max(1));
+                            self.learn_speed(
+                                verse.text.chars().count(),
+                                audio_secs,
+                                render_started.elapsed().as_secs_f64(),
+                            );
+                            let trimmed = trim_silence(&held, held_rate, 0.04, 0.22, 0.01);
+                            if released {
+                                if let Some(start) = self.push_audio(trimmed, held_rate) {
+                                    marks.push_back((verse.number, start));
+                                }
+                            } else {
+                                held_verses.push((verse.number, trimmed.to_vec(), held_rate));
+                                let buffered: f64 = held_verses
+                                    .iter()
+                                    .map(|(_, a, r)| a.len() as f64 / f64::from((*r).max(1)))
+                                    .sum();
+                                let upcoming: Vec<&str> = verses
+                                    .iter()
+                                    .skip(index + 1)
+                                    .take(PLAN_WINDOW_VERSES)
+                                    .map(|v| v.text.as_str())
+                                    .collect();
+                                let go = self
+                                    .speed
+                                    .lock()
+                                    .map(|s| s.ready_to_play(buffered, &upcoming))
+                                    .unwrap_or(true);
+                                if go {
+                                    self.flush_held(&mut held_verses, &mut marks);
+                                    released = true;
+                                }
+                            }
+                            self.emit_due(&mut marks, &emit);
+                        }
+                        break;
+                    }
                     "error" => {
                         let msg = ev["message"]
                             .as_str()
@@ -876,10 +1124,26 @@ impl AudioSink for DesktopAudioSink {
             if self.generation.load(Ordering::SeqCst) != gen {
                 return;
             }
-            self.wait_audio_drain(gen);
+        }
+
+        // Short readings may finish synthesizing before the hold is released.
+        if !released {
+            self.flush_held(&mut held_verses, &mut marks);
+        }
+        // Let the queue play out, still advancing highlights.
+        loop {
+            if self.generation.load(Ordering::SeqCst) != gen {
+                return;
+            }
+            self.emit_due(&mut marks, &emit);
+            if marks.is_empty() && self.lookahead_secs() <= 0.0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(15));
         }
 
         if self.generation.load(Ordering::SeqCst) == gen {
+            self.release_audio();
             emit(Action::TtsFinished);
         }
     }
@@ -969,6 +1233,54 @@ mod tests {
     }
 
     #[test]
+    fn trim_silence_keeps_even_margins_around_speech() {
+        let rate = 1000;
+        let mut v = vec![0.0f32; 500];
+        v.extend(vec![0.5f32; 100]);
+        v.extend(vec![0.0f32; 900]);
+        let t = trim_silence(&v, rate, 0.04, 0.22, 0.01);
+        // 40 ms lead + 100 speech + 220 ms tail.
+        assert_eq!(t.len(), 40 + 100 + 220);
+        assert!(t[40] > 0.4 && t[39] == 0.0);
+        // All-silent audio is left alone.
+        let quiet = vec![0.0f32; 50];
+        assert_eq!(trim_silence(&quiet, rate, 0.04, 0.22, 0.01).len(), 50);
+        // Margins never run past the ends.
+        let edge = vec![0.5f32; 10];
+        assert_eq!(trim_silence(&edge, rate, 0.04, 0.22, 0.01).len(), 10);
+    }
+
+    #[test]
+    fn dev_builds_prefer_the_release_worker_then_the_sibling() {
+        let dir = tempfile::tempdir().unwrap();
+        let debug = dir.path().join("target/debug");
+        let release = dir.path().join("target/release");
+        std::fs::create_dir_all(&debug).unwrap();
+        std::fs::create_dir_all(&release).unwrap();
+        let name = if cfg!(windows) {
+            "metanoia-tts.exe"
+        } else {
+            "metanoia-tts"
+        };
+        assert_eq!(worker_beside(&debug), None);
+        std::fs::write(debug.join(name), b"").unwrap();
+        assert_eq!(worker_beside(&debug), Some(debug.join(name)));
+        std::fs::write(release.join(name), b"").unwrap();
+        assert_eq!(worker_beside(&debug), Some(release.join(name)));
+        // A shipped app (not under target/debug) only uses its own sibling.
+        let app = dir.path().join("Metanoia.app/Contents/MacOS");
+        std::fs::create_dir_all(&app).unwrap();
+        assert_eq!(worker_beside(&app), None);
+    }
+
+    #[test]
+    fn worker_defaults_to_cpu_not_metal() {
+        // Regression: the app passed --metal to a worker built without Metal, which then
+        // refused to start ("TTS worker closed stdout unexpectedly", 2026.11.29).
+        assert!(!WorkerConfig::default().use_metal);
+    }
+
+    #[test]
     fn voice_catalog_separates_narrators_and_clones_and_persists() {
         let dir = tempfile::tempdir().unwrap();
         let wav = dir.path().join("sample.wav");
@@ -1031,6 +1343,7 @@ done
             model_dir: None,
             use_metal: false,
             headless_audio: true,
+            speed_file: None,
         });
         let events: Arc<Mutex<Vec<Action>>> = Arc::new(Mutex::new(Vec::new()));
         let ev_clone = events.clone();
@@ -1069,6 +1382,7 @@ done
             model_dir: None,
             use_metal: false,
             headless_audio: true,
+            speed_file: None,
         });
         let events: Arc<Mutex<Vec<Action>>> = Arc::new(Mutex::new(Vec::new()));
         let ev_clone = events.clone();
@@ -1142,6 +1456,7 @@ done
             model_dir: None,
             use_metal: false,
             headless_audio: true,
+            speed_file: None,
         });
         // Register before worker has spawned.
         sink.register_voice("frjohn", &wav, Some("In the beginning"))

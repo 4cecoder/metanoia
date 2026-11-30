@@ -595,6 +595,9 @@ pub fn verse_row_styled(
     let compact = verse_row_is_compact(ui.available_width(), number_width);
 
     let background = ui.painter().add(Shape::Noop);
+    // The scripture label is selectable, so it takes clicks (including right-clicks) before the
+    // row does; the row response is unioned with it below.
+    let mut text_response: Option<Response> = None;
     let scope = ui.scope_builder(UiBuilder::new().sense(Sense::click()), |ui| {
         ui.horizontal_top(|ui| {
             if style.show_number {
@@ -621,13 +624,15 @@ pub fn verse_row_styled(
                 egui::vec2(text_w, 0.0),
                 Layout::top_down(Align::LEFT),
                 |ui| {
-                    ui.add(
-                        Label::new(
-                            RichText::new(text)
-                                .font(egui::FontId::new(font_size, fonts::scripture_family()))
-                                .color(p.fg_scripture),
-                        )
-                        .wrap(),
+                    text_response = Some(
+                        ui.add(
+                            Label::new(
+                                RichText::new(text)
+                                    .font(egui::FontId::new(font_size, fonts::scripture_family()))
+                                    .color(p.fg_scripture),
+                            )
+                            .wrap(),
+                        ),
                     );
                 },
             );
@@ -676,7 +681,10 @@ pub fn verse_row_styled(
         }
     };
 
-    let row = scope.response.clone();
+    let row = match &text_response {
+        Some(text) => scope.response.clone().union(text.clone()),
+        None => scope.response.clone(),
+    };
     let rect = row.rect;
     let hovered = ui.rect_contains_pointer(rect);
     if hovered != hovered_before {

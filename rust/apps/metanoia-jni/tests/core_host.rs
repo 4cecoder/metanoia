@@ -156,10 +156,16 @@ fn waker_fires_when_a_worker_result_is_ready() -> TestResult {
         wakes.load(Ordering::SeqCst) > 0,
         "no wake callback received"
     );
-    assert!(
-        handles::poll(&table, id)?,
-        "poll should report the loaded chapter"
-    );
+    // A navigate yields several worker results; the first wake can arrive before the chapter
+    // itself, so poll (as the Android UI does on every wake) until it reports the change.
+    let mut changed = false;
+    while !changed && Instant::now() < deadline + Duration::from_secs(5) {
+        changed = handles::poll(&table, id)?;
+        if !changed {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    assert!(changed, "poll should report the loaded chapter");
     handles::close(&table, id)?;
     Ok(())
 }

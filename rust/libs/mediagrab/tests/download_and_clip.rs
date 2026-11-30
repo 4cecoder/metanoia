@@ -154,7 +154,7 @@ fn chunked_range_download_retries_and_reassembles() {
         initial_backoff_ms: 0,
         timeout_secs: 5,
     };
-    let dl = download_chunked(&http, "https://example.com/audio.wav", None, &cfg);
+    let dl = download_chunked(&http, "https://example.com/audio.wav", None, &[], &cfg);
     assert!(dl.is_ok(), "chunked download failed: {dl:?}");
     if let Ok(m) = dl {
         assert_eq!(m.bytes, payload);
@@ -333,4 +333,110 @@ fn end_to_end_youtube_grab_offline_mock() {
         assert_eq!(r.clip.sample_rate, TARGET_SAMPLE_RATE);
         assert!((r.clip.duration_secs() - 1.5).abs() < 0.001);
     }
+}
+
+/// YouTube where ANDROID_VR's stream URL is refused (403, as with token-gated URLs) and the
+/// IOS stream is only served to the iOS client's User-Agent - the founder's real failure mode
+/// ("Grab failed: network error: HTTP 403 downloading https://rr1---...googlevideo.com/...c=IOS").
+struct PerClientMockHttp {
+    wav_bytes: Vec<u8>,
+    stream_user_agents: std::sync::Mutex<Vec<String>>,
+}
+
+impl HttpClient for PerClientMockHttp {
+    fn get(&self, url: &str, headers: &[(String, String)]) -> Result<HttpResponse> {
+        let ok = |body: Vec<u8>, ct: &str| HttpResponse {
+            status: 200,
+            content_type: Some(ct.to_string()),
+            content_length: None,
+            content_range_total: None,
+            body,
+        };
+        if url.contains("watch?v=") {
+            return Ok(ok(Vec::new(), "text/html"));
+        }
+        let ua = headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("User-Agent"))
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default();
+        if let Ok(mut seen) = self.stream_user_agents.lock() {
+            seen.push(ua.clone());
+        }
+        let forbidden = HttpResponse {
+            status: 403,
+            content_type: None,
+            content_length: None,
+            content_range_total: None,
+            body: Vec::new(),
+        };
+        if url.contains("c=VISIONOS") || url.contains("c=TVHTML5") || url.contains("c=ANDROID_VR") {
+            return Ok(forbidden);
+        }
+        if url.contains("c=IOS") && !ua.contains("com.google.ios.youtube") {
+            return Ok(forbidden);
+        }
+        let mut resp = ok(self.wav_bytes.clone(), "audio/wav");
+        resp.content_length = Some(self.wav_bytes.len() as u64);
+        Ok(resp)
+    }
+
+    fn post_json(&self, _url: &str, _headers: &[(String, String)], body: &str) -> Result<String> {
+        let client = ["VISIONOS", "TVHTML5", "ANDROID_VR", "IOS", "WEB"]
+            .into_iter()
+            .find(|c| body.contains(&format!("\"{c}\"")))
+            .unwrap_or("WEB");
+        Ok(format!(
+            r#"{{
+          "playabilityStatus": {{ "status": "OK" }},
+          "videoDetails": {{ "videoId": "dQw4w9WgXcQ", "title": "T", "author": "A", "lengthSeconds": "3" }},
+          "streamingData": {{ "adaptiveFormats": [ {{
+            "itag": 251,
+            "url": "https://rr1.googlevideo.com/videoplayback?itag=251&c={client}",
+            "mimeType": "audio/wav", "bitrate": 160000, "audioSampleRate": "24000"
+          }} ] }}
+        }}"#
+        ))
+    }
+}
+
+#[test]
+fn youtube_grab_uses_the_issuing_clients_identity_and_falls_back_on_403() {
+    let wav = make_sine_wav(24_000, 1, 3.0, 330.0);
+    let http = PerClientMockHttp {
+        wav_bytes: wav,
+        stream_user_agents: std::sync::Mutex::new(Vec::new()),
+    };
+    let grabber = MediaGrabber::new(http);
+    let req = GrabRequest {
+        url: "https://youtu.be/dQw4w9WgXcQ".to_string(),
+        start_sec: None,
+        end_sec: None,
+        max_duration_sec: Some(1.5),
+    };
+    let res = grabber.grab(&req);
+    assert!(
+        res.is_ok(),
+        "grab should fall back to a working client: {res:?}"
+    );
+}
+
+#[test]
+fn forbidden_media_download_is_a_typed_short_error() {
+    let http = PerClientMockHttp {
+        wav_bytes: Vec::new(),
+        stream_user_agents: std::sync::Mutex::new(Vec::new()),
+    };
+    let err = download_chunked(
+        &http,
+        "https://rr1---sn-x.googlevideo.com/videoplayback?c=ANDROID_VR&sig=very-long",
+        None,
+        &[],
+        &DownloadConfig::default(),
+    )
+    .unwrap_err();
+    let msg = err.to_string();
+    assert!(matches!(err, GrabError::Forbidden { .. }), "{msg}");
+    assert!(msg.contains("rr1---sn-x.googlevideo.com"), "{msg}");
+    assert!(!msg.contains("sig="), "no giant URL in the message: {msg}");
 }

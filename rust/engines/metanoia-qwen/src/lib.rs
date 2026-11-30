@@ -13,6 +13,7 @@
 
 pub mod bpe;
 pub mod config;
+pub mod cpu;
 pub mod generate;
 pub mod gguf;
 pub mod kv_cache;

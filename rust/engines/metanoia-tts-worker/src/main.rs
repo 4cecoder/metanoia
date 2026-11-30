@@ -9,7 +9,7 @@ use std::io::{self, BufReader};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use metanoia_qwen::pipeline::{DeviceKind, LoadOptions, QwenTts};
+use metanoia_qwen::pipeline::{LoadOptions, QwenTts};
 use metanoia_tts::voice::VoiceRegistry;
 use metanoia_tts::worker::{serve, WorkerInfo};
 use metanoia_tts_worker::QwenEngine;
@@ -41,7 +41,11 @@ fn run() -> Result<(), String> {
                         .map_err(|e| format!("--threads: {e}"))?,
                 )
             }
-            "--metal" => opts.device = DeviceKind::Metal,
+            // Without the feature, fall back to CPU instead of failing the model load.
+            #[cfg(feature = "metal")]
+            "--metal" => opts.device = metanoia_qwen::pipeline::DeviceKind::Metal,
+            #[cfg(not(feature = "metal"))]
+            "--metal" => eprintln!("metanoia-tts: built without Metal; using the CPU"),
             other => return Err(format!("unknown argument {other}")),
         }
     }

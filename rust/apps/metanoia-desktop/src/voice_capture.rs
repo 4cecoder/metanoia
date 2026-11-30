@@ -17,10 +17,12 @@ use metanoia_media::{
     waveform_peaks, ClipRange, GrabRequest, MediaService, ReqwestHttpClient, TARGET_SAMPLE_RATE,
 };
 
+use crate::clip_player::ClipPlayer;
 use crate::tts::{DesktopAudioSink, VoiceCatalog, VoiceEntry};
+use crate::voice_wizard::{self, Gate, SavedVoice, WizardState};
 
 /// Number of vertical bars rendered in the waveform preview.
-pub const WAVEFORM_BUCKETS: usize = 96;
+pub const WAVEFORM_BUCKETS: usize = 320;
 
 /// Recommended minimum reference-clip length for `suggest_clip`.
 pub const SUGGEST_MIN_SECS: f32 = 10.0;
@@ -41,6 +43,9 @@ pub struct LoadedClip {
     pub suggested_name: Option<String>,
     pub trim_start: f32,
     pub trim_end: f32,
+    /// Where this clip starts on the source's own timeline (a clip fetched from 1:19 of a
+    /// video has offset 79 s). Times shown to the user are `offset + local`.
+    pub source_offset: f32,
 }
 
 impl LoadedClip {
@@ -59,6 +64,7 @@ impl LoadedClip {
             suggested_name,
             trim_start: 0.0,
             trim_end: duration_secs,
+            source_offset: 0.0,
         };
         if duration_secs > SUGGEST_MAX_SECS {
             clip.apply_suggest_clip();
@@ -93,6 +99,95 @@ impl LoadedClip {
     pub fn trimmed_duration(&self) -> f32 {
         (self.trim_end - self.trim_start).max(0.0)
     }
+
+    /// Selection start on the source timeline.
+    pub fn source_start(&self) -> f32 {
+        self.source_offset + self.trim_start
+    }
+
+    /// Selection end on the source timeline.
+    pub fn source_end(&self) -> f32 {
+        self.source_offset + self.trim_end
+    }
+
+    /// Moves the start handle to a source time, keeping the end handle where it is.
+    pub fn set_source_start(&mut self, source_secs: f32) {
+        let end = self.trim_end;
+        self.trim_start =
+            (source_secs - self.source_offset).clamp(0.0, (end - MIN_TRIM_SPAN_SECS).max(0.0));
+        self.clamp_trim();
+    }
+
+    /// Moves the end handle to a source time, keeping the start handle where it is.
+    pub fn set_source_end(&mut self, source_secs: f32) {
+        self.trim_end = source_secs - self.source_offset;
+        self.clamp_trim();
+    }
+
+    /// Typed start time: unlike dragging, a start past the end carries the end along, keeping
+    /// the selection length (so typing 1:44 then 1:54 works in either order).
+    pub fn type_source_start(&mut self, source_secs: f32) {
+        let span = (self.trim_end - self.trim_start).max(MIN_TRIM_SPAN_SECS);
+        let local = (source_secs - self.source_offset).clamp(0.0, self.duration_secs);
+        if local + MIN_TRIM_SPAN_SECS > self.trim_end {
+            self.trim_end = (local + span).min(self.duration_secs);
+        }
+        self.trim_start = local;
+        self.clamp_trim();
+    }
+
+    /// Typed end time: an end before the start carries the start back, keeping the length.
+    pub fn type_source_end(&mut self, source_secs: f32) {
+        let span = (self.trim_end - self.trim_start).max(MIN_TRIM_SPAN_SECS);
+        let local = (source_secs - self.source_offset).clamp(0.0, self.duration_secs);
+        if local < self.trim_start + MIN_TRIM_SPAN_SECS {
+            self.trim_start = (local - span).max(0.0);
+        }
+        self.trim_end = local;
+        self.clamp_trim();
+    }
+
+    pub fn nudge_start(&mut self, delta: f32) {
+        self.set_source_start(self.source_start() + delta);
+    }
+
+    pub fn nudge_end(&mut self, delta: f32) {
+        self.set_source_end(self.source_end() + delta);
+    }
+
+    /// The selected samples (24 kHz mono).
+    pub fn selection_samples(&self) -> &[f32] {
+        let sr = TARGET_SAMPLE_RATE as f32;
+        let a = ((self.trim_start * sr) as usize).min(self.samples_24k.len());
+        let b = ((self.trim_end * sr) as usize).clamp(a, self.samples_24k.len());
+        &self.samples_24k[a..b]
+    }
+}
+
+/// Short, plain-language text for a failed grab (the full error stays in the log).
+pub fn friendly_media_error(err: &metanoia_media::MediaError) -> String {
+    use metanoia_media::MediaError as E;
+    match err {
+        E::InvalidUrl(_) => "That doesn't look like a valid link.".into(),
+        E::Unavailable { .. } => "That video isn't available.".into(),
+        E::Private { .. } => "That video is private.".into(),
+        E::AgeRestricted { .. } => "That video needs a sign-in (age-restricted).".into(),
+        E::LiveStream { .. } => "Live streams can't be used. Try a recording.".into(),
+        E::GeoBlocked { .. } => "That video is blocked in your region.".into(),
+        E::ExtractorOutdated(_) => "YouTube changed something. Update Metanoia and retry.".into(),
+        E::UnsupportedMedia(_) => "That audio format isn't supported.".into(),
+        E::Decode(_) => "Couldn't read the audio from that link.".into(),
+        E::Network(_) => "Network problem. Check your connection and retry.".into(),
+        E::InvalidRange { .. } => "That start time is past the end of the video.".into(),
+        E::CacheIo(_) => "Couldn't save the audio. Check disk space.".into(),
+    }
+}
+
+/// `~/Downloads`, if a home directory is known.
+pub fn downloads_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(|h| PathBuf::from(h).join("Downloads"))
 }
 
 /// Synchronously import an audio file via `metanoia-media::MediaService::import_bytes`.
@@ -135,27 +230,45 @@ pub fn import_file_sync(path: &Path, cache_dir: &Path) -> Result<LoadedClip, Str
     ))
 }
 
-/// Synchronously grab an audio clip from a YouTube or direct media URL.
-pub fn grab_url_sync(url: &str, cache_dir: &Path) -> Result<LoadedClip, String> {
+/// Synchronously grab audio from a YouTube or direct media URL. With `start_near`, fetches a
+/// 60 s window around it and preselects 10 s from it; without, up to the first three minutes.
+pub fn grab_url_sync(
+    url: &str,
+    cache_dir: &Path,
+    start_near: Option<f32>,
+) -> Result<LoadedClip, String> {
     let trimmed = url.trim();
     if trimmed.is_empty() {
-        return Err("Enter a media or YouTube URL.".to_string());
+        return Err("Paste a link first.".to_string());
     }
+    let plan = voice_wizard::plan_grab(start_near);
     let service = MediaService::new(ReqwestHttpClient::default(), cache_dir);
-    let req = GrabRequest::new(trimmed);
+    let mut req = GrabRequest::new(trimmed);
+    req.start_sec = Some(plan.start_sec);
+    req.end_sec = plan.end_sec;
+    req.max_duration_sec = plan.max_duration_sec;
     let handoff = service
         .grab_clip(&req)
-        .map_err(|e| format!("Grab failed: {e}"))?;
+        .map_err(|e| friendly_media_error(&e))?;
     let clip = read_clip_samples(&handoff.wav_path)
-        .map_err(|e| format!("Failed to load grabbed clip: {e}"))?;
+        .map_err(|_| "Couldn't read the downloaded audio.".to_string())?;
     if clip.samples.is_empty() {
-        return Err("Grabbed media contained no audio samples.".to_string());
+        return Err("That link had no audio in the requested range.".to_string());
     }
     let label = handoff
         .title
         .clone()
         .unwrap_or_else(|| handoff.source_url.clone());
-    Ok(LoadedClip::from_samples(clip.samples, label, handoff.title))
+    let mut loaded = LoadedClip::from_samples(clip.samples, label, handoff.title);
+    loaded.source_offset = plan.start_sec as f32;
+    if let Some(near) = start_near {
+        let (a, b) =
+            voice_wizard::default_selection(near - loaded.source_offset, loaded.duration_secs);
+        loaded.trim_start = a;
+        loaded.trim_end = b;
+        loaded.clamp_trim();
+    }
+    Ok(loaded)
 }
 
 /// Mix interleaved `f32` frames down to mono.
@@ -467,10 +580,16 @@ pub struct VoiceCaptureState {
     pub consent_checked: bool,
     pub loaded_clip: Option<LoadedClip>,
     pub feedback: Option<(String, bool)>,
+    /// Wizard navigation state (steps, source card, saved voice).
+    pub wizard: WizardState,
+    /// Where "Export clip" writes; `None` means `~/Downloads`.
+    pub export_dir: Option<PathBuf>,
     cache_dir: PathBuf,
     clones_dir: PathBuf,
     pending_job: Option<(String, mpsc::Receiver<Result<LoadedClip, String>>)>,
     mic: Option<MicRecorder>,
+    player: Option<ClipPlayer>,
+    job_started: Option<Instant>,
 }
 
 impl fmt::Debug for VoiceCaptureState {
@@ -497,10 +616,14 @@ impl VoiceCaptureState {
             consent_checked: false,
             loaded_clip: None,
             feedback: None,
+            wizard: WizardState::default(),
+            export_dir: None,
             cache_dir: data_dir.join("media_cache"),
             clones_dir: data_dir.join("voices"),
             pending_job: None,
             mic: None,
+            player: None,
+            job_started: None,
         }
     }
 
@@ -545,21 +668,103 @@ impl VoiceCaptureState {
 
     /// Load a clip directly (used after background jobs or in deterministic tests).
     pub fn set_loaded_clip(&mut self, clip: LoadedClip) {
+        self.stop_playback();
         if self.voice_name.trim().is_empty() {
             if let Some(suggested) = &clip.suggested_name {
                 self.voice_name = suggested.clone();
             }
         }
-        let summary = format!(
-            "Loaded '{}' ({:.1}s). Trim or click Suggest clip, then confirm consent to save.",
-            clip.source_label, clip.duration_secs
-        );
+        self.transcript.clear();
         self.loaded_clip = Some(clip);
-        self.feedback = Some((summary, false));
+        self.feedback = None;
+        self.wizard.on_clip_loaded();
+    }
+
+    /// Facts the wizard's Next / Save gates depend on.
+    pub fn gate(&self) -> Gate {
+        Gate {
+            has_audio: self.loaded_clip.is_some(),
+            busy: self.is_busy(),
+            recording: self.is_recording(),
+            selection_secs: self
+                .loaded_clip
+                .as_ref()
+                .map_or(0.0, LoadedClip::trimmed_duration),
+            name_ok: !self.voice_name.trim().is_empty(),
+            consent: self.consent_checked,
+        }
+    }
+
+    /// Seconds since the current grab or import began.
+    pub fn busy_secs(&self) -> f32 {
+        self.job_started.map_or(0.0, |t| t.elapsed().as_secs_f32())
+    }
+
+    /// Opens the wizard from scratch (drops any previous clip, name, transcript, consent).
+    pub fn open_wizard(&mut self) {
+        self.stop_playback();
+        self.loaded_clip = None;
+        self.voice_name.clear();
+        self.transcript.clear();
+        self.consent_checked = false;
+        self.feedback = None;
+        self.wizard.open();
+    }
+
+    /// Closes the wizard, stopping any preview and microphone capture.
+    pub fn close_wizard(&mut self) {
+        self.stop_playback();
+        self.mic = None;
+        self.wizard.close();
+    }
+
+    /// Plays the selected range through the default output; reports a short error if it can't.
+    pub fn play_selection(&mut self) {
+        self.stop_playback();
+        let Some(clip) = &self.loaded_clip else {
+            return;
+        };
+        match ClipPlayer::start(clip.selection_samples().to_vec()) {
+            Ok(p) => self.player = Some(p),
+            Err(e) => self.feedback = Some((e, true)),
+        }
+    }
+
+    pub fn stop_playback(&mut self) {
+        self.player = None;
+    }
+
+    pub fn is_playing(&self) -> bool {
+        self.player.is_some()
+    }
+
+    /// Playhead on the clip's local timeline while previewing.
+    pub fn playhead_local(&self) -> Option<f32> {
+        let clip = self.loaded_clip.as_ref()?;
+        self.player
+            .as_ref()
+            .map(|p| (clip.trim_start + p.position_secs()).min(clip.trim_end))
+    }
+
+    /// Writes the trimmed clip to `<dir>/<slug of name>.wav`.
+    pub fn export_clip_to(&self, dir: &Path, name: &str) -> Result<PathBuf, String> {
+        let clip = self
+            .loaded_clip
+            .as_ref()
+            .ok_or_else(|| "No clip to export.".to_string())?;
+        let path = dir.join(format!("{}.wav", slugify_voice_name(name)));
+        std::fs::create_dir_all(dir)
+            .map_err(|e| format!("Couldn't create {}: {e}", dir.display()))?;
+        trim_and_write_wav(&clip.samples_24k, clip.trim_start, clip.trim_end, &path)
+            .map_err(|e| format!("Export failed: {e}"))?;
+        Ok(path)
     }
 
     /// Poll any in-flight URL grab or file import job.
     pub fn poll(&mut self) {
+        if self.player.as_ref().is_some_and(ClipPlayer::is_finished) {
+            self.player = None;
+        }
         let Some((_, rx)) = &self.pending_job else {
             return;
         };
@@ -587,19 +792,21 @@ impl VoiceCaptureState {
         }
         let url = self.url_input.trim().to_string();
         if url.is_empty() {
-            self.feedback = Some(("Enter a media or YouTube URL.".into(), true));
+            self.feedback = Some(("Paste a link first.".into(), true));
             return;
         }
+        let near = voice_wizard::effective_start(&url, &self.wizard.start_near);
         let cache_dir = self.cache_dir.clone();
         let ctx_bg = ctx.clone();
         let (tx, rx) = mpsc::sync_channel(1);
-        self.pending_job = Some(("Grabbing audio from URL...".into(), rx));
+        self.job_started = Some(Instant::now());
+        self.pending_job = Some(("Fetching audio...".into(), rx));
         self.feedback = None;
 
         let spawned = thread::Builder::new()
             .name("metanoia-url-grab".into())
             .spawn(move || {
-                let res = grab_url_sync(&url, &cache_dir);
+                let res = grab_url_sync(&url, &cache_dir, near);
                 let _ = tx.send(res);
                 ctx_bg.request_repaint();
             });
@@ -623,7 +830,8 @@ impl VoiceCaptureState {
         let cache_dir = self.cache_dir.clone();
         let ctx_bg = ctx.clone();
         let (tx, rx) = mpsc::sync_channel(1);
-        self.pending_job = Some(("Importing audio file...".into(), rx));
+        self.job_started = Some(Instant::now());
+        self.pending_job = Some(("Opening audio file...".into(), rx));
         self.feedback = None;
 
         let spawned = thread::Builder::new()
@@ -728,6 +936,10 @@ impl VoiceCaptureState {
         self.voice_name.clear();
         self.transcript.clear();
         self.consent_checked = false;
+        self.wizard.saved = Some(SavedVoice {
+            id: entry.id.clone(),
+            label: entry.label.clone(),
+        });
         Ok(entry)
     }
 }
@@ -771,6 +983,59 @@ mod tests {
 
         assert_eq!(rms_level(&[]), 0.0);
         assert!((rms_level(&[0.5, -0.5, 0.5, -0.5]) - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn selection_times_are_source_times_not_window_offsets() {
+        // A 60 s window fetched from 1:19 of a video; the user trims to 1:44-1:54.
+        let mut clip = LoadedClip::from_samples(vec![0.1; 24_000 * 60], "v".into(), None);
+        clip.source_offset = 79.0;
+        clip.type_source_start(104.0);
+        clip.type_source_end(114.0);
+        assert!((clip.trim_start - 25.0).abs() < 1e-4);
+        assert!((clip.trim_end - 35.0).abs() < 1e-4);
+        assert!((clip.source_start() - 104.0).abs() < 1e-4);
+        assert!((clip.source_end() - 114.0).abs() < 1e-4);
+        assert_eq!(clip.selection_samples().len(), 24_000 * 10);
+
+        // Typing an earlier end first carries the start back.
+        clip.type_source_end(90.0);
+        assert!((clip.source_end() - 90.0).abs() < 1e-3 && clip.trim_start < clip.trim_end);
+        // Handles never cross, and clamp to the fetched window.
+        clip.set_source_start(500.0);
+        assert!(clip.trim_start < clip.trim_end);
+        clip.set_source_end(10.0);
+        assert!(clip.trim_end > clip.trim_start);
+        clip.nudge_end(0.1);
+        assert!(clip.trim_end <= clip.duration_secs);
+    }
+
+    #[test]
+    fn media_errors_become_short_sentences() {
+        use metanoia_media::MediaError;
+        let msg = friendly_media_error(&MediaError::Network("dns failure at 1.2.3.4".into()));
+        assert!(msg.len() < 60 && !msg.contains("1.2.3.4"));
+        assert!(friendly_media_error(&MediaError::Private {
+            video_id: "x".into()
+        })
+        .contains("private"));
+    }
+
+    #[test]
+    fn export_writes_the_trimmed_wav_by_slug() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut capture = VoiceCaptureState::new(tmp.path());
+        assert!(capture.export_clip_to(tmp.path(), "x").is_err());
+        let mut clip = LoadedClip::from_samples(vec![0.2; 24_000 * 6], "c".into(), None);
+        clip.trim_start = 1.0;
+        clip.trim_end = 3.0;
+        capture.set_loaded_clip(clip);
+        let path = capture
+            .export_clip_to(&tmp.path().join("dl"), "Tovia Test")
+            .unwrap();
+        assert!(path.ends_with("tovia_test.wav"));
+        let back = read_clip_samples(&path).unwrap();
+        assert!((back.samples.len() as f32 / 24_000.0 - 2.0).abs() < 0.05);
     }
 
     #[test]

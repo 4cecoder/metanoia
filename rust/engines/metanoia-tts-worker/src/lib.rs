@@ -169,6 +169,29 @@ impl Engine for QwenEngine {
                     ok
                 })
                 .map_err(eng)?;
+            for (name, ms) in [
+                ("ref", s.ref_ms),
+                ("prefill", s.prefill_ms),
+                ("talker", s.talker_ms),
+                ("predictor", s.predictor_ms),
+                ("codec", s.codec_ms),
+                ("first_audio", s.first_audio_ms),
+                ("total", s.total_ms),
+            ] {
+                match stats.timings_ms.iter_mut().find(|(n, _)| n == name) {
+                    Some((_, acc)) if name != "first_audio" => *acc += ms,
+                    Some(_) => {}
+                    None => stats.timings_ms.push((name.to_string(), ms)),
+                }
+            }
+            stats.stops.push(
+                match s.stop {
+                    Stop::Eos => "eos",
+                    Stop::MaxNew => "max_new",
+                    Stop::Cancelled => "cancelled",
+                }
+                .to_string(),
+            );
             if stopped || s.stop == Stop::Cancelled {
                 stats.cancelled = true;
                 break;

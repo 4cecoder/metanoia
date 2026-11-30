@@ -996,3 +996,37 @@ fn clone_jordan_talker_stage_bisect() {
     let prefill = clone_prefill(&l);
     talker_stage_bisect("clone_jordan", "QWEN_TK_DUMP_CLONE", &mut l, prefill);
 }
+
+/// Micro-benchmark: wall time of one code-predictor frame (15 sequential passes), best and
+/// median of 30. Compare `RAYON_NUM_THREADS=1` with the default pool to see threading overhead.
+#[test]
+#[ignore = "benchmark; needs the real GGUF models"]
+fn bench_predictor_frame() {
+    let mut l = load();
+    let case = "plain";
+    let golden = golden_frames(case);
+    let (_, h1) = read_bin(case, "talker-hidden-step1.bin");
+    let f1 = golden[1];
+    let mut times = Vec::new();
+    for _ in 0..30 {
+        let t = Instant::now();
+        let _ =
+            l.cp.predict_frame(
+                &h1,
+                f1[0],
+                &sub_params(),
+                SEED,
+                c0_subseq(1, FRAME_CODES),
+                None,
+            )
+            .expect("predict");
+        times.push(t.elapsed().as_secs_f64() * 1e3);
+    }
+    times.sort_by(f64::total_cmp);
+    eprintln!(
+        "[bench] predictor frame: best {:.1} ms, median {:.1} ms (threads {})",
+        times[0],
+        times[times.len() / 2],
+        std::env::var("RAYON_NUM_THREADS").unwrap_or_else(|_| "default".into())
+    );
+}

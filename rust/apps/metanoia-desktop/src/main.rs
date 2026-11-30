@@ -72,6 +72,7 @@ fn main() -> ExitCode {
     let audio_sink = Arc::new(DesktopAudioSink::new(WorkerConfig {
         voices_json: found_voices.as_ref().map(|(p, _)| p.clone()),
         base_dir: Some(voice_base),
+        speed_file: Some(data_dir.join("tts_speed.json")),
         ..WorkerConfig::default()
     }));
     audio_sink.seed_clones(&voices);
@@ -107,7 +108,12 @@ fn main() -> ExitCode {
             Some(g) => [g.width.max(480.0), g.height.max(320.0)],
             None => [w as f32, h as f32],
         })
-        .with_min_inner_size([480.0, 320.0]);
+        .with_min_inner_size([480.0, 320.0])
+        // macOS: no grey system title bar; content runs under the traffic lights, which sit in
+        // the gutter left of the glass header (no-ops on other platforms).
+        .with_fullsize_content_view(true)
+        .with_titlebar_shown(false)
+        .with_title_shown(false);
     if let Some(g) = saved_window {
         viewport = viewport.with_position([g.x, g.y]);
     }

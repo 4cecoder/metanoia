@@ -26,7 +26,8 @@ thiserror = "2"
 regex = "1"
 url = "2"
 hound = "3"
-symphonia = { version = "0.5", default-features = false, features = ["mp3", "ogg", "vorbis"] }
+# aac + isomp4: YouTube m4a/AAC streams (pure Rust; symphonia has no Opus decoder).
+symphonia = { version = "0.5", default-features = false, features = ["mp3", "ogg", "vorbis", "aac", "isomp4"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "blocking", "json"], optional = true }
 clap = { version = "4", features = ["derive"], optional = true }
 
