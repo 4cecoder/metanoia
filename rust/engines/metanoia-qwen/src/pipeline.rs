@@ -263,12 +263,14 @@ fn make_device(kind: DeviceKind) -> Result<Device> {
 impl QwenTts {
     /// Loads every model from `model_dir` (the two GGUFs of the model pack).
     pub fn load(model_dir: &Path, opts: &LoadOptions) -> Result<Self> {
-        if let Some(n) = opts.threads {
-            // Err means the global pool already exists; keep it.
-            let _ = rayon::ThreadPoolBuilder::new()
-                .num_threads(n)
-                .build_global();
-        }
+        // Default: performance cores only. On big.LITTLE CPUs (Apple Silicon, Pixel Tensor) every
+        // parallel matvec otherwise waits on the slow efficiency cores: the code predictor ran a
+        // frame in 63 ms on 4 threads vs 145 ms on all 8 of an M-series Mac (2026-11-30).
+        let n = opts.threads.unwrap_or_else(crate::cpu::performance_cores);
+        // Err means the global pool already exists; keep it.
+        let _ = rayon::ThreadPoolBuilder::new()
+            .num_threads(n)
+            .build_global();
         let device = make_device(opts.device)?;
         let gguf = GgufFile::open(model_dir.join(TALKER_GGUF))?;
         let cfg = TalkerConfig::from_gguf(&gguf)?;
