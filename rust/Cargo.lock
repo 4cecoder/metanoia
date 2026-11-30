@@ -3214,6 +3214,8 @@ dependencies = [
  "metanoia-assets",
  "metanoia-db",
  "metanoia-runtime",
+ "metanoia-state",
+ "metanoia-update",
  "serde_json",
  "tempfile",
 ]

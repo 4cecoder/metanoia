@@ -101,6 +101,7 @@ class ReaderActivity : ComponentActivity() {
                 val core = CoreViewModel(handle)
                 core.dispatch(CoreAction.navigate(startPassage(start, books)))
                 intent?.dataString?.let { core.dispatch(CoreAction.openLink(it)) }
+                core.dispatch(CoreAction.checkForUpdate(System.currentTimeMillis(), com.bytecats.metanoia.BuildConfig.VERSION_NAME))
                 vm = core
             } catch (t: Throwable) {
                 failure = t.message ?: t.javaClass.simpleName
@@ -177,7 +178,13 @@ private fun AppShell(core: CoreViewModel, state: CoreState, books: List<BookEntr
                                 else -> {}
                             }
                         },
-                        icon = { Icon(p.icon, contentDescription = null) },
+                        icon = {
+                            if (p == Page.SETTINGS && state.updateNotice != null) {
+                                androidx.compose.material3.BadgedBox(badge = { androidx.compose.material3.Badge() }) { Icon(p.icon, contentDescription = null) }
+                            } else {
+                                Icon(p.icon, contentDescription = null)
+                            }
+                        },
                         label = { Text(p.label) },
                     )
                 }

@@ -281,7 +281,7 @@ fun SettingsScreen(core: CoreViewModel, state: CoreState, titles: Map<String, St
     fun set(vararg f: Pair<String, Any?>) = core.dispatch(CoreAction.updateSettings(*f))
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
         PageTitle("Settings")
-        UpdateCard()
+        UpdateCard(core, state)
 
         StatsCard(state, titles)
 

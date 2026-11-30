@@ -157,6 +157,8 @@ data class StatsSummary(
     val firstReadMs: Long? = null,
 )
 
+data class UpdateNotice(val tag: String, val url: String)
+
 data class ReadingClock(val startedMs: Long? = null, val recorded: Boolean = false)
 
 data class ScrollAnchor(
@@ -240,6 +242,8 @@ data class CoreState(
     val stats: Job<StatsSummary> = Job.Idle,
     val reading: ReadingClock = ReadingClock(),
     val userError: String? = null,
+    /** A newer release found by the Rust update check (`check_for_update`), not yet dismissed. */
+    val updateNotice: UpdateNotice? = null,
 ) {
     companion object {
         /** Parses a snapshot from `CoreHandle.snapshotJson()`. Throws on malformed JSON. */
@@ -289,6 +293,7 @@ private fun parseState(o: JSONObject): CoreState = CoreState(
         ReadingClock(startedMs = it.optLongOrNull("started_ms"), recorded = it.getBoolean("recorded"))
     },
     userError = o.optStringOrNull("user_error"),
+    updateNotice = o.optJSONObject("update_notice")?.let { UpdateNotice(it.getString("tag"), it.getString("url")) },
 )
 
 private fun parseReaderWindow(o: JSONObject): ReaderWindow = ReaderWindow(
@@ -572,6 +577,12 @@ object CoreAction {
     fun loadStats(): String = obj("load_stats")
 
     fun tick(nowMs: Long): String = obj("tick", "now_ms" to nowMs)
+
+    /** Asks Rust to check GitHub for a release newer than [current] (at most once a day). */
+    fun checkForUpdate(nowMs: Long, current: String): String =
+        obj("check_for_update", "now_ms" to nowMs, "current" to current)
+
+    fun dismissUpdate(): String = obj("dismiss_update")
 }
 
 /** A value already encoded as JSON, embedded as is. */

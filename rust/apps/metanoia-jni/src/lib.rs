@@ -23,3 +23,4 @@ pub mod error;
 pub mod handles;
 mod jni_api;
 pub mod packs;
+pub mod update;

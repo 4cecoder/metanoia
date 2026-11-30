@@ -87,6 +87,12 @@ pub fn parse_release_list(body: &str) -> Result<Option<Release>, UpdateError> {
 /// Leading `v` is ignored. `None` when the tag has no numeric core.
 pub fn parse_version(tag: &str) -> Option<(Vec<u64>, bool)> {
     let t = tag.trim().trim_start_matches(['v', 'V']);
+    // `2026.11.30-g3a38858` (an app build of the 2026.11.30 tag) carries the commit as build
+    // metadata; it is the release itself, not a pre-release of it.
+    let t = match t.rsplit_once("-g") {
+        Some((core, sha)) if sha.len() >= 7 && sha.bytes().all(|b| b.is_ascii_hexdigit()) => core,
+        _ => t,
+    };
     let (core, pre) = match t.find(['-', '+']) {
         Some(i) => (&t[..i], true),
         None => (t, false),
@@ -163,6 +169,45 @@ fn get(url: &str) -> Result<String, UpdateError> {
         .map_err(|e| UpdateError::Transport(e.to_string()))
 }
 
+/// Downloads the latest release's Android APK into `dir` and verifies its SHA-256 (from
+/// GitHub's asset digest or the release's `SHA256SUMS`). Returns the APK path. An APK
+/// that can't be verified is never returned.
+pub fn download_android_apk(
+    dir: &std::path::Path,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<std::path::PathBuf, String> {
+    let body =
+        get(&format!("{API_BASE}/repos/{REPO}/releases/latest")).map_err(|e| e.to_string())?;
+    let value: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+    let release = parse_release(&value).map_err(|e| e.to_string())?;
+    let asset = plan::pick_asset(&release.assets, &release.tag, "android", "aarch64")
+        .ok_or_else(|| format!("release {} has no Android APK", release.tag))?;
+    let sums = match plan::sums_asset(&release.assets) {
+        Some(s) if asset.sha256.is_none() => Some(plan::parse_sums(
+            &fetch::get_text(&s.url).map_err(|e| e.to_string())?,
+        )),
+        _ => None,
+    };
+    let expected = plan::expected_digest(asset, sums.as_ref())
+        .ok_or_else(|| format!("{} has no checksum; refusing to install it", asset.name))?;
+    if !plan::is_trusted_url(&asset.url, false) {
+        return Err(format!("untrusted download URL: {}", asset.url));
+    }
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let part = dir.join(format!("{}.part", asset.name));
+    fetch::download_verified(
+        &asset.url,
+        &part,
+        &expected,
+        fetch::Limits::default(),
+        progress,
+    )
+    .map_err(|e| e.to_string())?;
+    let apk = dir.join(&asset.name);
+    std::fs::rename(&part, &apk).map_err(|e| e.to_string())?;
+    Ok(apk)
+}
+
 /// Prefilled "new issue" link. Carries only what the user typed plus the app version and
 /// platform; the caller must not add personal data.
 pub fn report_issue_url(title: &str, body: &str, app_version: &str, platform: &str) -> String {
@@ -205,6 +250,14 @@ mod tests {
         assert!(!is_newer("1.0.0-rc.1", "1.0.0"));
         assert!(is_newer("1.0.0", "1.0.0-rc.1"));
         assert!(is_newer("1.0.1-rc.1", "1.0.0"));
+    }
+
+    #[test]
+    fn a_build_of_a_tag_is_that_release() {
+        assert!(!is_newer("2026.11.30", "2026.11.30-g3a38858"));
+        assert!(is_newer("2026.12.01", "2026.11.30-g3a38858"));
+        assert!(!is_newer("2026.11.29", "2026.11.30-g3a38858"));
+        assert!(!is_newer("1.0.0-rc.1", "1.0.0-g3a38858"));
     }
 
     #[test]

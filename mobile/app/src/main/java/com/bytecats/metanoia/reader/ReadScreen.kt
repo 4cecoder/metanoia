@@ -94,6 +94,11 @@ private sealed interface Row {
         override val block = p
     }
 
+    data class Fallback(val p: Passage) : Row {
+        override val key = "f:${p.book}:${p.chapter}"
+        override val block = p
+    }
+
     data class Status(val p: Passage, val text: String?) : Row {
         override val key = "s:${p.book}:${p.chapter}"
         override val block = p
@@ -111,6 +116,14 @@ internal fun witnessLabel(id: String): String = when (id) {
 internal fun ref(titles: Map<String, String>, book: String, chapter: Int, verse: Int? = null) =
     "${titles[book] ?: book} $chapter" + (verse?.let { ":$it" } ?: "")
 
+/** True when the chapter is in Greek script (the composite falls back to English when a Greek witness is missing). */
+internal fun looksGreek(verses: List<Verse>): Boolean {
+    val sample = verses.take(3).joinToString(" ") { it.text }
+    val greek = sample.count { it in '\u0370'..'\u03FF' || it in '\u1F00'..'\u1FFF' }
+    val latin = sample.count { it in 'a'..'z' || it in 'A'..'Z' }
+    return greek >= latin
+}
+
 private fun rows(state: CoreState): List<Row> {
     val current = ChapterBlock(state.passage, state.chapter, state.parallel)
     val blocks = state.reader.before + current + state.reader.after
@@ -122,6 +135,7 @@ private fun rows(state: CoreState): List<Row> {
             is Job.Ready -> if (v.value.isEmpty()) {
                 out += Row.Status(b.passage, "Not in the ${witnessLabel(state.passage.version)} Bible")
             } else {
+                if (state.passage.version == Witnesses.GREEK_BIBLE && !looksGreek(v.value)) out += Row.Fallback(b.passage)
                 val par = (b.parallel as? Job.Ready)?.value?.associate { it.number to it.text }
                 v.value.forEach { out += Row.VerseRow(b.passage, it, par?.get(it.number), isCurrent) }
             }
@@ -156,6 +170,12 @@ fun ReadScreen(core: CoreViewModel, state: CoreState, books: List<BookEntry>, ti
                     when (val r = rows[i]) {
                         is Row.Heading -> ChapterHeading(r.p, titles)
                         is Row.Status -> StatusRow(r.text)
+                        is Row.Fallback -> Text(
+                            "No Greek text installed for this book yet · showing Brenton's English Septuagint",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.padding(bottom = 8.dp),
+                        )
                         is Row.VerseRow -> VerseItem(
                             row = r,
                             state = state,
@@ -175,6 +195,7 @@ fun ReadScreen(core: CoreViewModel, state: CoreState, books: List<BookEntry>, ti
                 }
             }
         }
+        FirstRunTip()
         SelectionBar(state, titles, visible = sheetVerse == null && state.selection.size > 1, onActions = {
             sheetVerse = state.selection.min()
         }, onClear = { core.dispatch(CoreAction.clearSelection()) })
@@ -458,3 +479,28 @@ internal fun shareText(context: Context, text: String) {
 
 @Composable
 internal fun rememberContext(): Context = LocalContext.current
+
+/** Shown once: verse actions are behind a tap, which nothing else on screen hints at. */
+@Composable
+private fun FirstRunTip() {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("reader", Context.MODE_PRIVATE) }
+    var show by remember { mutableStateOf(!prefs.getBoolean("tip_verse_actions", false)) }
+    Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.BottomCenter) {
+        AnimatedVisibility(show, enter = fadeIn(), exit = fadeOut()) {
+            Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 8.dp) {
+                Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Tap a verse to highlight, bookmark, add a note or study the Greek. Hold to select several.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = {
+                        show = false
+                        prefs.edit().putBoolean("tip_verse_actions", true).apply()
+                    }) { Text("Got it") }
+                }
+            }
+        }
+    }
+}

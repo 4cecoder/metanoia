@@ -50,6 +50,9 @@ fn is_hex_sha256(s: &str) -> bool {
 
 /// Release asset name for a platform (`std::env::consts` OS/ARCH values), as built by release.yml.
 pub fn asset_name(tag: &str, os: &str, arch: &str) -> Option<String> {
+    if (os, arch) == ("android", "aarch64") {
+        return Some(format!("metanoia-android-{tag}.apk"));
+    }
     let (plat, ext) = match (os, arch) {
         ("macos", "aarch64") => ("macos-arm64", "zip"),
         ("linux", "x86_64") => ("linux-x64", "tar.gz"),

@@ -59,6 +59,18 @@ object NativeCore {
         return nativeBooks(contentDir, canon)
     }
 
+    /**
+     * Downloads the latest release APK into [dir] and verifies its SHA-256 in Rust.
+     * Returns the APK path. Blocking; throws on any failure.
+     */
+    fun downloadUpdate(dir: String): String {
+        check(loaded)
+        return nativeDownloadUpdate(dir)
+    }
+
+    @JvmStatic
+    private external fun nativeDownloadUpdate(dir: String): String
+
     @JvmStatic
     private external fun nativeBooks(contentDir: String, canon: String): String
 

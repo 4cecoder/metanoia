@@ -102,7 +102,8 @@ impl Drop for CoreThread {
 
 fn run(paths: Paths, rx: Receiver<Cmd>, ready: Sender<Result<(), JniError>>) {
     let mut rt = match Runtime::new(paths) {
-        Ok(rt) => {
+        Ok(mut rt) => {
+            rt.set_integrations(std::sync::Arc::new(crate::update::AndroidIntegrations));
             let _ = ready.send(Ok(()));
             rt
         }

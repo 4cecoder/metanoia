@@ -178,3 +178,18 @@ pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeBooks(
         new_jstring(env, &json)
     })
 }
+
+/// Downloads the latest release APK into `dir` and verifies its SHA-256. Returns the APK
+/// path; throws on any failure (no checksum, bad digest, network). Blocking.
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeDownloadUpdate(
+    mut env: JNIEnv,
+    _class: JClass,
+    dir: JString,
+) -> jstring {
+    guarded(&mut env, std::ptr::null_mut(), |env| {
+        let dir = PathBuf::from(read_string(env, &dir)?);
+        let path = crate::update::download_apk(&dir).map_err(JniError::Runtime)?;
+        new_jstring(env, &path)
+    })
+}
