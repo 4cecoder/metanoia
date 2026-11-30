@@ -153,6 +153,10 @@ fn bar_button(
     response
 }
 
+/// Room left of the header for the macOS traffic lights: the window uses a full-size content
+/// view with no system title bar (founder ask 2026-11-29: "clean up ... nicer smoother").
+pub const TRAFFIC_LIGHTS_INSET: f32 = if cfg!(target_os = "macos") { 72.0 } else { 0.0 };
+
 pub fn show(
     ui: &mut Ui,
     state: &State,
@@ -165,7 +169,24 @@ pub fn show(
         .frame(Frame::NONE)
         .show_separator_line(false)
         .show(ui, |ui| {
-            let rect = ui.max_rect().shrink(space::SM);
+            let full = ui.max_rect();
+            // The whole header strip drags the window (double-click zooms), like a title bar.
+            // Added first, so the controls drawn on top of it keep their own clicks.
+            let drag = ui.interact(
+                full,
+                egui::Id::unique("metanoia.titlebar_drag"),
+                egui::Sense::click_and_drag(),
+            );
+            if drag.drag_started() {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            }
+            if drag.double_clicked() {
+                let maximized = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+            }
+            let mut rect = full.shrink(space::SM);
+            rect.min.x += TRAFFIC_LIGHTS_INSET;
             glass_panel_at(ui, sink, rect, radius::PANEL, Depth::Z2, |ui| {
                 let density = Density::for_width(rect.width());
                 ui.horizontal_centered(|ui| {
