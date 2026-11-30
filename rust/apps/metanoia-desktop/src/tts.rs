@@ -271,20 +271,26 @@ pub fn find_worker_binary() -> Option<PathBuf> {
             return Some(p);
         }
     }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let name = if cfg!(windows) {
-                "metanoia-tts.exe"
-            } else {
-                "metanoia-tts"
-            };
-            let sibling = dir.join(name);
-            if sibling.is_file() {
-                return Some(sibling);
-            }
-        }
-    }
-    None
+    let exe = std::env::current_exe().ok()?;
+    worker_beside(exe.parent()?)
+}
+
+/// The worker next to the app binary. In a dev tree (`target/debug/metanoia`) the optimized
+/// `target/release/metanoia-tts` is preferred: a debug worker is ~10x slower, and without this
+/// fallback a plain `cargo run` found no worker at all ("TTS worker 'metanoia-tts' not found").
+pub fn worker_beside(exe_dir: &Path) -> Option<PathBuf> {
+    let name = if cfg!(windows) {
+        "metanoia-tts.exe"
+    } else {
+        "metanoia-tts"
+    };
+    let release = (exe_dir.file_name() == Some(std::ffi::OsStr::new("debug")))
+        .then(|| exe_dir.parent().map(|t| t.join("release").join(name)))
+        .flatten();
+    release
+        .into_iter()
+        .chain(std::iter::once(exe_dir.join(name)))
+        .find(|p| p.is_file())
 }
 
 /// Decodes base64-encoded little-endian signed 16-bit mono PCM into normalized `f32` samples.
@@ -1016,6 +1022,29 @@ mod tests {
         assert!(!should_start_playback(0.1, 0.01));
         // Just barely real time is not enough margin.
         assert!(!should_start_playback(1.0, 1.0));
+    }
+
+    #[test]
+    fn dev_builds_prefer_the_release_worker_then_the_sibling() {
+        let dir = tempfile::tempdir().unwrap();
+        let debug = dir.path().join("target/debug");
+        let release = dir.path().join("target/release");
+        std::fs::create_dir_all(&debug).unwrap();
+        std::fs::create_dir_all(&release).unwrap();
+        let name = if cfg!(windows) {
+            "metanoia-tts.exe"
+        } else {
+            "metanoia-tts"
+        };
+        assert_eq!(worker_beside(&debug), None);
+        std::fs::write(debug.join(name), b"").unwrap();
+        assert_eq!(worker_beside(&debug), Some(debug.join(name)));
+        std::fs::write(release.join(name), b"").unwrap();
+        assert_eq!(worker_beside(&debug), Some(release.join(name)));
+        // A shipped app (not under target/debug) only uses its own sibling.
+        let app = dir.path().join("Metanoia.app/Contents/MacOS");
+        std::fs::create_dir_all(&app).unwrap();
+        assert_eq!(worker_beside(&app), None);
     }
 
     #[test]
