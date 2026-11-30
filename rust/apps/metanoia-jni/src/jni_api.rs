@@ -162,3 +162,19 @@ pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeResolveP
         new_jstring(env, &json)
     })
 }
+
+/// Book list of `canon` (`"orthodox"`, ...) as JSON, read from the shards in `content_dir`.
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeBooks(
+    mut env: JNIEnv,
+    _class: JClass,
+    content_dir: JString,
+    canon: JString,
+) -> jstring {
+    guarded(&mut env, std::ptr::null_mut(), |env| {
+        let dir = PathBuf::from(read_string(env, &content_dir)?);
+        let canon = read_string(env, &canon)?;
+        let json = crate::books::list(&dir, &canon)?.to_string();
+        new_jstring(env, &json)
+    })
+}
