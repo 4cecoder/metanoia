@@ -4,6 +4,12 @@
 //! of any kind when nightly builds are opted in) and reports it only when it is newer than the
 //! running version. The request carries a generic User-Agent and nothing about the user.
 
+pub mod fetch;
+pub mod plan;
+pub mod stage;
+pub mod swap;
+pub mod updater;
+
 use std::time::Duration;
 
 use serde_json::Value;
@@ -32,6 +38,8 @@ pub struct Release {
     pub name: String,
     pub url: String,
     pub prerelease: bool,
+    /// Downloadable files attached to the release (may be empty).
+    pub assets: Vec<plan::Asset>,
 }
 
 /// Parses one release object (`/releases/latest`).
@@ -53,6 +61,7 @@ pub fn parse_release(value: &Value) -> Result<Release, UpdateError> {
         name,
         url,
         prerelease,
+        assets: plan::parse_assets(value),
     })
 }
 
@@ -237,6 +246,7 @@ mod tests {
             name: tag.into(),
             url: "u".into(),
             prerelease: false,
+            assets: vec![],
         };
         assert_eq!(newer_than(Some(rel("0.1.0")), "0.1.0"), None);
         assert_eq!(newer_than(Some(rel("0.2.0")), "0.1.0"), Some(rel("0.2.0")));
