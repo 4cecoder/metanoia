@@ -14,6 +14,7 @@ use base64::Engine as _;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use metanoia_runtime::{AudioSink, Emitter};
 use metanoia_state::{Action, Verse};
+use metanoia_tts::estimate::SpeedEstimator;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -335,6 +336,8 @@ pub struct WorkerConfig {
     pub use_metal: bool,
     /// Skip opening a real `cpal` audio device (for headless tests).
     pub headless_audio: bool,
+    /// Where the learned synthesis speed is kept between sessions (`tts_speed.json`).
+    pub speed_file: Option<PathBuf>,
 }
 
 impl Default for WorkerConfig {
@@ -348,6 +351,7 @@ impl Default for WorkerConfig {
             // 6.5 on CPU, 2026-11-29), and release workers are built without the feature.
             use_metal: false,
             headless_audio: false,
+            speed_file: None,
         }
     }
 }
@@ -646,6 +650,9 @@ pub fn trim_silence(samples: &[f32], rate: u32, lead: f32, tail: f32, threshold:
 /// Pause stay instant and a long chapter doesn't synthesize far ahead of the listener.
 const MAX_LOOKAHEAD_SECS: f32 = 20.0;
 
+/// How many upcoming verses the playback-start decision looks at.
+const PLAN_WINDOW_VERSES: usize = 6;
+
 /// Desktop `AudioSink` backed by the resident `metanoia-tts` worker binary and `cpal`.
 pub struct DesktopAudioSink {
     config: WorkerConfig,
@@ -658,6 +665,8 @@ pub struct DesktopAudioSink {
     last_error: Mutex<Option<String>>,
     /// Narration pitch multiplier as `f32` bits (see [`DesktopAudioSink::set_pitch`]).
     pitch_bits: AtomicU32,
+    /// Learned synthesis speed: when to start playback so a reading never stalls.
+    speed: Mutex<SpeedEstimator>,
 }
 
 impl fmt::Debug for DesktopAudioSink {
@@ -695,6 +704,12 @@ mod pitch_tests {
 
 impl DesktopAudioSink {
     pub fn new(config: WorkerConfig) -> Self {
+        let speed = config
+            .speed_file
+            .as_deref()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default();
         Self {
             config,
             worker: Mutex::new(None),
@@ -705,6 +720,7 @@ impl DesktopAudioSink {
             active_request: Mutex::new(None),
             last_error: Mutex::new(None),
             pitch_bits: AtomicU32::new(1.0_f32.to_bits()),
+            speed: Mutex::new(speed),
         }
     }
 
@@ -877,6 +893,32 @@ impl DesktopAudioSink {
         Some(audio.push(samples, pitch_rate(sample_rate, self.pitch())))
     }
 
+    /// Queues held verses back to back and records where each starts.
+    fn flush_held(&self, held: &mut Vec<(u16, Vec<f32>, u32)>, marks: &mut VecDeque<(u16, u64)>) {
+        for (number, audio, rate) in held.drain(..) {
+            if let Some(start) = self.push_audio(&audio, rate) {
+                marks.push_back((number, start));
+            }
+        }
+    }
+
+    /// Folds one verse's timing into the speed estimator and saves it.
+    fn learn_speed(&self, chars: usize, audio_secs: f64, compute_secs: f64) {
+        let Ok(mut speed) = self.speed.lock() else {
+            return;
+        };
+        speed.observe(chars, audio_secs, compute_secs);
+        if let (Some(path), Ok(json)) = (&self.config.speed_file, serde_json::to_string(&*speed)) {
+            // Best effort: a lost estimate only costs one slower start next session.
+            let _ = std::fs::write(path, json);
+        }
+    }
+
+    /// Learned real-time factor (compute seconds per audio second) for this device.
+    pub fn speed(&self) -> SpeedEstimator {
+        self.speed.lock().map(|s| *s).unwrap_or_default()
+    }
+
     /// Seconds of audio queued but not yet played.
     fn lookahead_secs(&self) -> f32 {
         self.audio
@@ -955,7 +997,12 @@ impl AudioSink for DesktopAudioSink {
         // synthesis pause at every verse boundary (founder: "it pauses in between each verse").
         // Each verse's start position is remembered; its highlight fires when playback gets there.
         let mut marks: VecDeque<(u16, u64)> = VecDeque::new();
-        for verse in &verses {
+        // Playback is held until the speed estimator says the queued verses cover the predicted
+        // render time of what follows: one short wait up front, then no stalls.
+        let mut held_verses: Vec<(u16, Vec<f32>, u32)> = Vec::new();
+        let mut released = false;
+        for (index, verse) in verses.iter().enumerate() {
+            let render_started = std::time::Instant::now();
             if !self.wait_while_paused(gen) {
                 return;
             }
@@ -1021,11 +1068,40 @@ impl AudioSink for DesktopAudioSink {
                     }
                     "done" => {
                         if !held.is_empty() && self.generation.load(Ordering::SeqCst) == gen {
+                            let audio_secs = held.len() as f64 / f64::from(held_rate.max(1));
+                            self.learn_speed(
+                                verse.text.chars().count(),
+                                audio_secs,
+                                render_started.elapsed().as_secs_f64(),
+                            );
                             let trimmed = trim_silence(&held, held_rate, 0.04, 0.22, 0.01);
-                            if let Some(start) = self.push_audio(trimmed, held_rate) {
-                                marks.push_back((verse.number, start));
-                                self.emit_due(&mut marks, &emit);
+                            if released {
+                                if let Some(start) = self.push_audio(trimmed, held_rate) {
+                                    marks.push_back((verse.number, start));
+                                }
+                            } else {
+                                held_verses.push((verse.number, trimmed.to_vec(), held_rate));
+                                let buffered: f64 = held_verses
+                                    .iter()
+                                    .map(|(_, a, r)| a.len() as f64 / f64::from((*r).max(1)))
+                                    .sum();
+                                let upcoming: Vec<&str> = verses
+                                    .iter()
+                                    .skip(index + 1)
+                                    .take(PLAN_WINDOW_VERSES)
+                                    .map(|v| v.text.as_str())
+                                    .collect();
+                                let go = self
+                                    .speed
+                                    .lock()
+                                    .map(|s| s.ready_to_play(buffered, &upcoming))
+                                    .unwrap_or(true);
+                                if go {
+                                    self.flush_held(&mut held_verses, &mut marks);
+                                    released = true;
+                                }
                             }
+                            self.emit_due(&mut marks, &emit);
                         }
                         break;
                     }
@@ -1050,6 +1126,10 @@ impl AudioSink for DesktopAudioSink {
             }
         }
 
+        // Short readings may finish synthesizing before the hold is released.
+        if !released {
+            self.flush_held(&mut held_verses, &mut marks);
+        }
         // Let the queue play out, still advancing highlights.
         loop {
             if self.generation.load(Ordering::SeqCst) != gen {
@@ -1263,6 +1343,7 @@ done
             model_dir: None,
             use_metal: false,
             headless_audio: true,
+            speed_file: None,
         });
         let events: Arc<Mutex<Vec<Action>>> = Arc::new(Mutex::new(Vec::new()));
         let ev_clone = events.clone();
@@ -1301,6 +1382,7 @@ done
             model_dir: None,
             use_metal: false,
             headless_audio: true,
+            speed_file: None,
         });
         let events: Arc<Mutex<Vec<Action>>> = Arc::new(Mutex::new(Vec::new()));
         let ev_clone = events.clone();
@@ -1374,6 +1456,7 @@ done
             model_dir: None,
             use_metal: false,
             headless_audio: true,
+            speed_file: None,
         });
         // Register before worker has spawned.
         sink.register_voice("frjohn", &wav, Some("In the beginning"))

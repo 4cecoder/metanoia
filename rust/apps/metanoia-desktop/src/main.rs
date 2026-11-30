@@ -72,6 +72,7 @@ fn main() -> ExitCode {
     let audio_sink = Arc::new(DesktopAudioSink::new(WorkerConfig {
         voices_json: found_voices.as_ref().map(|(p, _)| p.clone()),
         base_dir: Some(voice_base),
+        speed_file: Some(data_dir.join("tts_speed.json")),
         ..WorkerConfig::default()
     }));
     audio_sink.seed_clones(&voices);

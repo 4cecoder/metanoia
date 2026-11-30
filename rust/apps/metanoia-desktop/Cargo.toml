@@ -22,6 +22,7 @@ metanoia-update = { workspace = true }
 # Local time for reminders and labels (chrono is unmaintained: RUSTSEC-2026-0543).
 jiff = "0.2"
 metanoia-ui = { workspace = true }
+metanoia-tts = { workspace = true }
 metanoia-glass = { workspace = true }
 metanoia-control = { workspace = true }
 metanoia-protocol = { workspace = true }

@@ -3151,6 +3151,7 @@ dependencies = [
  "metanoia-runtime",
  "metanoia-state",
  "metanoia-telemetry",
+ "metanoia-tts",
  "metanoia-ui",
  "metanoia-update",
  "serde",
