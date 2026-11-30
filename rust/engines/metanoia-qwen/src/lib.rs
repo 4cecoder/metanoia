@@ -20,6 +20,7 @@ pub mod kv_cache;
 pub mod nn;
 pub mod philox;
 pub mod pipeline;
+pub mod prep;
 pub mod prompt;
 pub mod rope;
 pub mod sampling;

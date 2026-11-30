@@ -106,6 +106,52 @@ impl QwenEngine {
     }
 }
 
+impl QwenEngine {
+    /// A clone voice with its saved preparation (`<clip>.prep`) filled in. When the file is
+    /// missing or stale, the voice is prepared now and the file written for next time.
+    /// Any failure falls back to `voice` unchanged (the pipeline prepares it in memory).
+    fn prepared(&mut self, voice: QVoice) -> QVoice {
+        let QVoice::Clone {
+            ref_wav,
+            ref_text,
+            ref_codes,
+            ref_speaker: None,
+        } = &voice
+        else {
+            return voice;
+        };
+        let Ok(bytes) = std::fs::read(ref_wav) else {
+            return voice;
+        };
+        let key = metanoia_qwen::prep::voice_key(&bytes, ref_text.as_deref());
+        let file = metanoia_qwen::prep::path_for(ref_wav);
+        let saved = std::fs::read(&file)
+            .ok()
+            .and_then(|b| metanoia_qwen::prep::decode(&b, key));
+        let prep = match saved {
+            Some(p) => p,
+            None => match self.tts.prepared_voice(&voice) {
+                Ok(Some(p)) => {
+                    if let Err(e) = std::fs::write(&file, metanoia_qwen::prep::encode(key, &p)) {
+                        eprintln!("metanoia-tts: could not save {}: {e}", file.display());
+                    }
+                    p
+                }
+                _ => return voice,
+            },
+        };
+        let has_text = ref_text.as_deref().is_some_and(|t| !t.trim().is_empty());
+        QVoice::Clone {
+            ref_wav: ref_wav.clone(),
+            ref_text: ref_text.clone(),
+            ref_codes: ref_codes
+                .clone()
+                .or_else(|| (has_text && !prep.frames.is_empty()).then_some(prep.frames)),
+            ref_speaker: Some(prep.speaker),
+        }
+    }
+}
+
 impl Engine for QwenEngine {
     fn voice_names(&self) -> Vec<String> {
         self.voices.keys().cloned().collect()
@@ -141,7 +187,7 @@ impl Engine for QwenEngine {
         req: &SynthRequest,
         sink: &mut dyn FnMut(AudioChunk) -> bool,
     ) -> Result<SynthStats> {
-        let voice = self.resolve(&req.voice.name)?;
+        let voice = self.prepared(self.resolve(&req.voice.name)?);
         let mut params = self.params.clone();
         params.seed = match req.seed {
             Some(s) => s as i64,

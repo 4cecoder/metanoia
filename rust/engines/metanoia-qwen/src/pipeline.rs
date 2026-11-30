@@ -414,6 +414,15 @@ impl QwenTts {
         Ok(Some((r, false)))
     }
 
+    /// Prepares a clone voice (speaker x-vector and reference frames) without synthesizing,
+    /// so it can be saved with [`crate::prep`]. `None` for the default voice.
+    pub fn prepared_voice(&mut self, voice: &Voice) -> Result<Option<crate::prep::Prepared>> {
+        Ok(self.reference(voice)?.map(|(r, _)| crate::prep::Prepared {
+            speaker: r.speaker.clone(),
+            frames: r.frames.clone(),
+        }))
+    }
+
     /// x-vector-only prefill: plain layout with the speaker row in the codec prefix
     /// (`prompt-builder.h`, `ref_spk_emb` without ICL).
     fn build_xvector_prefill(
