@@ -4,7 +4,7 @@ use egui::{ComboBox, DragValue, Frame, Key, Panel, Rangef, RichText, Role, TextE
 use metanoia_core::reference::suggest_books;
 use metanoia_db::corpus::{ENGLISH_BIBLE, GREEK_BIBLE};
 use metanoia_state::{Action, Passage, SettingsPatch, State, Tab, TtsStatus};
-use metanoia_ui::tokens::{radius, space};
+use metanoia_ui::tokens::{radius, size, space};
 use metanoia_ui::{glass_button, glass_panel_at, icon_button, icon_toggle, Depth, Icon};
 
 use crate::catalog::Catalog;
@@ -501,8 +501,8 @@ fn books_button(ui: &mut Ui, density: Density) {
     }
 }
 
-/// The Books popover: every book in Orthodox section order as a tile with its chapter
-/// count. A tile opens that book's chapter grid. Tab moves between the tiles.
+/// The Books sheet: a modal over the reader with every book in Orthodox section order,
+/// filterable by name, then that book's chapter grid. Escape or a click outside closes it.
 pub fn books_popover(
     ctx: &egui::Context,
     state: &State,
@@ -512,64 +512,195 @@ pub fn books_popover(
     if !books_open(ctx) {
         return;
     }
+    let p = metanoia_ui::theme::current_palette(ctx);
     let shown: Option<String> = ctx.data(|d| d.get_temp(books_book_id()));
-    let mut open = true;
+    let filter_id = books_book_id().with("filter");
+    let mut filter: String = ctx.data(|d| d.get_temp(filter_id)).unwrap_or_default();
+    let mut close = false;
     let mut pick: Option<String> = None;
     let mut back = false;
     let mut go: Option<(String, u16)> = None;
-    egui::Window::new("Books")
-        .open(&mut open)
-        .collapsible(false)
-        .default_width(560.0)
-        .default_height(460.0)
-        .show(ctx, |ui| match &shown {
-            None => {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    for (section, books) in catalog.sections() {
-                        ui.label(RichText::new(section.label()).small().strong());
-                        ui.horizontal_wrapped(|ui| {
-                            for book in books {
-                                let count = catalog.chapter_count(&book.work).unwrap_or(1);
-                                let name = book_display_name(&book.work);
-                                let tile = ui.add(
-                                    egui::Button::new(format!("{name} · {count}"))
-                                        .min_size(egui::vec2(160.0, 34.0)),
-                                );
-                                set_label(
-                                    &tile,
-                                    Role::Button,
-                                    &format!("{name}, {count} chapters"),
-                                );
-                                if tile.clicked() {
-                                    pick = Some(book.work.clone());
-                                }
-                            }
-                        });
-                        ui.add_space(space::SM);
+
+    let screen = ctx.content_rect();
+    let width = (screen.width() - 48.0).clamp(300.0, 680.0);
+    let body_height = (screen.height() * 0.72 - 72.0).clamp(160.0, 560.0);
+    let frame = Frame::new()
+        .fill(p.card_top)
+        .stroke(egui::Stroke::new(1.0, p.glass_edge))
+        .corner_radius(radius::PANEL + 4.0)
+        .inner_margin(egui::Margin::same(20))
+        .shadow(egui::Shadow {
+            offset: [0, 12],
+            blur: 40,
+            spread: 0,
+            color: p.glass_shadow,
+        });
+    let modal = egui::Modal::new(books_open_id().with("modal"))
+        .frame(frame)
+        .backdrop_color(egui::Color32::from_black_alpha(110))
+        .show(ctx, |ui| {
+            ui.set_width(width);
+            // Header: title (or back + book), filter, close.
+            ui.horizontal(|ui| {
+                if let Some(book) = &shown {
+                    let b =
+                        ui.add(egui::Button::new(RichText::new("‹").size(size::XL)).frame(false));
+                    set_label(&b, Role::Button, "Back to books");
+                    if b.clicked() {
+                        back = true;
                     }
-                });
-            }
-            Some(book) => {
-                if ui.button("Back to books").clicked() {
-                    back = true;
+                    ui.label(
+                        RichText::new(book_display_name(book))
+                            .family(metanoia_ui::fonts::scripture_family())
+                            .size(size::XL)
+                            .color(p.fg_scripture),
+                    );
+                } else {
+                    ui.label(
+                        RichText::new("Books")
+                            .family(metanoia_ui::fonts::scripture_family())
+                            .size(size::XL)
+                            .color(p.fg_scripture),
+                    );
                 }
-                ui.label(RichText::new(book_display_name(book)).strong());
-                let count = catalog.chapter_count(book).unwrap_or(1);
-                ui.horizontal_wrapped(|ui| {
-                    for chapter in 1..=count {
-                        let tile = ui.add(
-                            egui::Button::new(chapter.to_string()).min_size(egui::vec2(40.0, 34.0)),
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let x = ui.add(
+                        egui::Button::new(RichText::new("×").size(size::LG).color(p.fg_muted))
+                            .frame(false),
+                    );
+                    set_label(&x, Role::Button, "Close books");
+                    if x.clicked() {
+                        close = true;
+                    }
+                    if shown.is_none() {
+                        let field = ui.add(
+                            TextEdit::singleline(&mut filter)
+                                .hint_text("Find a book")
+                                .desired_width(180.0),
                         );
-                        set_label(&tile, Role::Button, &format!("Chapter {chapter}"));
-                        if tile.clicked() {
-                            go = Some((book.clone(), chapter));
+                        set_label(&field, Role::SearchInput, "Find a book");
+                        if !field.has_focus()
+                            && filter.is_empty()
+                            && ui.input(|i| {
+                                i.events.iter().any(|e| matches!(e, egui::Event::Text(_)))
+                            })
+                        {
+                            field.request_focus();
                         }
                     }
                 });
-            }
+            });
+            ui.add_space(space::MD);
+            egui::ScrollArea::vertical()
+                // A fresh scroll position for each view: the chapter grid starts at the top.
+                .id_salt(("books-scroll", shown.clone()))
+                // Same size for both views, so the sheet never jumps when it switches.
+                .min_scrolled_height(body_height)
+                .max_height(body_height)
+                .auto_shrink([false, false])
+                .show(ui, |ui| match &shown {
+                    None => {
+                        let needle = filter.trim().to_lowercase();
+                        let columns = ((ui.available_width() + space::SM) / (180.0 + space::SM))
+                            .floor()
+                            .max(1.0) as usize;
+                        let tile_w = (ui.available_width() - space::SM * (columns as f32 - 1.0))
+                            / columns as f32;
+                        let mut any = false;
+                        for (section, books) in catalog.sections() {
+                            let books: Vec<_> = books
+                                .into_iter()
+                                .filter(|b| {
+                                    needle.is_empty()
+                                        || book_display_name(&b.work)
+                                            .to_lowercase()
+                                            .contains(&needle)
+                                })
+                                .collect();
+                            if books.is_empty() {
+                                continue;
+                            }
+                            any = true;
+                            ui.label(
+                                RichText::new(section.label().to_uppercase())
+                                    .size(size::XS)
+                                    .strong()
+                                    .color(p.accent),
+                            );
+                            ui.add_space(space::XS);
+                            for row in books.chunks(columns) {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = space::SM;
+                                    for book in row {
+                                        let count = catalog.chapter_count(&book.work).unwrap_or(1);
+                                        let name = book_display_name(&book.work);
+                                        let here = book.work == state.passage.book;
+                                        let tile = book_tile(
+                                            ui,
+                                            &p,
+                                            tile_w,
+                                            &name,
+                                            &format!("{count}"),
+                                            here,
+                                        );
+                                        set_label(
+                                            &tile,
+                                            Role::Button,
+                                            &format!("{name}, {count} chapters"),
+                                        );
+                                        if tile.clicked() {
+                                            pick = Some(book.work.clone());
+                                        }
+                                    }
+                                });
+                                ui.add_space(space::SM);
+                            }
+                            ui.add_space(space::MD);
+                        }
+                        if !any {
+                            ui.label(
+                                RichText::new(format!("No book matches “{}”", filter.trim()))
+                                    .color(p.fg_muted),
+                            );
+                        }
+                    }
+                    Some(book) => {
+                        let count = catalog.chapter_count(book).unwrap_or(1);
+                        let columns = ((ui.available_width() + space::SM) / (52.0 + space::SM))
+                            .floor()
+                            .max(1.0) as usize;
+                        let tile_w = (ui.available_width() - space::SM * (columns as f32 - 1.0))
+                            / columns as f32;
+                        let chapters: Vec<u16> = (1..=count).collect();
+                        for row in chapters.chunks(columns) {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = space::SM;
+                                for &chapter in row {
+                                    let here = *book == state.passage.book
+                                        && chapter == state.passage.chapter;
+                                    let tile =
+                                        book_tile(ui, &p, tile_w, &chapter.to_string(), "", here);
+                                    set_label(&tile, Role::Button, &format!("Chapter {chapter}"));
+                                    if tile.clicked() {
+                                        go = Some((book.clone(), chapter));
+                                    }
+                                }
+                            });
+                            ui.add_space(space::SM);
+                        }
+                    }
+                });
         });
+    if modal.should_close() {
+        close = true;
+    }
+    ctx.data_mut(|d| d.insert_temp(filter_id, filter));
     if let Some(book) = pick {
-        ctx.data_mut(|d| d.insert_temp(books_book_id(), book));
+        if catalog.chapter_count(&book) == Some(1) {
+            go = Some((book, 1));
+        } else {
+            ctx.data_mut(|d| d.insert_temp(books_book_id(), book));
+        }
     }
     if back {
         ctx.data_mut(|d| d.remove::<String>(books_book_id()));
@@ -578,11 +709,83 @@ pub fn books_popover(
         actions.push(Action::Navigate {
             passage: Passage::new(&state.passage.version, &book, chapter, None),
         });
+        close = true;
+    }
+    if close {
+        ctx.data_mut(|d| d.remove::<String>(filter_id));
         close_books(ctx);
     }
-    if !open {
-        close_books(ctx);
+}
+
+/// One tile of the Books sheet: `label` left (centred when `detail` is empty), `detail`
+/// muted on the right. The current book or chapter is filled with the accent.
+fn book_tile(
+    ui: &mut Ui,
+    p: &metanoia_ui::tokens::Palette,
+    width: f32,
+    label: &str,
+    detail: &str,
+    current: bool,
+) -> egui::Response {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 40.0), egui::Sense::hover());
+    let response = ui.interact(
+        rect,
+        ui.scope_id().with(("books-tile", label)),
+        egui::Sense::click(),
+    );
+    let hovered = response.hovered();
+    let fill = if current {
+        p.selection
+    } else if hovered {
+        p.glass_fill
+    } else {
+        p.bg_base
+    };
+    let stroke = if current {
+        p.accent
+    } else if hovered {
+        p.glass_edge
+    } else {
+        p.card_top
+    };
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        radius::CONTROL,
+        fill,
+        egui::Stroke::new(1.0, stroke),
+        egui::StrokeKind::Inside,
+    );
+    let text_color = if current { p.accent } else { p.fg_primary };
+    let font = egui::FontId::proportional(size::MD);
+    if detail.is_empty() {
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            label,
+            font,
+            text_color,
+        );
+    } else {
+        painter.text(
+            rect.left_center() + egui::vec2(space::MD, 0.0),
+            egui::Align2::LEFT_CENTER,
+            label,
+            font,
+            text_color,
+        );
+        painter.text(
+            rect.right_center() - egui::vec2(space::MD, 0.0),
+            egui::Align2::RIGHT_CENTER,
+            detail,
+            egui::FontId::proportional(size::XS),
+            p.fg_muted,
+        );
     }
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response
 }
 
 fn search_open_id() -> egui::Id {
