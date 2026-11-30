@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 metanoia-core = { workspace = true }
+metanoia-asr = { workspace = true }
 metanoia-db = { workspace = true }
 metanoia-state = { workspace = true }
 metanoia-runtime = { workspace = true }
