@@ -36,6 +36,7 @@ enum Cmd {
 /// Handle to a running core thread. Dropping it stops the thread and drops the runtime.
 pub struct CoreThread {
     tx: Sender<Cmd>,
+    speech: std::sync::Arc<crate::speech::PlatformSpeech>,
     join: Option<JoinHandle<()>>,
 }
 
@@ -44,13 +45,16 @@ impl CoreThread {
     pub fn start(paths: Paths) -> Result<Self, JniError> {
         let (tx, rx) = channel();
         let (ready_tx, ready_rx) = channel();
+        let speech = std::sync::Arc::new(crate::speech::PlatformSpeech::default());
+        let sink = speech.clone();
         let join = std::thread::Builder::new()
             .name("metanoia-core".into())
-            .spawn(move || run(paths, rx, ready_tx))
+            .spawn(move || run(paths, sink, rx, ready_tx))
             .map_err(|e| JniError::Init(format!("cannot start core thread: {e}")))?;
         match ready_rx.recv() {
             Ok(Ok(())) => Ok(Self {
                 tx,
+                speech,
                 join: Some(join),
             }),
             Ok(Err(e)) => {
@@ -89,6 +93,11 @@ impl CoreThread {
     pub fn set_waker(&self, wake: WakeFn) -> Result<(), JniError> {
         self.request(|reply| Cmd::SetWaker { wake, reply })
     }
+
+    /// Attaches (or with `None` detaches) the platform speech engine used for narration.
+    pub fn set_speaker(&self, speaker: Option<std::sync::Arc<dyn crate::speech::Speaker>>) {
+        self.speech.set_speaker(speaker);
+    }
 }
 
 impl Drop for CoreThread {
@@ -100,8 +109,13 @@ impl Drop for CoreThread {
     }
 }
 
-fn run(paths: Paths, rx: Receiver<Cmd>, ready: Sender<Result<(), JniError>>) {
-    let mut rt = match Runtime::new(paths) {
+fn run(
+    paths: Paths,
+    speech: std::sync::Arc<crate::speech::PlatformSpeech>,
+    rx: Receiver<Cmd>,
+    ready: Sender<Result<(), JniError>>,
+) {
+    let mut rt = match Runtime::with_audio(paths, speech) {
         Ok(mut rt) => {
             rt.set_integrations(std::sync::Arc::new(crate::update::AndroidIntegrations));
             let _ = ready.send(Ok(()));

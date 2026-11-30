@@ -52,6 +52,9 @@ class CoreViewModel(private val core: NativeCore.CoreHandle) : AutoCloseable {
         refresh()
     }
 
+    /** Attaches the narration engine (see [Speaker]); `null` detaches it. */
+    fun attachSpeaker(speaker: Speaker?) = post { core.setSpeaker(speaker) }
+
     /** Stops the core. Later calls are ignored. Safe to call from any thread. */
     override fun close() {
         if (!closed.compareAndSet(false, true)) return

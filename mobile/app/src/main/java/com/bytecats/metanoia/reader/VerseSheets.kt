@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -117,6 +118,10 @@ fun VerseSheet(core: CoreViewModel, state: CoreState, titles: Map<String, String
             ) {
                 SheetAction(if (bookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder, if (bookmarked) "Saved" else "Bookmark") {
                     core.dispatch(CoreAction.toggleBookmark())
+                }
+                SheetAction(Icons.Outlined.Headphones, "Listen") {
+                    first?.let { core.dispatch(CoreAction.ttsPlayFrom(it)) }
+                    onDismiss()
                 }
                 SheetAction(Icons.Outlined.EditNote, "Note") { writing = true }
                 SheetAction(Icons.Outlined.ContentCopy, "Copy") { copyToClipboard(context, text); onDismiss() }

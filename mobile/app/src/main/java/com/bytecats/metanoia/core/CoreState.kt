@@ -191,6 +191,7 @@ data class Settings(
     val useNativeTts: Boolean = true,
     val selectedVoice: String = "qwen_tts_2b",
     val speechSpeed: Float = 1.0f,
+    val speechPitch: Float = 1.0f,
     val speechTemperature: Float = 0.5f,
     val customModelDir: String = "",
     val gatewayIp: String = "192.168.122.2",
@@ -452,6 +453,7 @@ private fun parseSettings(o: JSONObject): Settings {
         useNativeTts = o.optBoolean("use_native_tts", d.useNativeTts),
         selectedVoice = o.optString("selected_voice", d.selectedVoice),
         speechSpeed = o.optDouble("speech_speed", d.speechSpeed.toDouble()).toFloat(),
+        speechPitch = o.optDouble("speech_pitch", d.speechPitch.toDouble()).toFloat(),
         speechTemperature = o.optDouble("speech_temperature", d.speechTemperature.toDouble()).toFloat(),
         customModelDir = o.optString("custom_model_dir", d.customModelDir),
         gatewayIp = o.optString("gateway_ip", d.gatewayIp),
@@ -526,6 +528,13 @@ object CoreAction {
     fun ttsPause(): String = obj("tts_pause")
 
     fun ttsStop(): String = obj("tts_stop")
+
+    /** Narration starts at [verse] of the loaded chapter. */
+    fun ttsPlayFrom(verse: Int): String = obj("tts_play_from", "verse" to verse)
+
+    fun ttsVerseStarted(number: Int): String = obj("tts_verse_started", "number" to number)
+
+    fun ttsFinished(): String = obj("tts_finished")
 
     /**
      * Partial settings update. Only the given keys change. Keys are the snake_case

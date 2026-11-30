@@ -193,3 +193,69 @@ pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeDownload
         new_jstring(env, &path)
     })
 }
+
+/// Java `Speaker` object behind the [`crate::speech::Speaker`] trait. Calls attach the
+/// current thread to the JVM; exceptions are cleared so they never unwind into Rust.
+struct JavaSpeaker {
+    vm: jni::JavaVM,
+    target: GlobalRef,
+}
+
+impl JavaSpeaker {
+    fn call(&self, name: &str, json: Option<&str>) {
+        if let Ok(mut env) = self.vm.attach_current_thread() {
+            let _ = match json {
+                Some(json) => match env.new_string(json) {
+                    Ok(s) => env.call_method(
+                        self.target.as_obj(),
+                        name,
+                        "(Ljava/lang/String;)V",
+                        &[jni::objects::JValue::Object(&s)],
+                    ),
+                    Err(e) => Err(e),
+                },
+                None => env.call_method(self.target.as_obj(), name, "()V", &[]),
+            };
+            if env.exception_check().unwrap_or(false) {
+                let _ = env.exception_clear();
+            }
+        }
+    }
+}
+
+impl crate::speech::Speaker for JavaSpeaker {
+    fn speak(&self, json: &str) {
+        self.call("speak", Some(json));
+    }
+    fn stop(&self) {
+        self.call("stop", None);
+    }
+    fn pause(&self) {
+        self.call("pause", None);
+    }
+    fn resume(&self) {
+        self.call("resume", None);
+    }
+}
+
+/// Attaches the Kotlin `Speaker` (`speak(String)`, `stop()`, `pause()`, `resume()`) that
+/// plays narration with the platform speech engine. A null object detaches it.
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeSetSpeaker(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    speaker: JObject,
+) {
+    guarded(&mut env, (), |env| {
+        let speaker: Option<std::sync::Arc<dyn crate::speech::Speaker>> = if speaker.is_null() {
+            None
+        } else {
+            Some(std::sync::Arc::new(JavaSpeaker {
+                vm: env.get_java_vm()?,
+                target: env.new_global_ref(&speaker)?,
+            }))
+        };
+        handles::set_speaker(&CORES, handle, speaker)
+    });
+}

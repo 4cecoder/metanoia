@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -69,8 +70,12 @@ class ReaderActivity : ComponentActivity() {
     private var vm by mutableStateOf<CoreViewModel?>(null)
     private var books by mutableStateOf<List<BookEntry>>(emptyList())
     private var failure by mutableStateOf<String?>(null)
+    private var speaker by mutableStateOf<PlatformSpeaker?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Switches from the splash theme to Theme.Metanoia (no action bar). Without it the
+        // window keeps the splash theme's system title bar above the app.
+        installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
@@ -81,7 +86,7 @@ class ReaderActivity : ComponentActivity() {
                     when {
                         failure != null -> Centered { Text("Could not start: $failure") }
                         core == null || state == null -> Centered { CircularProgressIndicator() }
-                        else -> AppShell(core, state, books)
+                        else -> AppShell(core, state, books, speaker)
                     }
                 }
             }
@@ -99,6 +104,7 @@ class ReaderActivity : ComponentActivity() {
                     h to CoreState.fromJson(h.snapshotJson())
                 }
                 val core = CoreViewModel(handle)
+                speaker = PlatformSpeaker(applicationContext, { core.dispatch(it) }, { core.state.value.settings }).also { core.attachSpeaker(it) }
                 core.dispatch(CoreAction.navigate(startPassage(start, books)))
                 intent?.dataString?.let { core.dispatch(CoreAction.openLink(it)) }
                 core.dispatch(CoreAction.checkForUpdate(System.currentTimeMillis(), com.bytecats.metanoia.BuildConfig.VERSION_NAME))
@@ -118,6 +124,8 @@ class ReaderActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        vm?.attachSpeaker(null)
+        speaker?.shutdown()
         vm?.close()
         super.onDestroy()
     }
@@ -151,7 +159,7 @@ internal fun Centered(content: @Composable () -> Unit) =
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { content() }
 
 @Composable
-private fun AppShell(core: CoreViewModel, state: CoreState, books: List<BookEntry>) {
+private fun AppShell(core: CoreViewModel, state: CoreState, books: List<BookEntry>, speaker: PlatformSpeaker?) {
     var page by rememberSaveable { mutableStateOf(Page.READ) }
     val snackbar = remember { SnackbarHostState() }
     val titles = remember(books) { books.associate { it.id to it.title } }
@@ -201,7 +209,7 @@ private fun AppShell(core: CoreViewModel, state: CoreState, books: List<BookEntr
                 Page.READ -> ReadScreen(core, state, books, titles)
                 Page.SEARCH -> SearchScreen(core, state, titles, openInReader)
                 Page.LIBRARY -> LibraryScreen(state, titles, openInReader)
-                Page.SETTINGS -> SettingsScreen(core, state, titles)
+                Page.SETTINGS -> SettingsScreen(core, state, titles, speaker)
             }
         }
     }

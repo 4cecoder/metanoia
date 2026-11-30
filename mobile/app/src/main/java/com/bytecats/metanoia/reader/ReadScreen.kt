@@ -33,6 +33,10 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.StickyNote2
 import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material3.CircularProgressIndicator
@@ -73,6 +77,7 @@ import com.bytecats.metanoia.core.CoreState
 import com.bytecats.metanoia.core.CoreViewModel
 import com.bytecats.metanoia.core.Job
 import com.bytecats.metanoia.core.Passage
+import com.bytecats.metanoia.core.TtsStatus
 import com.bytecats.metanoia.core.Verse
 import com.bytecats.metanoia.core.Witnesses
 import kotlinx.coroutines.delay
@@ -157,6 +162,14 @@ fun ReadScreen(core: CoreViewModel, state: CoreState, books: List<BookEntry>, ti
     BackHandler(enabled = picking) { picking = false }
     ReadingClock(core)
     ContinuousScroll(core, state, rows, list)
+    // Follow the verse being read when it scrolls out of view.
+    LaunchedEffect(state.tts.currentVerse) {
+        val v = state.tts.currentVerse ?: return@LaunchedEffect
+        val i = rows.indexOfFirst { it.key == "v:${state.passage.book}:${state.passage.chapter}:$v" }
+        if (i < 0) return@LaunchedEffect
+        val visible = list.layoutInfo.visibleItemsInfo
+        if (visible.none { it.index == i } || visible.lastOrNull()?.index == i) list.animateScrollToItem(i, -120)
+    }
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
@@ -195,7 +208,8 @@ fun ReadScreen(core: CoreViewModel, state: CoreState, books: List<BookEntry>, ti
                 }
             }
         }
-        FirstRunTip()
+        if (state.tts.status == TtsStatus.IDLE) FirstRunTip()
+        NowPlaying(core, state, titles)
         SelectionBar(state, titles, visible = sheetVerse == null && state.selection.size > 1, onActions = {
             sheetVerse = state.selection.min()
         }, onClear = { core.dispatch(CoreAction.clearSelection()) })
@@ -284,69 +298,115 @@ private fun ContinuousScroll(core: CoreViewModel, state: CoreState, rows: List<R
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+/** One slim row: chapter jump, book/chapter picker, listen, Greek/English, parallel. */
 @Composable
 private fun TopBar(core: CoreViewModel, state: CoreState, titles: Map<String, String>, onPick: () -> Unit) {
     val p = state.passage
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Surface(color = MaterialTheme.colorScheme.background) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+            Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = { core.dispatch(CoreAction.prevChapter()) }) {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous chapter")
+            IconButton(onClick = { core.dispatch(CoreAction.prevChapter()) }, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous chapter", tint = muted)
             }
             Row(
-                Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                    .clickable(onClick = onPick)
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable(onClick = onPick)
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
             ) {
                 Text(
                     ref(titles, p.book, p.chapter),
-                    style = MaterialTheme.typography.titleMedium,
                     fontFamily = ScriptureFamily,
+                    fontSize = 18.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
-                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Choose book and chapter", Modifier.size(20.dp))
+                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Choose book and chapter", Modifier.size(18.dp), tint = muted)
             }
-            IconButton(onClick = { core.dispatch(CoreAction.nextChapter()) }) {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next chapter")
+            IconButton(onClick = { core.dispatch(CoreAction.nextChapter()) }, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next chapter", tint = muted)
+            }
+            val playing = state.tts.status == TtsStatus.PLAYING || state.tts.status == TtsStatus.SYNTHESIZING
+            IconButton(
+                onClick = { core.dispatch(if (playing) CoreAction.ttsPause() else CoreAction.ttsPlay()) },
+                modifier = Modifier.size(40.dp),
+            ) {
+                Icon(
+                    if (playing) Icons.Filled.Pause else Icons.Outlined.Headphones,
+                    contentDescription = if (playing) "Pause narration" else "Listen",
+                    tint = if (state.tts.status != TtsStatus.IDLE) MaterialTheme.colorScheme.primary else muted,
+                )
+            }
+            val greek = p.version == Witnesses.GREEK_BIBLE
+            TextButton(
+                onClick = {
+                    val w = if (greek) Witnesses.ENGLISH_BIBLE else Witnesses.GREEK_BIBLE
+                    core.dispatch(CoreAction.updateSettings("primary_witness" to w))
+                    core.dispatch(CoreAction.navigate(Passage(w, p.book, p.chapter, null)))
+                },
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),
+                modifier = Modifier.height(40.dp),
+            ) {
+                Text(if (greek) "ΕΛ" else "EN", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+            }
+            IconButton(
+                onClick = {
+                    val other = if (greek) Witnesses.ENGLISH_BIBLE else Witnesses.GREEK_BIBLE
+                    core.dispatch(CoreAction.updateSettings("parallel" to !state.settings.parallel, "parallel_witness" to other))
+                },
+                modifier = Modifier.size(40.dp),
+            ) {
+                Icon(
+                    Icons.Outlined.ViewAgenda,
+                    contentDescription = "Parallel text",
+                    tint = if (state.settings.parallel) MaterialTheme.colorScheme.primary else muted,
+                )
             }
         }
     }
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        for (w in listOf(Witnesses.GREEK_BIBLE, Witnesses.ENGLISH_BIBLE)) {
-            FilterChip(
-                selected = p.version == w,
-                onClick = {
-                    if (p.version != w) {
-                        core.dispatch(CoreAction.updateSettings("primary_witness" to w))
-                        core.dispatch(CoreAction.navigate(Passage(w, p.book, p.chapter, null)))
+}
+
+/** Shown while narrating: where it is, pause/resume, stop. */
+@Composable
+private fun NowPlaying(core: CoreViewModel, state: CoreState, titles: Map<String, String>) {
+    val tts = state.tts
+    Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.BottomCenter) {
+        AnimatedVisibility(tts.status != TtsStatus.IDLE, enter = fadeIn(), exit = fadeOut()) {
+            Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 8.dp) {
+                Row(Modifier.padding(start = 20.dp, end = 6.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            when (tts.status) {
+                                TtsStatus.SYNTHESIZING -> "Starting…"
+                                TtsStatus.PAUSED -> "Paused"
+                                else -> "Reading"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            ref(titles, state.passage.book, state.passage.chapter, tts.currentVerse),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     }
-                },
-                label = { Text(witnessLabel(w)) },
-            )
-        }
-        Spacer(Modifier.weight(1f))
-        IconToggleButton(
-            checked = state.settings.parallel,
-            onCheckedChange = { on ->
-                val other = if (p.version == Witnesses.GREEK_BIBLE) Witnesses.ENGLISH_BIBLE else Witnesses.GREEK_BIBLE
-                core.dispatch(CoreAction.updateSettings("parallel" to on, "parallel_witness" to other))
-            },
-        ) {
-            Icon(
-                Icons.Outlined.ViewAgenda,
-                contentDescription = "Parallel text",
-                tint = if (state.settings.parallel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+                    IconButton(onClick = {
+                        core.dispatch(if (tts.status == TtsStatus.PAUSED) CoreAction.ttsPlay() else CoreAction.ttsPause())
+                    }) {
+                        Icon(
+                            if (tts.status == TtsStatus.PAUSED) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                            contentDescription = if (tts.status == TtsStatus.PAUSED) "Resume" else "Pause",
+                        )
+                    }
+                    IconButton(onClick = { core.dispatch(CoreAction.ttsStop()) }) {
+                        Icon(Icons.Filled.Stop, contentDescription = "Stop narration")
+                    }
+                }
+            }
         }
     }
 }
@@ -393,8 +453,10 @@ private fun VerseItem(
     val highlight = highlightColor(annotations?.highlights?.get(n))
     val bookmarked = annotations?.bookmarks?.containsKey(n) == true
     val noted = annotations?.notes?.get(n)?.isNotEmpty() == true
+    val reading = row.current && state.tts.currentVerse == n && state.tts.status != TtsStatus.IDLE
     val bg = when {
         selected -> MaterialTheme.colorScheme.secondaryContainer
+        reading -> MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
         highlight != null -> highlight.copy(alpha = 0.22f)
         else -> Color.Transparent
     }

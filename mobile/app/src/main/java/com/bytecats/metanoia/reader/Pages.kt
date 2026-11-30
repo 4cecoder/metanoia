@@ -28,6 +28,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Search
@@ -276,51 +281,166 @@ fun LibraryScreen(state: CoreState, titles: Map<String, String>, open: (String) 
 // ---- Settings --------------------------------------------------------------
 
 @Composable
-fun SettingsScreen(core: CoreViewModel, state: CoreState, titles: Map<String, String>) {
+fun SettingsScreen(core: CoreViewModel, state: CoreState, titles: Map<String, String>, speaker: PlatformSpeaker?) {
     val s = state.settings
     fun set(vararg f: Pair<String, Any?>) = core.dispatch(CoreAction.updateSettings(*f))
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-        PageTitle("Settings")
-        UpdateCard(core, state)
+    var page by rememberSaveable { mutableStateOf<String?>(null) }
+    BackHandler(enabled = page != null) { page = null }
 
-        StatsCard(state, titles)
-
-        Section("Appearance") {
-            Text("Theme", style = MaterialTheme.typography.bodyMedium)
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-                val modes = listOf("system" to "Auto", "dark" to "Night", "light" to "Day")
-                modes.forEachIndexed { i, (id, label) ->
-                    val selected = s.themeMode == id || (i == 0 && s.themeMode !in modes.map { it.first })
-                    SegmentedButton(selected = selected, onClick = { set("theme_mode" to id) }, shape = SegmentedButtonDefaults.itemShape(i, modes.size)) { Text(label) }
+    androidx.compose.animation.AnimatedContent(targetState = page, label = "settings") { current ->
+        when (current) {
+            null -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+                PageTitle("Settings")
+                UpdateCard(core, state)
+                StatsCard(state, titles)
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    Column {
+                        val themeLabel = when (s.themeMode) { "dark" -> "Night"; "light" -> "Day"; else -> "Auto" }
+                        HubRow(Icons.Outlined.Palette, "Appearance", "$themeLabel · Greek ${s.ancientFontSize} · English ${s.englishFontSize}") { page = "appearance" }
+                        HubRow(Icons.Outlined.RecordVoiceOver, "Narration", "Speed ${"%.2f".format(s.speechSpeed)}× · pitch ${"%.2f".format(s.speechPitch)}") { page = "narration" }
+                        HubRow(Icons.AutoMirrored.Outlined.MenuBook, "Text", "${witnessLabel(state.passage.version)}" + if (s.parallel) " · parallel" else "") { page = "text" }
+                        HubRow(Icons.Outlined.Info, "About", "Metanoia ${com.bytecats.metanoia.BuildConfig.VERSION_NAME.substringBefore("-g")}", last = true) { page = "about" }
+                    }
                 }
             }
-            FontSlider("Greek text size", s.ancientFontSize) { set("ancient_font_size" to it) }
-            FontSlider("English text size", s.englishFontSize) { set("english_font_size" to it) }
-            Toggle("Verse numbers", s.showVerseNumbers) { set("show_verse_numbers" to it) }
-        }
-
-        Section("Text") {
-            Text("Primary text", style = MaterialTheme.typography.bodyMedium)
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-                val ws = listOf(Witnesses.GREEK_BIBLE, Witnesses.ENGLISH_BIBLE)
-                ws.forEachIndexed { i, w ->
-                    SegmentedButton(
-                        selected = state.passage.version == w,
-                        onClick = {
-                            set("primary_witness" to w)
-                            val p = state.passage
-                            core.dispatch(CoreAction.navigate(Passage(w, p.book, p.chapter, null)))
-                        },
-                        shape = SegmentedButtonDefaults.itemShape(i, ws.size),
-                    ) { Text(witnessLabel(w)) }
+            else -> Column(Modifier.fillMaxSize()) {
+                Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { page = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+                    Text(
+                        current.replaceFirstChar { it.uppercase() },
+                        fontFamily = ScriptureFamily, fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
+                    )
                 }
-            }
-            Toggle("Parallel text under each verse", s.parallel) { on ->
-                val other = if (state.passage.version == Witnesses.GREEK_BIBLE) Witnesses.ENGLISH_BIBLE else Witnesses.GREEK_BIBLE
-                set("parallel" to on, "parallel_witness" to other)
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+                    when (current) {
+                        "appearance" -> {
+                            Text("Theme", style = MaterialTheme.typography.bodyMedium)
+                            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                                val modes = listOf("system" to "Auto", "dark" to "Night", "light" to "Day")
+                                modes.forEachIndexed { i, (id, label) ->
+                                    val selected = s.themeMode == id || (i == 0 && s.themeMode !in modes.map { it.first })
+                                    SegmentedButton(selected = selected, onClick = { set("theme_mode" to id) }, shape = SegmentedButtonDefaults.itemShape(i, modes.size)) { Text(label) }
+                                }
+                            }
+                            FontSlider("Greek text size", s.ancientFontSize) { set("ancient_font_size" to it) }
+                            FontSlider("English text size", s.englishFontSize) { set("english_font_size" to it) }
+                            Toggle("Verse numbers", s.showVerseNumbers) { set("show_verse_numbers" to it) }
+                        }
+                        "narration" -> NarrationSettings(s, speaker) { f -> set(*f) }
+                        "text" -> {
+                            Text("Primary text", style = MaterialTheme.typography.bodyMedium)
+                            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                                val ws = listOf(Witnesses.GREEK_BIBLE, Witnesses.ENGLISH_BIBLE)
+                                ws.forEachIndexed { i, w ->
+                                    SegmentedButton(
+                                        selected = state.passage.version == w,
+                                        onClick = {
+                                            set("primary_witness" to w)
+                                            val p = state.passage
+                                            core.dispatch(CoreAction.navigate(Passage(w, p.book, p.chapter, null)))
+                                        },
+                                        shape = SegmentedButtonDefaults.itemShape(i, ws.size),
+                                    ) { Text(witnessLabel(w)) }
+                                }
+                            }
+                            Toggle("Parallel text under each verse", s.parallel) { on ->
+                                val other = if (state.passage.version == Witnesses.GREEK_BIBLE) Witnesses.ENGLISH_BIBLE else Witnesses.GREEK_BIBLE
+                                set("parallel" to on, "parallel_witness" to other)
+                            }
+                            Text(
+                                "Greek Bible: Swete's Septuagint where installed, otherwise Brenton's English for the Old Testament; the Byzantine text (RP2018) for the New Testament.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 12.dp),
+                            )
+                        }
+                        else -> {
+                            Text("Metanoia ${com.bytecats.metanoia.BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                "A Septuagint-first Greek Bible. Texts: Robinson-Pierpont Byzantine (CC0), World English Bible and Brenton's Septuagint (public domain), Strong's Greek dictionary (CC BY-SA).",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 8.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
     }
+}
+
+@Composable
+private fun HubRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, summary: String, last: Boolean = false, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        Column(Modifier.weight(1f).padding(start = 16.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+            Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (!last) androidx.compose.material3.HorizontalDivider(Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant)
+}
+
+@Composable
+private fun NarrationSettings(s: com.bytecats.metanoia.core.Settings, speaker: PlatformSpeaker?, set: (Array<Pair<String, Any?>>) -> Unit) {
+    var voices by remember { mutableStateOf<List<PlatformSpeaker.VoiceChoice>>(emptyList()) }
+    androidx.compose.runtime.LaunchedEffect(speaker) {
+        // The engine binds asynchronously; poll briefly until it lists its voices.
+        repeat(20) {
+            voices = speaker?.voices().orEmpty()
+            if (voices.isNotEmpty()) return@LaunchedEffect
+            kotlinx.coroutines.delay(500)
+        }
+    }
+    var showAll by rememberSaveable { mutableStateOf(false) }
+    SliderRow("Speed", s.speechSpeed, 0.5f..2f, "%.2f×") { set(arrayOf("speech_speed" to it)) }
+    SliderRow("Pitch", s.speechPitch, 0.5f..1.5f, "%.2f") { set(arrayOf("speech_pitch" to it)) }
+    Text("Voice", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+    if (voices.isEmpty()) {
+        Text("Loading voices…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    val shown = if (showAll) voices else voices.filter { it.name == s.selectedVoice }.ifEmpty { voices.take(1) } + voices.filter { it.name != s.selectedVoice }.take(4)
+    shown.distinct().forEach { v ->
+        val chosen = v.name == s.selectedVoice
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                .clickable { set(arrayOf("selected_voice" to v.name)); speaker?.preview(v.name, v.greek) }
+                .padding(vertical = 10.dp, horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            androidx.compose.material3.RadioButton(selected = chosen, onClick = null)
+            Text(v.label, Modifier.padding(start = 8.dp).weight(1f))
+            androidx.compose.material3.TextButton(onClick = { speaker?.preview(v.name, v.greek) }) { Text("Play") }
+        }
+    }
+    if (voices.size > 5) {
+        androidx.compose.material3.TextButton(onClick = { showAll = !showAll }) { Text(if (showAll) "Fewer voices" else "All ${voices.size} voices") }
+    }
+    Text(
+        "Your own cloned voices come to the phone in a coming release.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 4.dp),
+    )
+}
+
+@Composable
+private fun SliderRow(label: String, value: Float, range: ClosedFloatingPointRange<Float>, format: String, onChange: (Float) -> Unit) {
+    var v by remember(value) { mutableFloatStateOf(value) }
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Text(format.format(v), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    Slider(value = v, onValueChange = { v = it }, onValueChangeFinished = { onChange((v * 20).toInt() / 20f) }, valueRange = range)
 }
 
 @Composable
