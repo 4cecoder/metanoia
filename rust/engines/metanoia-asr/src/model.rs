@@ -814,7 +814,7 @@ fn infer_config_from_gguf(content: &Content) -> Result<WhisperConfig> {
         .or_else(|| {
             content
                 .tensor_infos
-                .get("encoder.conv1.weight")
+                .get(resolve_name(content, "encoder.conv1.weight").as_str())
                 .and_then(|t| t.shape.dims().get(1).copied())
         })
         .unwrap_or(base.n_mels);
@@ -822,7 +822,7 @@ fn infer_config_from_gguf(content: &Content) -> Result<WhisperConfig> {
         .or_else(|| {
             content
                 .tensor_infos
-                .get("encoder.conv1.weight")
+                .get(resolve_name(content, "encoder.conv1.weight").as_str())
                 .and_then(|t| t.shape.dims().first().copied())
         })
         .unwrap_or(base.n_audio_state);
@@ -830,7 +830,7 @@ fn infer_config_from_gguf(content: &Content) -> Result<WhisperConfig> {
         .or_else(|| {
             content
                 .tensor_infos
-                .get("encoder.positional_embedding")
+                .get(resolve_name(content, "encoder.positional_embedding").as_str())
                 .and_then(|t| t.shape.dims().first().copied())
         })
         .unwrap_or(base.n_audio_ctx);
@@ -843,7 +843,7 @@ fn infer_config_from_gguf(content: &Content) -> Result<WhisperConfig> {
         .or_else(|| {
             content
                 .tensor_infos
-                .get("decoder.token_embedding.weight")
+                .get(resolve_name(content, "decoder.token_embedding.weight").as_str())
                 .and_then(|t| t.shape.dims().first().copied())
         })
         .unwrap_or(base.n_vocab);
@@ -851,7 +851,7 @@ fn infer_config_from_gguf(content: &Content) -> Result<WhisperConfig> {
         .or_else(|| {
             content
                 .tensor_infos
-                .get("decoder.token_embedding.weight")
+                .get(resolve_name(content, "decoder.token_embedding.weight").as_str())
                 .and_then(|t| t.shape.dims().get(1).copied())
         })
         .unwrap_or(n_audio_state);
@@ -859,7 +859,7 @@ fn infer_config_from_gguf(content: &Content) -> Result<WhisperConfig> {
         .or_else(|| {
             content
                 .tensor_infos
-                .get("decoder.positional_embedding")
+                .get(resolve_name(content, "decoder.positional_embedding").as_str())
                 .and_then(|t| t.shape.dims().first().copied())
         })
         .unwrap_or(base.n_text_ctx);
@@ -883,9 +883,13 @@ fn infer_config_from_gguf(content: &Content) -> Result<WhisperConfig> {
 }
 
 fn count_numbered_blocks(content: &Content, prefix: &str) -> usize {
+    let hf_prefix = hf_alias(prefix);
     let mut max_idx: Option<usize> = None;
     for name in content.tensor_infos.keys() {
-        if let Some(rest) = name.strip_prefix(prefix) {
+        let stripped = name
+            .strip_prefix(prefix)
+            .or_else(|| name.strip_prefix(hf_prefix.as_str()));
+        if let Some(rest) = stripped {
             if let Some(num_str) = rest.split('.').next() {
                 if let Ok(idx) = num_str.parse::<usize>() {
                     max_idx = Some(max_idx.map_or(idx, |m| m.max(idx)));
@@ -896,16 +900,66 @@ fn count_numbered_blocks(content: &Content, prefix: &str) -> usize {
     max_idx.map_or(0, |m| m + 1)
 }
 
+/// Maps a canonical (OpenAI-style) tensor name to the name stored in `content`.
+///
+/// Returns `name` unchanged when the file uses the canonical layout; otherwise
+/// translates to the Hugging Face layout used by candle's published quantized
+/// Whisper GGUFs (`model.encoder.layers.N.self_attn.q_proj.weight`, ...).
+fn resolve_name(content: &Content, name: &str) -> String {
+    if content.tensor_infos.contains_key(name) {
+        return name.to_string();
+    }
+    hf_alias(name)
+}
+
+/// Pure canonical -> Hugging Face tensor-name translation.
+pub fn hf_alias(name: &str) -> String {
+    let mut n = name.to_string();
+    for (from, to) in [
+        (
+            "encoder.positional_embedding",
+            "encoder.embed_positions.weight",
+        ),
+        (
+            "decoder.positional_embedding",
+            "decoder.embed_positions.weight",
+        ),
+        (
+            "decoder.token_embedding.weight",
+            "decoder.embed_tokens.weight",
+        ),
+        ("encoder.ln_post.", "encoder.layer_norm."),
+        ("decoder.ln.", "decoder.layer_norm."),
+        ("encoder.blocks.", "encoder.layers."),
+        ("decoder.blocks.", "decoder.layers."),
+        (".cross_attn_ln.", ".encoder_attn_layer_norm."),
+        (".cross_attn.", ".encoder_attn."),
+        (".attn_ln.", ".self_attn_layer_norm."),
+        (".attn.", ".self_attn."),
+        (".query.", ".q_proj."),
+        (".key.", ".k_proj."),
+        (".value.", ".v_proj."),
+        (".out.", ".out_proj."),
+        (".mlp_ln.", ".final_layer_norm."),
+        (".mlp.0.", ".fc1."),
+        (".mlp.2.", ".fc2."),
+    ] {
+        n = n.replace(from, to);
+    }
+    format!("model.{n}")
+}
+
 fn load_f32_tensor<R: Read + Seek>(
     content: &Content,
     reader: &mut R,
     name: &str,
     device: &Device,
 ) -> Result<Tensor> {
-    if !content.tensor_infos.contains_key(name) {
-        return Err(Error::MissingTensor(name.to_string()));
+    let name = resolve_name(content, name);
+    if !content.tensor_infos.contains_key(&name) {
+        return Err(Error::MissingTensor(name));
     }
-    let qt = content.tensor(reader, name, device)?;
+    let qt = content.tensor(reader, &name, device)?;
     Ok(qt.dequantize(device)?)
 }
 
@@ -916,16 +970,17 @@ fn load_linear<R: Read + Seek>(
     bias_name: Option<&str>,
     device: &Device,
 ) -> Result<Linear> {
+    let weight_name = resolve_name(content, weight_name);
     let info = content
         .tensor_infos
-        .get(weight_name)
-        .ok_or_else(|| Error::MissingTensor(weight_name.to_string()))?;
+        .get(&weight_name)
+        .ok_or_else(|| Error::MissingTensor(weight_name.clone()))?;
     let out_features = info.shape.dims().first().copied().unwrap_or(0);
     let dtype = info.ggml_dtype;
-    let qt = content.tensor(reader, weight_name, device)?;
+    let qt = content.tensor(reader, &weight_name, device)?;
 
     let bias = match bias_name {
-        Some(b) if content.tensor_infos.contains_key(b) => {
+        Some(b) if content.tensor_infos.contains_key(&resolve_name(content, b)) => {
             Some(load_f32_tensor(content, reader, b, device)?)
         }
         _ => None,
