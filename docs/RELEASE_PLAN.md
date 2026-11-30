@@ -20,7 +20,7 @@ and egui only draw state and send actions.
 - Update path: the previous release updates itself to this one on both platforms.
 - Release notes list what's new, what's known broken and what's next.
 
-## Cut `2026.12.01`: the essentials (locked)
+## Cut `2026.12.01` (Cargo `2026.12.1`): the essentials (locked)
 
 | Area | Desktop | Android | Status |
 | --- | --- | --- | --- |
