@@ -34,7 +34,7 @@ and egui only draw state and send actions.
 | Library: bookmarks, highlights, notes | yes | yes | done |
 | Settings: theme, text sizes, verse numbers | yes | yes | done |
 | Reading stats | yes | yes (card) | done |
-| Narration (Qwen3 TTS, clones, verifier) | yes | not in this cut | done (desktop) |
+| Narration | Qwen3 clones + verifier | phone voices, speed, pitch, voice picker | done |
 | Deep links `metanoia://bible/...` | n/a | yes (parsed in Rust) | done |
 | Silent update | yes | one-tap (Rust check + verified APK) | done, **needs a real update test** |
 | Legacy Kotlin app removed | n/a | yes | done |
@@ -46,8 +46,8 @@ Open before the cut: the gates above, especially the Pixel pass and a real
 
 | Cut | Scope | Why this order |
 | --- | --- | --- |
-| 2026.12.x "study depth" | interlinear in the reader (both), word search by Strong's, cross-ref preview on hover/long-press, notes editing | Competes with Logos on depth, not menus. |
-| then "voice" | narration on Android (after predictor speedups), dictate notes (Whisper, Rust) | Founder priority, gated by TTS speed. |
+| next: "voice on the phone" | Qwen3 clone voices on Android through the same Rust engine (JNI audio sink already in place), clone from the phone (record/import, Whisper check), predictor speedups for phone CPUs, pre-rendering the next chapters while charging | Founder priority (2026-11-30): narration and voice customization matter most. |
+| then "study depth" | interlinear in the reader (both), word search by Strong's, cross-ref preview, notes editing, dictate notes | Competes with Logos on depth, not menus. |
 | then "trust" | first-party feedback + crash upload (opt-in), clean Swete OCR toward a shippable CC0 Greek OT | Needs an endpoint and proofreading time. |
 | later | sync Mac ↔ Pixel, reading plans, mods/hot reload, Glass v2 | Bigger designs; not essentials. |
 
