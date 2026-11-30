@@ -126,7 +126,6 @@ dependencies {
     implementation(libs.androidx.core.splashscreen)
 
     // --- CORE ENGINES ---
-    implementation(libs.onnxruntime.mobile)
 
     // --- UTILS ---
     implementation(libs.okhttp)

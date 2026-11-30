@@ -1,0 +1,460 @@
+package com.bytecats.metanoia.reader
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.StickyNote2
+import androidx.compose.material.icons.outlined.ViewAgenda
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconToggleButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.BaselineShift
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.bytecats.metanoia.core.ChapterAnnotations
+import com.bytecats.metanoia.core.ChapterBlock
+import com.bytecats.metanoia.core.CoreAction
+import com.bytecats.metanoia.core.CoreState
+import com.bytecats.metanoia.core.CoreViewModel
+import com.bytecats.metanoia.core.Job
+import com.bytecats.metanoia.core.Passage
+import com.bytecats.metanoia.core.Verse
+import com.bytecats.metanoia.core.Witnesses
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+
+/** One row of the continuous reader: a chapter heading, a verse, or a loading/empty marker. */
+private sealed interface Row {
+    val key: String
+    val block: Passage
+
+    data class Heading(val p: Passage) : Row {
+        override val key = "h:${p.book}:${p.chapter}"
+        override val block = p
+    }
+
+    data class VerseRow(val p: Passage, val verse: Verse, val parallel: String?, val current: Boolean) : Row {
+        override val key = "v:${p.book}:${p.chapter}:${verse.number}"
+        override val block = p
+    }
+
+    data class Status(val p: Passage, val text: String?) : Row {
+        override val key = "s:${p.book}:${p.chapter}"
+        override val block = p
+    }
+}
+
+internal fun samePlace(a: Passage, b: Passage) = a.book == b.book && a.chapter == b.chapter
+
+internal fun witnessLabel(id: String): String = when (id) {
+    Witnesses.GREEK_BIBLE -> "Greek"
+    Witnesses.ENGLISH_BIBLE -> "English"
+    else -> id
+}
+
+internal fun ref(titles: Map<String, String>, book: String, chapter: Int, verse: Int? = null) =
+    "${titles[book] ?: book} $chapter" + (verse?.let { ":$it" } ?: "")
+
+private fun rows(state: CoreState): List<Row> {
+    val current = ChapterBlock(state.passage, state.chapter, state.parallel)
+    val blocks = state.reader.before + current + state.reader.after
+    val out = ArrayList<Row>()
+    for (b in blocks) {
+        val isCurrent = samePlace(b.passage, state.passage)
+        out += Row.Heading(b.passage)
+        when (val v = b.verses) {
+            is Job.Ready -> if (v.value.isEmpty()) {
+                out += Row.Status(b.passage, "Not in the ${witnessLabel(state.passage.version)} Bible")
+            } else {
+                val par = (b.parallel as? Job.Ready)?.value?.associate { it.number to it.text }
+                v.value.forEach { out += Row.VerseRow(b.passage, it, par?.get(it.number), isCurrent) }
+            }
+            is Job.Failed -> out += Row.Status(b.passage, "Could not load: ${v.message}")
+            else -> out += Row.Status(b.passage, null)
+        }
+    }
+    return out
+}
+
+@Composable
+fun ReadScreen(core: CoreViewModel, state: CoreState, books: List<BookEntry>, titles: Map<String, String>) {
+    var picking by rememberSaveable { mutableStateOf(false) }
+    var sheetVerse by rememberSaveable { mutableStateOf<Int?>(null) }
+    var studying by rememberSaveable { mutableStateOf(false) }
+    val list = rememberLazyListState()
+    val rows = remember(state.passage, state.chapter, state.parallel, state.reader) { rows(state) }
+
+    BackHandler(enabled = picking) { picking = false }
+    ReadingClock(core)
+    ContinuousScroll(core, state, rows, list)
+
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            TopBar(core, state, titles, onPick = { picking = true })
+            LazyColumn(
+                state = list,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 20.dp, end = 20.dp, bottom = 96.dp),
+            ) {
+                items(rows.size, key = { rows[it].key }) { i ->
+                    when (val r = rows[i]) {
+                        is Row.Heading -> ChapterHeading(r.p, titles)
+                        is Row.Status -> StatusRow(r.text)
+                        is Row.VerseRow -> VerseItem(
+                            row = r,
+                            state = state,
+                            annotations = if (r.current) state.annotations else null,
+                            onTap = {
+                                if (!r.current) core.dispatch(CoreAction.focusChapter(r.p))
+                                core.dispatch(CoreAction.clearSelection())
+                                core.dispatch(CoreAction.selectVerse(r.verse.number))
+                                sheetVerse = r.verse.number
+                            },
+                            onLongPress = {
+                                if (!r.current) core.dispatch(CoreAction.focusChapter(r.p))
+                                core.dispatch(CoreAction.selectVerse(r.verse.number))
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        SelectionBar(state, titles, visible = sheetVerse == null && state.selection.size > 1, onActions = {
+            sheetVerse = state.selection.min()
+        }, onClear = { core.dispatch(CoreAction.clearSelection()) })
+        AnimatedVisibility(picking, enter = fadeIn(), exit = fadeOut()) {
+            BookPicker(books, state.passage, onClose = { picking = false }) { book, chapter ->
+                core.dispatch(CoreAction.navigate(Passage(state.passage.version, book, chapter, null)))
+                picking = false
+            }
+        }
+    }
+
+    val verse = sheetVerse
+    if (verse != null) {
+        VerseSheet(
+            core = core,
+            state = state,
+            titles = titles,
+            onStudy = { studying = true; sheetVerse = null },
+            onDismiss = {
+                sheetVerse = null
+                core.dispatch(CoreAction.clearSelection())
+            },
+        )
+    }
+    if (studying) {
+        StudySheet(core, state, titles, onDismiss = {
+            studying = false
+            core.dispatch(CoreAction.clearSelection())
+        })
+    }
+}
+
+/** Reports reading time to the core so streaks and stats are recorded. */
+@Composable
+private fun ReadingClock(core: CoreViewModel) {
+    LaunchedEffect(core) {
+        while (true) {
+            core.dispatch(CoreAction.tick(System.currentTimeMillis()))
+            delay(10_000)
+        }
+    }
+}
+
+/**
+ * Scroll glue for the core's reader window: jump to the anchor after navigation, load the
+ * neighbouring chapter near either edge, and move the focus as the reader scrolls.
+ */
+@OptIn(kotlinx.coroutines.FlowPreview::class)
+@Composable
+private fun ContinuousScroll(core: CoreViewModel, state: CoreState, rows: List<Row>, list: LazyListState) {
+    var scrolledSeq by remember { mutableLongStateOf(-1L) }
+    val currentRows by rememberUpdatedState(rows)
+    val currentState by rememberUpdatedState(state)
+    val anchorPending by rememberUpdatedState(scrolledSeq != state.reader.anchorSeq)
+
+    LaunchedEffect(state.reader.anchorSeq, state.chapter is Job.Ready) {
+        val anchor = state.reader.anchor ?: return@LaunchedEffect
+        if (state.chapter !is Job.Ready || scrolledSeq == state.reader.anchorSeq) return@LaunchedEffect
+        val key = anchor.verse?.let { "v:${anchor.book}:${anchor.chapter}:$it" } ?: "h:${anchor.book}:${anchor.chapter}"
+        val index = rows.indexOfFirst { it.key == key }.takeIf { it >= 0 }
+            ?: rows.indexOfFirst { it.key == "h:${anchor.book}:${anchor.chapter}" }
+        if (index >= 0) list.scrollToItem(index)
+        scrolledSeq = state.reader.anchorSeq
+    }
+
+    LaunchedEffect(list) {
+        snapshotFlow {
+            val info = list.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            Triple(list.firstVisibleItemIndex, last, info.totalItemsCount)
+        }.distinctUntilChanged().collect { (first, last, total) ->
+            if (anchorPending || total == 0) return@collect
+            if (last >= total - 6) core.dispatch(CoreAction.extendWindow(forward = true))
+            if (first <= 2) core.dispatch(CoreAction.extendWindow(forward = false))
+        }
+    }
+
+    LaunchedEffect(list) {
+        snapshotFlow { list.firstVisibleItemIndex + 1 }
+            .debounce(450)
+            .collect { probe ->
+                if (anchorPending) return@collect
+                val r = currentRows.getOrNull(probe.coerceAtMost(currentRows.lastIndex)) ?: return@collect
+                if (!samePlace(r.block, currentState.passage)) core.dispatch(CoreAction.focusChapter(r.block))
+            }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TopBar(core: CoreViewModel, state: CoreState, titles: Map<String, String>, onPick: () -> Unit) {
+    val p = state.passage
+    Surface(color = MaterialTheme.colorScheme.background) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = { core.dispatch(CoreAction.prevChapter()) }) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous chapter")
+            }
+            Row(
+                Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onPick)
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    ref(titles, p.book, p.chapter),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontFamily = ScriptureFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Choose book and chapter", Modifier.size(20.dp))
+            }
+            IconButton(onClick = { core.dispatch(CoreAction.nextChapter()) }) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next chapter")
+            }
+        }
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        for (w in listOf(Witnesses.GREEK_BIBLE, Witnesses.ENGLISH_BIBLE)) {
+            FilterChip(
+                selected = p.version == w,
+                onClick = {
+                    if (p.version != w) {
+                        core.dispatch(CoreAction.updateSettings("primary_witness" to w))
+                        core.dispatch(CoreAction.navigate(Passage(w, p.book, p.chapter, null)))
+                    }
+                },
+                label = { Text(witnessLabel(w)) },
+            )
+        }
+        Spacer(Modifier.weight(1f))
+        IconToggleButton(
+            checked = state.settings.parallel,
+            onCheckedChange = { on ->
+                val other = if (p.version == Witnesses.GREEK_BIBLE) Witnesses.ENGLISH_BIBLE else Witnesses.GREEK_BIBLE
+                core.dispatch(CoreAction.updateSettings("parallel" to on, "parallel_witness" to other))
+            },
+        ) {
+            Icon(
+                Icons.Outlined.ViewAgenda,
+                contentDescription = "Parallel text",
+                tint = if (state.settings.parallel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChapterHeading(p: Passage, titles: Map<String, String>) {
+    Column(Modifier.fillMaxWidth().padding(top = 28.dp, bottom = 12.dp)) {
+        Text(
+            (titles[p.book] ?: p.book).uppercase(),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            letterSpacing = 2.sp,
+        )
+        Text(
+            "Chapter ${p.chapter}",
+            fontFamily = ScriptureFamily,
+            fontSize = 26.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
+@Composable
+private fun StatusRow(text: String?) {
+    Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
+        if (text == null) CircularProgressIndicator(Modifier.size(28.dp)) else
+            Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun VerseItem(
+    row: Row.VerseRow,
+    state: CoreState,
+    annotations: ChapterAnnotations?,
+    onTap: () -> Unit,
+    onLongPress: () -> Unit,
+) {
+    val n = row.verse.number
+    val greek = state.passage.version == Witnesses.GREEK_BIBLE
+    val size = (if (greek) state.settings.ancientFontSize else state.settings.englishFontSize).sp
+    val selected = row.current && n in state.selection
+    val highlight = highlightColor(annotations?.highlights?.get(n))
+    val bookmarked = annotations?.bookmarks?.containsKey(n) == true
+    val noted = annotations?.notes?.get(n)?.isNotEmpty() == true
+    val bg = when {
+        selected -> MaterialTheme.colorScheme.secondaryContainer
+        highlight != null -> highlight.copy(alpha = 0.22f)
+        else -> Color.Transparent
+    }
+    val accent = MaterialTheme.colorScheme.primary
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(bg)
+            .combinedClickable(onClick = onTap, onLongClick = onLongPress)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+    ) {
+        Row(verticalAlignment = Alignment.Top) {
+            Text(
+                buildAnnotatedString {
+                    if (state.settings.showVerseNumbers) {
+                        withStyle(SpanStyle(color = accent, fontSize = size * 0.6f, baselineShift = BaselineShift(0.35f), fontWeight = FontWeight.SemiBold)) {
+                            append("$n ")
+                        }
+                    }
+                    append(row.verse.text)
+                },
+                fontFamily = ScriptureFamily,
+                fontSize = size,
+                lineHeight = size * 1.55f,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            if (bookmarked || noted) {
+                Column(Modifier.padding(start = 6.dp, top = 4.dp)) {
+                    if (bookmarked) Icon(Icons.Filled.Bookmark, "Bookmarked", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.tertiary)
+                    if (noted) Icon(Icons.Outlined.StickyNote2, "Has note", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.secondary)
+                }
+            }
+        }
+        row.parallel?.let {
+            Text(
+                it,
+                fontFamily = ScriptureFamily,
+                fontSize = size * 0.8f,
+                lineHeight = size * 1.25f,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp, start = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SelectionBar(state: CoreState, titles: Map<String, String>, visible: Boolean, onActions: () -> Unit, onClear: () -> Unit) {
+    Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.BottomCenter) {
+        AnimatedVisibility(visible, enter = fadeIn(), exit = fadeOut()) {
+            Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, tonalElevation = 6.dp, shadowElevation = 6.dp) {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("${state.selection.size} verses")
+                    Spacer(Modifier.width(12.dp))
+                    TextButton(onClick = onActions) { Text("Actions") }
+                    TextButton(onClick = onClear) { Text("Clear") }
+                }
+            }
+        }
+    }
+}
+
+/** Selected verses of the current chapter as "Book c:v text" lines. */
+internal fun selectedText(state: CoreState, titles: Map<String, String>): String {
+    val verses = (state.chapter as? Job.Ready)?.value ?: return ""
+    val p = state.passage
+    return verses.filter { it.number in state.selection }
+        .joinToString("\n") { "${ref(titles, p.book, p.chapter, it.number)}  ${it.text}" }
+}
+
+internal fun copyToClipboard(context: Context, text: String) {
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    cm.setPrimaryClip(ClipData.newPlainText("Metanoia", text))
+    Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+}
+
+internal fun shareText(context: Context, text: String) {
+    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+    context.startActivity(Intent.createChooser(send, null))
+}
+
+@Composable
+internal fun rememberContext(): Context = LocalContext.current
