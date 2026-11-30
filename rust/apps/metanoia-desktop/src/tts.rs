@@ -373,25 +373,44 @@ struct AudioOutput {
     _shutdown: Option<std::sync::mpsc::Sender<()>>,
     sample_rate: u32,
     buffer: Arc<Mutex<VecDeque<f32>>>,
+    /// Output device this stream is bound to (empty when headless or unknown).
+    device_name: String,
+    /// Last CoreAudio/cpal stream error. A failed stream is reopened on the next Play.
+    stream_error: Arc<Mutex<Option<String>>>,
+}
+
+/// Silence pushed ahead of narration so the output device (Bluetooth routes in particular)
+/// is running before the first syllable instead of swallowing it.
+const LEAD_IN_SECS: f32 = 0.2;
+
+/// Name of the current default output device, used to notice route changes between plays.
+fn default_output_name() -> Option<String> {
+    cpal::default_host()
+        .default_output_device()
+        .and_then(|d| d.name().ok())
 }
 
 impl AudioOutput {
     fn open(headless: bool, paused: Arc<AtomicBool>) -> Self {
         let buffer = Arc::new(Mutex::new(VecDeque::<f32>::new()));
+        let stream_error = Arc::new(Mutex::new(None));
         if headless {
             return Self {
                 _shutdown: None,
                 sample_rate: 24_000,
                 buffer,
+                device_name: String::new(),
+                stream_error,
             };
         }
         let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<Option<u32>>(1);
         let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
         let buf = buffer.clone();
+        let errs = stream_error.clone();
         let spawned = std::thread::Builder::new()
             .name("metanoia-audio-out".into())
             .spawn(move || {
-                let opened = Self::try_open_cpal(buf, paused);
+                let opened = Self::try_open_cpal(buf, paused, errs);
                 match opened {
                     Some((stream, rate)) => {
                         let _ = ready_tx.send(Some(rate));
@@ -405,23 +424,50 @@ impl AudioOutput {
             });
         if spawned.is_ok() {
             if let Ok(Some(sample_rate)) = ready_rx.recv() {
-                return Self {
+                let out = Self {
                     _shutdown: Some(stop_tx),
                     sample_rate,
                     buffer,
+                    device_name: default_output_name().unwrap_or_default(),
+                    stream_error,
                 };
+                out.push(&vec![0.0; (LEAD_IN_SECS * 24_000.0) as usize], 24_000);
+                return out;
             }
+        }
+        if let Ok(mut e) = stream_error.lock() {
+            *e = Some("could not open the audio output device".into());
         }
         Self {
             _shutdown: None,
             sample_rate: 24_000,
             buffer,
+            device_name: String::new(),
+            stream_error,
         }
+    }
+
+    /// True when this stream should be replaced: it errored, or the default output route changed.
+    fn stale(&self) -> bool {
+        if self._shutdown.is_none() {
+            return false;
+        }
+        let errored = self
+            .stream_error
+            .lock()
+            .map(|e| e.is_some())
+            .unwrap_or(true);
+        errored || default_output_name().is_some_and(|n| n != self.device_name)
+    }
+
+    fn take_error(&self) -> Option<String> {
+        self.stream_error.lock().ok().and_then(|mut e| e.take())
     }
 
     fn try_open_cpal(
         buffer: Arc<Mutex<VecDeque<f32>>>,
         paused: Arc<AtomicBool>,
+        errors: Arc<Mutex<Option<String>>>,
     ) -> Option<(cpal::Stream, u32)> {
         let host = cpal::default_host();
         let device = host.default_output_device()?;
@@ -429,7 +475,13 @@ impl AudioOutput {
         let channels = usize::from(config.channels()).max(1);
         let sample_rate = config.sample_rate().0;
         let stream_config: cpal::StreamConfig = config.clone().into();
-        let err_fn = |_err: cpal::StreamError| {};
+        // Stream errors used to be dropped, so a dead stream played into the void until another
+        // app woke the device ("only plays when I hit play on a YouTube video", 2026-11-30).
+        let err_fn = move |err: cpal::StreamError| {
+            if let Ok(mut e) = errors.lock() {
+                *e = Some(format!("audio output: {err}"));
+            }
+        };
         let stream = match config.sample_format() {
             cpal::SampleFormat::F32 => {
                 let buf = buffer.clone();
@@ -740,14 +792,32 @@ impl DesktopAudioSink {
         slot.as_mut().ok_or_else(|| "worker slot empty".to_string())
     }
 
+    /// Opens the output fresh on the current default device when there is none, or when the
+    /// existing stream errored or the system output route changed since it was opened.
     fn ensure_audio(&self) {
         if let Ok(mut guard) = self.audio.lock() {
-            if guard.is_none() {
-                *guard = Some(AudioOutput::open(
-                    self.config.headless_audio,
-                    self.paused.clone(),
-                ));
+            if let Some(err) = guard.as_ref().and_then(AudioOutput::take_error) {
+                self.set_error(err);
+                *guard = None;
             }
+            if guard.as_ref().is_some_and(AudioOutput::stale) {
+                *guard = None;
+            }
+            if guard.is_none() {
+                let out = AudioOutput::open(self.config.headless_audio, self.paused.clone());
+                if let Some(err) = out.take_error() {
+                    self.set_error(err);
+                }
+                *guard = Some(out);
+            }
+        }
+    }
+
+    /// Releases the output device once narration is over, so the app holds no audio stream
+    /// while idle and the next Play binds to whatever device is then the default.
+    fn release_audio(&self) {
+        if let Ok(mut guard) = self.audio.lock() {
+            *guard = None;
         }
     }
 
@@ -923,6 +993,7 @@ impl AudioSink for DesktopAudioSink {
         }
 
         if self.generation.load(Ordering::SeqCst) == gen {
+            self.release_audio();
             emit(Action::TtsFinished);
         }
     }
