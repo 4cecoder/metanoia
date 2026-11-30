@@ -1,6 +1,6 @@
 //! Top glass bar: passage picker, version, search field and narration controls.
 
-use egui::{ComboBox, DragValue, Frame, Key, Panel, RichText, Role, TextEdit, Ui};
+use egui::{ComboBox, DragValue, Frame, Key, Panel, Rangef, RichText, Role, TextEdit, Ui};
 use metanoia_core::reference::suggest_books;
 use metanoia_db::corpus::{ENGLISH_BIBLE, GREEK_BIBLE};
 use metanoia_state::{Action, Passage, SettingsPatch, State, Tab, TtsStatus};
@@ -155,7 +155,13 @@ fn bar_button(
 
 /// Room left of the header for the macOS traffic lights: the window uses a full-size content
 /// view with no system title bar (founder ask 2026-11-29: "clean up ... nicer smoother").
-pub const TRAFFIC_LIGHTS_INSET: f32 = if cfg!(target_os = "macos") { 72.0 } else { 0.0 };
+///
+/// The lights are pinned `TRAFFIC_LIGHTS_LEFT` from the window edge and centred on the header
+/// pill (see [`show`]'s return value); the inset clears their ~56 px run plus a gap.
+pub const TRAFFIC_LIGHTS_INSET: f32 = if cfg!(target_os = "macos") { 80.0 } else { 0.0 };
+
+/// Distance from the window's left edge to the close button (egui points).
+pub const TRAFFIC_LIGHTS_LEFT: f32 = 14.0;
 
 pub fn show(
     ui: &mut Ui,
@@ -163,7 +169,8 @@ pub fn show(
     catalog: &Catalog,
     sink: &mut GlassPanels<'_>,
     actions: &mut Vec<Action>,
-) {
+) -> Rangef {
+    let mut pill_y = Rangef::new(0.0, 0.0);
     Panel::top("top_bar")
         .exact_size(80.0)
         .frame(Frame::NONE)
@@ -187,6 +194,7 @@ pub fn show(
             }
             let mut rect = full.shrink(space::SM);
             rect.min.x += TRAFFIC_LIGHTS_INSET;
+            pill_y = rect.y_range();
             glass_panel_at(ui, sink, rect, radius::PANEL, Depth::Z2, |ui| {
                 let density = Density::for_width(rect.width());
                 ui.horizontal_centered(|ui| {
@@ -200,6 +208,7 @@ pub fn show(
                 });
             });
         });
+    pill_y
 }
 
 fn passage_picker(
@@ -264,8 +273,9 @@ fn passage_picker(
         actions.push(Action::NextChapter);
     }
 
-    witness_picker(ui, density, state, catalog, actions);
+    // Micro (480 px) has to leave the traffic-light gutter free, so the witness combo yields.
     if density != Density::Micro {
+        witness_picker(ui, density, state, catalog, actions);
         parallel_controls(ui, density, state, catalog, actions);
     }
 }

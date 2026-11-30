@@ -48,6 +48,8 @@ pub struct DesktopApp {
     last_backup_poll: Option<Instant>,
     /// Frames drawn so far (control protocol `frame`).
     frame: u64,
+    /// Y range of the header pill last frame; the macOS traffic lights centre on it.
+    title_bar_y: egui::Rangef,
     /// Labelled widgets drawn in the last frame.
     ui_nodes: Vec<UiNode>,
     /// Local telemetry journal behind the Voice tab's log panel (none in tests unless attached).
@@ -111,6 +113,7 @@ impl DesktopApp {
             last_reminder_poll: None,
             last_backup_poll: None,
             frame: 0,
+            title_bar_y: egui::Rangef::new(0.0, 0.0),
             ui_nodes: Vec::new(),
             telemetry: None,
             logged_passage: None,
@@ -130,6 +133,11 @@ impl DesktopApp {
     }
 
     /// Labelled widgets drawn in the last frame, in draw order.
+    /// Y range of the header pill from the last frame (what the macOS traffic lights centre on).
+    pub fn title_bar_y(&self) -> egui::Rangef {
+        self.title_bar_y
+    }
+
     pub fn ui_nodes(&self) -> &[UiNode] {
         &self.ui_nodes
     }
@@ -393,7 +401,8 @@ impl DesktopApp {
                 glass: self.glass.as_mut(),
             };
             views::top_bar::update_banner(ui, state, &mut actions);
-            views::top_bar::show(ui, state, &self.catalog, &mut sink, &mut actions);
+            self.title_bar_y =
+                views::top_bar::show(ui, state, &self.catalog, &mut sink, &mut actions);
             views::rail::show(ui, state, &mut sink, &mut actions);
             if views::inspector_width(
                 ctx.content_rect().width(),
@@ -637,7 +646,14 @@ impl eframe::App for DesktopApp {
         self.apply_control_input(raw_input);
     }
 
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         self.show(ui);
+        // Native macOS lights: centre them on the header pill (AppKit resets them on layout, so
+        // every frame). No-op elsewhere.
+        frame.set_traffic_lights_position(
+            ui.ctx(),
+            self.title_bar_y,
+            views::top_bar::TRAFFIC_LIGHTS_LEFT,
+        );
     }
 }
