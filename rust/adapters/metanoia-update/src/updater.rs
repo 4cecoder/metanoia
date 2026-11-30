@@ -370,7 +370,13 @@ impl Handle {
             return Err("this install cannot self-update".into());
         };
         apply_staged(&self.cfg.updates_dir, &self.cfg.current, app)?;
+        set(&self.shared, Status::Idle);
         Ok(app.clone())
+    }
+
+    /// Call once after the first frame; returns the tag when this launch completed an update.
+    pub fn confirm_launch(&self) -> Option<String> {
+        mark_launched_ok(&self.cfg.updates_dir, &self.cfg.current)
     }
 
     /// On quit: apply a staged update silently (no relaunch). Errors are logged.

@@ -36,6 +36,27 @@ fn main() -> ExitCode {
         starts.push(dir);
     }
     let data_dir = cli.data_dir.clone().unwrap_or_else(default_data_dir);
+    // Self-update: first thing, before any window. Swaps in a staged update or rolls back a
+    // version that never started, then relaunches. Dev builds and unknown layouts skip.
+    let current = env!("CARGO_PKG_VERSION");
+    let updates_dir = data_dir.join("updates");
+    let install = std::env::current_exe()
+        .map_or(metanoia_update::plan::InstallKind::Unsupported, |exe| {
+            metanoia_update::plan::classify_exe(&exe, std::env::consts::OS)
+        });
+    if install == metanoia_update::plan::InstallKind::Dev {
+        eprintln!("metanoia: dev build, auto-update disabled");
+    }
+    if let metanoia_update::updater::StartupOutcome::Relaunch(app) =
+        metanoia_update::updater::startup(&updates_dir, current, &install)
+    {
+        metanoia_update::updater::relaunch(&app);
+        return ExitCode::SUCCESS;
+    }
+    let updater = Arc::new(metanoia_update::updater::Handle::spawn(
+        metanoia_update::updater::Config::production(updates_dir, current.to_string(), install),
+        std::time::Duration::from_secs(20),
+    ));
     let env_dir = std::env::var_os("METANOIA_CONTENT_DIR").map(PathBuf::from);
     let content_dir = match cli
         .content_dir
@@ -129,11 +150,15 @@ fn main() -> ExitCode {
         options,
         Box::new(move |cc| {
             let mut app = DesktopApp::new(runtime, catalog, &cc.egui_ctx);
-            // Once per launch; the reducer decides whether a check is due (once a day).
-            app.dispatch(Action::CheckForUpdate {
-                now_ms: now_millis(),
-                current: env!("CARGO_PKG_VERSION").to_string(),
-            });
+            // Managed installs update silently in the background; others keep the daily
+            // check that shows a dismissible banner (the reducer decides whether it is due).
+            if !updater.managed() {
+                app.dispatch(Action::CheckForUpdate {
+                    now_ms: now_millis(),
+                    current: env!("CARGO_PKG_VERSION").to_string(),
+                });
+            }
+            app.attach_updater(updater);
             app.attach_voice(voices, audio_sink);
             app.set_voice_data_dir(&data_dir);
             app.attach_render_state(cc.wgpu_render_state.clone());
