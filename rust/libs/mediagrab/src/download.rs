@@ -120,6 +120,7 @@ pub fn download_chunked<H: HttpClient>(
     http: &H,
     url: &str,
     byte_range: Option<(u64, u64)>,
+    extra_headers: &[(String, String)],
     cfg: &DownloadConfig,
 ) -> Result<DownloadedMedia> {
     let chunk_size = cfg.chunk_size.max(1024) as u64;
@@ -137,7 +138,8 @@ pub fn download_chunked<H: HttpClient>(
         };
 
         let range_header = format!("bytes={cursor}-{req_end}");
-        let headers = vec![("Range".to_string(), range_header)];
+        let mut headers = vec![("Range".to_string(), range_header)];
+        headers.extend_from_slice(extra_headers);
 
         let resp = fetch_with_retry(http, url, &headers, cfg)?;
 
@@ -149,10 +151,16 @@ pub fn download_chunked<H: HttpClient>(
             // Range Not Satisfiable: we reached EOF.
             break;
         }
+        if resp.status == 403 {
+            return Err(GrabError::Forbidden {
+                host: url_host(url).to_string(),
+            });
+        }
         if resp.status != 200 && resp.status != 206 {
             return Err(GrabError::Network(format!(
-                "HTTP {} downloading {url}",
-                resp.status
+                "HTTP {} downloading from {}",
+                resp.status,
+                url_host(url)
             )));
         }
 
@@ -227,6 +235,12 @@ fn fetch_with_retry<H: HttpClient>(
         }
         attempt += 1;
     }
+}
+
+/// Host part of `url` (for short error messages; signed media URLs are kilobytes long).
+pub fn url_host(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    rest.split(['/', '?', '#']).next().unwrap_or(rest)
 }
 
 /// Parse the total length from an HTTP `Content-Range` header (e.g. `bytes 0-1023/4096` -> `Some(4096)`).

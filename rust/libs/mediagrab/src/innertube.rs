@@ -14,6 +14,10 @@ pub const INNERTUBE_PLAYER_URL: &str =
 /// Innertube client profiles in yt-dlp's default audio-extraction fallback order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum InnertubeClient {
+    /// Apple Vision Pro client: no player JS and no PO token needed (yt-dlp default, 2026).
+    VisionOs,
+    /// Samsung Tizen TV (TVHTML5): yt-dlp's other default client (2026).
+    TvSamsung,
     AndroidVr,
     Ios,
     Android,
@@ -23,10 +27,21 @@ pub enum InnertubeClient {
 
 impl InnertubeClient {
     /// Default fallback sequence used when fetching a player response.
-    pub const DEFAULT_ORDER: [Self; 4] = [Self::AndroidVr, Self::Ios, Self::TvEmbedded, Self::Web];
+    /// Mirrors yt-dlp's defaults (`visionos`, `tv_samsung`) as of 2026-07, then older clients.
+    /// Versions are refreshed from yt-dlp's `INNERTUBE_CLIENTS`; stale versions get "YouTube is
+    /// no longer supported in this application or device".
+    pub const DEFAULT_ORDER: [Self; 5] = [
+        Self::VisionOs,
+        Self::TvSamsung,
+        Self::AndroidVr,
+        Self::Ios,
+        Self::Web,
+    ];
 
     pub fn client_name(self) -> &'static str {
         match self {
+            Self::VisionOs => "VISIONOS",
+            Self::TvSamsung => "TVHTML5",
             Self::AndroidVr => "ANDROID_VR",
             Self::Ios => "IOS",
             Self::Android => "ANDROID",
@@ -37,19 +52,23 @@ impl InnertubeClient {
 
     pub fn client_version(self) -> &'static str {
         match self {
-            Self::AndroidVr => "1.60.19",
-            Self::Ios => "20.10.4",
-            Self::Android => "20.10.38",
+            Self::VisionOs => "1.02",
+            Self::TvSamsung => "5.20260707",
+            Self::AndroidVr => "1.65.10",
+            Self::Ios => "21.26.4",
+            Self::Android => "21.26.364",
             Self::TvEmbedded => "2.0",
-            Self::Web => "2.20250312.04.00",
+            Self::Web => "2.20260708.00.00",
         }
     }
 
     pub fn user_agent(self) -> &'static str {
         match self {
-            Self::AndroidVr => "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
-            Self::Ios => "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
-            Self::Android => "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip",
+            Self::VisionOs => "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+            Self::TvSamsung => "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1",
+            Self::AndroidVr => "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            Self::Ios => "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+            Self::Android => "com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip",
             Self::TvEmbedded => "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
             Self::Web => "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
         }
@@ -57,6 +76,8 @@ impl InnertubeClient {
 
     pub fn client_id(self) -> &'static str {
         match self {
+            Self::VisionOs => "101",
+            Self::TvSamsung => "7",
             Self::AndroidVr => "28",
             Self::Ios => "5",
             Self::Android => "3",
@@ -76,15 +97,40 @@ pub struct PlayerRequest {
 
 /// Build an Innertube `player` API request for the given video ID and client profile.
 pub fn build_player_request(video_id: &str, client: InnertubeClient) -> PlayerRequest {
+    build_player_request_with(video_id, client, None)
+}
+
+/// [`build_player_request`] with the watch page's `VISITOR_DATA`. Without a visitor session
+/// YouTube answers every client with "Sign in to confirm you're not a bot" (2026-11-30).
+pub fn build_player_request_with(
+    video_id: &str,
+    client: InnertubeClient,
+    visitor_data: Option<&str>,
+) -> PlayerRequest {
     let mut client_ctx = json!({
         "clientName": client.client_name(),
         "clientVersion": client.client_version(),
         "hl": "en",
         "gl": "US",
     });
+    if let (Some(v), Some(obj)) = (visitor_data, client_ctx.as_object_mut()) {
+        obj.insert("visitorData".into(), json!(v));
+    }
 
     if let Some(obj) = client_ctx.as_object_mut() {
         match client {
+            InnertubeClient::VisionOs => {
+                obj.insert("deviceMake".into(), json!("Apple"));
+                obj.insert("deviceModel".into(), json!("RealityDevice17,1"));
+                obj.insert("osName".into(), json!("visionOS"));
+                obj.insert("osVersion".into(), json!("26.5.23O471"));
+            }
+            InnertubeClient::TvSamsung => {
+                obj.insert("deviceMake".into(), json!("Samsung"));
+                obj.insert("deviceModel".into(), json!("UKS9800"));
+                obj.insert("osName".into(), json!("Tizen"));
+                obj.insert("osVersion".into(), json!("2.4.0"));
+            }
             InnertubeClient::AndroidVr => {
                 obj.insert("deviceMake".into(), json!("Oculus"));
                 obj.insert("deviceModel".into(), json!("Quest 3"));
@@ -99,9 +145,9 @@ pub fn build_player_request(video_id: &str, client: InnertubeClient) -> PlayerRe
                 obj.insert("osVersion".into(), json!("18.3.2.22D82"));
             }
             InnertubeClient::Android => {
-                obj.insert("androidSdkVersion".into(), json!(34));
+                obj.insert("androidSdkVersion".into(), json!(30));
                 obj.insert("osName".into(), json!("Android"));
-                obj.insert("osVersion".into(), json!("14"));
+                obj.insert("osVersion".into(), json!("11"));
             }
             InnertubeClient::TvEmbedded | InnertubeClient::Web => {}
         }
@@ -137,6 +183,10 @@ pub fn build_player_request(video_id: &str, client: InnertubeClient) -> PlayerRe
         ),
         ("Origin".to_string(), "https://www.youtube.com".to_string()),
     ];
+    let mut headers = headers;
+    if let Some(v) = visitor_data {
+        headers.push(("X-Goog-Visitor-Id".to_string(), v.to_string()));
+    }
 
     PlayerRequest {
         url: INNERTUBE_PLAYER_URL.to_string(),
@@ -276,10 +326,21 @@ pub fn fetch_player_response<H: HttpClient>(
     video_id: &str,
     clients: &[InnertubeClient],
 ) -> Result<PlayerResponse> {
+    fetch_player_response_with(http, video_id, clients, None)
+}
+
+/// [`fetch_player_response`] sending the watch page's visitor data (see
+/// [`build_player_request_with`]).
+pub fn fetch_player_response_with<H: HttpClient>(
+    http: &H,
+    video_id: &str,
+    clients: &[InnertubeClient],
+    visitor_data: Option<&str>,
+) -> Result<PlayerResponse> {
     let mut last_err: Option<GrabError> = None;
 
     for &client in clients {
-        let req = build_player_request(video_id, client);
+        let req = build_player_request_with(video_id, client, visitor_data);
         let body_str = serde_json::to_string(&req.body)
             .map_err(|e| GrabError::PlayerChanged(format!("serialize player request: {e}")))?;
 
@@ -293,12 +354,7 @@ pub fn fetch_player_response<H: HttpClient>(
                         video_id: video_id.to_string(),
                     });
                 }
-                Err(
-                    e @ (GrabError::Private { .. }
-                    | GrabError::Unavailable { .. }
-                    | GrabError::LiveStream { .. }
-                    | GrabError::GeoBlocked { .. }),
-                ) => {
+                Err(e @ (GrabError::Private { .. } | GrabError::LiveStream { .. })) => {
                     // Terminal video-level errors do not change across clients.
                     return Err(e);
                 }

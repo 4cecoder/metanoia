@@ -17,7 +17,7 @@ use crate::cipher::{resolve_stream_url, PlayerCache};
 use crate::download::{download_chunked, estimate_byte_range, DownloadConfig, HttpClient};
 use crate::error::{GrabError, Result};
 use crate::format::select_best_audio;
-use crate::innertube::{fetch_player_response, InnertubeClient};
+use crate::innertube::{fetch_player_response_with, InnertubeClient};
 use crate::js_eval::{JsEvaluator, MiniJsEvaluator};
 use crate::url::{parse_url, MediaKind, ParsedTarget};
 
@@ -121,7 +121,7 @@ impl<H: HttpClient, J: JsEvaluator> MediaGrabber<H, J> {
 
         match target {
             ParsedTarget::DirectMedia { url, hint, .. } => {
-                let downloaded = download_chunked(&self.http, &url, None, &self.download_cfg)?;
+                let downloaded = download_chunked(&self.http, &url, None, &[], &self.download_cfg)?;
                 let detected_kind = resolve_media_kind(
                     hint,
                     downloaded.content_type.as_deref(),
@@ -138,89 +138,155 @@ impl<H: HttpClient, J: JsEvaluator> MediaGrabber<H, J> {
                 })
             }
             ParsedTarget::YouTube(yt) => {
-                let player = fetch_player_response(&self.http, &yt.video_id, &self.clients)?;
-                let best = select_best_audio(&player.adaptive_formats).ok_or_else(|| {
-                    GrabError::NoSuitableFormat {
-                        video_id: yt.video_id.clone(),
-                    }
-                })?;
-
-                let (player_version, player_js_url) = self
-                    .discover_player_js_info(&yt.video_id)
-                    .unwrap_or_else(|_| ("default".to_string(), None));
-
-                let stream_url = resolve_stream_url(
-                    best,
-                    &player_version,
-                    || {
-                        let js_url = player_js_url.ok_or_else(|| {
-                            GrabError::PlayerChanged(
-                                "could not discover base.js URL from watch page".to_string(),
-                            )
-                        })?;
-                        let resp = self.http.get(&js_url, &[])?;
-                        String::from_utf8(resp.body).map_err(|e| {
-                            GrabError::PlayerChanged(format!("base.js is not UTF-8: {e}"))
-                        })
-                    },
-                    &self.cache,
-                    &self.js,
-                )?;
-
-                // Try byte-range download if start & end are specified and container supports it;
-                // fall back to full download if partial decode fails.
-                let byte_range = match (clip_range.start_sec, clip_range.end_sec) {
-                    (Some(s), Some(e)) => estimate_byte_range(best, s, e),
-                    _ => None,
-                };
-
-                let clip = if let Some(range) = byte_range {
-                    let partial =
-                        download_chunked(&self.http, &stream_url, Some(range), &self.download_cfg)?;
-                    match decode_and_clip(&partial.bytes, Some(best.container), clip_range) {
-                        Ok(c) => c,
-                        Err(_) => {
-                            let full = download_chunked(
-                                &self.http,
-                                &stream_url,
-                                None,
-                                &self.download_cfg,
-                            )?;
-                            decode_and_clip(&full.bytes, Some(best.container), clip_range)?
+                // One client at a time: a stream URL is only served to the client identity that
+                // got it, and some clients' URLs are refused outright (HTTP 403), so on 403 the
+                // next client gets its own player response and URL.
+                // One watch-page fetch: player JS location plus the visitor session.
+                let page = self.watch_page_info(&yt.video_id);
+                let mut failures: Vec<String> = Vec::new();
+                for &client in &self.clients {
+                    match self.grab_youtube_as(&yt.video_id, client, clip_range, &page) {
+                        Ok(res) => return Ok(res),
+                        // Video-level facts: no client changes them.
+                        Err(e @ (GrabError::Private { .. } | GrabError::LiveStream { .. })) => {
+                            return Err(e)
                         }
+                        // Everything else can be client-specific (retired client version, bot
+                        // check, 403 on its stream URL), so record it and try the next client.
+                        Err(e) => failures.push(format!("{}: {e}", client.client_name())),
                     }
-                } else {
-                    let full = download_chunked(&self.http, &stream_url, None, &self.download_cfg)?;
-                    decode_and_clip(&full.bytes, Some(best.container), clip_range)?
-                };
-
-                Ok(GrabResult {
-                    clip,
-                    title: Some(player.metadata.title),
-                    author: Some(player.metadata.author),
-                    source_url: format!("https://www.youtube.com/watch?v={}", yt.video_id),
-                    video_id: Some(yt.video_id),
-                    format_itag: Some(best.itag),
-                })
+                }
+                if failures.is_empty() {
+                    return Err(GrabError::NoSuitableFormat {
+                        video_id: yt.video_id.clone(),
+                    });
+                }
+                Err(GrabError::AllClientsFailed(failures.join("; ")))
             }
         }
     }
 
-    fn discover_player_js_info(&self, video_id: &str) -> Result<(String, Option<String>)> {
-        let watch_url = format!("https://www.youtube.com/watch?v={video_id}");
-        let resp = self.http.get(&watch_url, &[])?;
-        let html = String::from_utf8_lossy(&resp.body);
-        if let Some((ver, path)) = extract_player_js_path(&html) {
-            let full_url = if path.starts_with("http") {
-                path
-            } else {
-                format!("https://www.youtube.com{path}")
-            };
-            Ok((ver, Some(full_url)))
+    /// Player response, stream URL and download, all as `client` (User-Agent included).
+    fn grab_youtube_as(
+        &self,
+        video_id: &str,
+        client: InnertubeClient,
+        clip_range: ClipRange,
+        page: &WatchPageInfo,
+    ) -> Result<GrabResult> {
+        let player = fetch_player_response_with(
+            &self.http,
+            video_id,
+            &[client],
+            page.visitor_data.as_deref(),
+        )?;
+        let best = select_best_audio(&player.adaptive_formats).ok_or_else(|| {
+            GrabError::NoSuitableFormat {
+                video_id: video_id.to_string(),
+            }
+        })?;
+
+        let player_version = page.player_version.clone();
+        let player_js_url = page.player_js_url.clone();
+
+        let stream_url = resolve_stream_url(
+            best,
+            &player_version,
+            || {
+                let js_url = player_js_url.ok_or_else(|| {
+                    GrabError::PlayerChanged(
+                        "could not discover base.js URL from watch page".to_string(),
+                    )
+                })?;
+                let resp = self.http.get(&js_url, &[])?;
+                String::from_utf8(resp.body)
+                    .map_err(|e| GrabError::PlayerChanged(format!("base.js is not UTF-8: {e}")))
+            },
+            &self.cache,
+            &self.js,
+        )?;
+
+        let mut headers = vec![("User-Agent".to_string(), client.user_agent().to_string())];
+        if matches!(client, InnertubeClient::Web | InnertubeClient::TvEmbedded) {
+            headers.push(("Origin".to_string(), "https://www.youtube.com".to_string()));
+            headers.push((
+                "Referer".to_string(),
+                "https://www.youtube.com/".to_string(),
+            ));
+        }
+
+        // Try byte-range download if start & end are specified and container supports it;
+        // fall back to full download if partial decode fails.
+        let byte_range = match (clip_range.start_sec, clip_range.end_sec) {
+            (Some(s), Some(e)) => estimate_byte_range(best, s, e),
+            _ => None,
+        };
+        let full = || download_chunked(&self.http, &stream_url, None, &headers, &self.download_cfg);
+        let clip = if let Some(range) = byte_range {
+            let partial = download_chunked(
+                &self.http,
+                &stream_url,
+                Some(range),
+                &headers,
+                &self.download_cfg,
+            )?;
+            match decode_and_clip(&partial.bytes, Some(best.container), clip_range) {
+                Ok(c) => c,
+                Err(_) => decode_and_clip(&full()?.bytes, Some(best.container), clip_range)?,
+            }
         } else {
-            Ok(("default".to_string(), None))
+            decode_and_clip(&full()?.bytes, Some(best.container), clip_range)?
+        };
+
+        Ok(GrabResult {
+            clip,
+            title: Some(player.metadata.title),
+            author: Some(player.metadata.author),
+            source_url: format!("https://www.youtube.com/watch?v={video_id}"),
+            video_id: Some(video_id.to_string()),
+            format_itag: Some(best.itag),
+        })
+    }
+
+    /// Fetches the watch page once: base.js location and visitor data. Failures degrade to
+    /// defaults (the player request then runs without a visitor session).
+    fn watch_page_info(&self, video_id: &str) -> WatchPageInfo {
+        let watch_url = format!("https://www.youtube.com/watch?v={video_id}");
+        let headers = [(
+            "User-Agent".to_string(),
+            InnertubeClient::Web.user_agent().to_string(),
+        )];
+        let html = match self.http.get(&watch_url, &headers) {
+            Ok(resp) => String::from_utf8_lossy(&resp.body).into_owned(),
+            Err(_) => String::new(),
+        };
+        let (player_version, player_js_url) = match extract_player_js_path(&html) {
+            Some((ver, path)) if path.starts_with("http") => (ver, Some(path)),
+            Some((ver, path)) => (ver, Some(format!("https://www.youtube.com{path}"))),
+            None => ("default".to_string(), None),
+        };
+        WatchPageInfo {
+            player_version,
+            player_js_url,
+            visitor_data: extract_visitor_data(&html),
         }
     }
+}
+
+/// What the watch page tells us before the player request.
+struct WatchPageInfo {
+    player_version: String,
+    player_js_url: Option<String>,
+    visitor_data: Option<String>,
+}
+
+/// `ytcfg` `VISITOR_DATA` from YouTube watch-page HTML (the anonymous visitor session).
+pub fn extract_visitor_data(html: &str) -> Option<String> {
+    let key = "\"VISITOR_DATA\":\"";
+    let start = html.find(key)? + key.len();
+    let end = html[start..].find('"')? + start;
+    let v = &html[start..end];
+    (!v.is_empty()).then(|| v.to_string())
 }
 
 /// Extract `(player_version, js_path)` from YouTube watch-page HTML.

@@ -106,9 +106,10 @@ fn player_response_parsing_and_bestaudio_selection() {
     assert_eq!(resp.metadata.duration_secs, 62);
     assert_eq!(resp.adaptive_formats.len(), 4);
 
-    // Must prefer opus/webm (itag 251) over higher/lower bitrate m4a (140) and lower opus (250).
+    // Decodable first: m4a/aac (140) over opus/webm (251, 250), because the pure-Rust decoder
+    // has no Opus support (this deliberately differs from yt-dlp's bestaudio).
     let best = select_best_audio(&resp.adaptive_formats);
-    assert_eq!(best.map(|f| f.itag), Some(251));
+    assert_eq!(best.map(|f| f.itag), Some(140));
 
     // When only m4a/aac exists, must choose highest bitrate m4a (itag 140 with signatureCipher).
     let parsed_aac = parse_player_response("aacOnly1234", PLAYER_JSON_AAC_ONLY);
@@ -324,4 +325,29 @@ fn innertube_client_fallback_succeeds_on_second_client() {
     );
     assert!(resp.is_ok(), "fallback failed: {resp:?}");
     assert_eq!(http.calls.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn visitor_data_is_extracted_and_sent_with_the_player_request() {
+    let html = r#"<script>ytcfg.set({"INNERTUBE_API_KEY":"k","VISITOR_DATA":"CgtABC_123%3D%3D","X":1});</script>"#;
+    assert_eq!(
+        mediagrab::extract_visitor_data(html).as_deref(),
+        Some("CgtABC_123%3D%3D")
+    );
+    assert_eq!(mediagrab::extract_visitor_data("<html></html>"), None);
+
+    let req = mediagrab::innertube::build_player_request_with(
+        "dQw4w9WgXcQ",
+        InnertubeClient::VisionOs,
+        Some("CgtABC_123%3D%3D"),
+    );
+    assert_eq!(
+        req.body["context"]["client"]["visitorData"],
+        "CgtABC_123%3D%3D"
+    );
+    assert_eq!(req.body["context"]["client"]["clientName"], "VISIONOS");
+    assert!(req
+        .headers
+        .iter()
+        .any(|(k, v)| k == "X-Goog-Visitor-Id" && v == "CgtABC_123%3D%3D"));
 }

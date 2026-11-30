@@ -113,6 +113,13 @@ impl From<GrabError> for MediaError {
             GrabError::UnsupportedMedia(m) => Self::UnsupportedMedia(m),
             GrabError::Decode(m) => Self::Decode(m),
             GrabError::Network(m) => Self::Network(m),
+            GrabError::AllClientsFailed(m) => {
+                Self::ExtractorOutdated(format!("YouTube could not be reached as any client: {m}"))
+            }
+            // Every client was refused: YouTube changed what it requires for media downloads.
+            e @ GrabError::Forbidden { .. } => {
+                Self::ExtractorOutdated(format!("YouTube refused the audio download: {e}"))
+            }
             GrabError::InvalidRange { start_sec, end_sec } => {
                 Self::InvalidRange { start_sec, end_sec }
             }

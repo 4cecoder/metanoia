@@ -48,9 +48,19 @@ pub enum GrabError {
     #[error("audio decode error: {0}")]
     Decode(String),
 
+    /// Every client profile failed; one `CLIENT: reason` line per client, in order.
+    #[error("no YouTube client could fetch this video ({0})")]
+    AllClientsFailed(String),
+
     /// Network or HTTP transport error.
     #[error("network error: {0}")]
     Network(String),
+
+    /// The media server refused the download (HTTP 403). For YouTube this usually means the
+    /// stream URL was issued to a different client identity or needs a token; the grabber falls
+    /// back to the next client. Carries only the host, not the (huge, signed) URL.
+    #[error("the media server refused the download (HTTP 403 from {host})")]
+    Forbidden { host: String },
 
     /// Invalid clip time range.
     #[error("invalid clip range: start={start_sec}s end={end_sec}s")]
