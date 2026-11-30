@@ -126,11 +126,9 @@ dependencies {
     implementation(libs.androidx.core.splashscreen)
 
     // --- CORE ENGINES ---
-    implementation(libs.onnxruntime.mobile)
 
     // --- UTILS ---
     implementation(libs.okhttp)
-    implementation(libs.jsoup)
 
     implementation(libs.androidx.compose.ui.text.google.fonts)
 

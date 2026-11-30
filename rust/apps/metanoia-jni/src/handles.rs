@@ -111,11 +111,21 @@ pub fn set_waker(table: &HandleTable<CoreThread>, id: i64, wake: WakeFn) -> Resu
     table.with(id, |core| core.set_waker(wake))?
 }
 
+/// Attaches the platform speech engine (`None` detaches it).
+pub fn set_speaker(
+    table: &HandleTable<CoreThread>,
+    id: i64,
+    speaker: Option<Arc<dyn crate::speech::Speaker>>,
+) -> Result<(), JniError> {
+    table.with(id, |core| core.set_speaker(speaker))
+}
+
 /// Stops the core thread and drops its runtime. The wake callback is replaced first,
 /// so its Java reference is released and no further callbacks reach the Kotlin side.
 pub fn close(table: &HandleTable<CoreThread>, id: i64) -> Result<(), JniError> {
     let core = table.remove(id).ok_or(JniError::InvalidHandle(id))?;
     let _ = core.set_waker(Box::new(|| {}));
+    core.set_speaker(None);
     drop(core);
     Ok(())
 }

@@ -35,6 +35,30 @@ use crate::sim_cpu::SimParams;
 pub const STEP_SECS: f64 = 1.0 / 60.0;
 /// Seconds without pointer motion after which non-animating glass stops repainting.
 pub const IDLE_SECS: f64 = 2.0;
+/// Frame interval for the idle ambient drift: slow motion looks the same at 20 fps, and the
+/// whole UI no longer re-renders at the display rate (a full core on 120 Hz screens).
+pub const AMBIENT_FRAME: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// When the next frame should be drawn for the glass to animate: right away while the user
+/// interacts, at [`AMBIENT_FRAME`] for idle Fluid drift, and never when the window is in the
+/// background or the tier is static and untouched. `None` means no repaint needed.
+pub fn repaint_policy(
+    quality: Quality,
+    reduce_motion: bool,
+    recent_input: bool,
+    window_active: bool,
+) -> Option<std::time::Duration> {
+    if !window_active {
+        return None;
+    }
+    match quality {
+        Quality::Off => None,
+        Quality::Static => recent_input.then_some(std::time::Duration::ZERO),
+        Quality::Fluid if recent_input => Some(std::time::Duration::ZERO),
+        Quality::Fluid if reduce_motion => None,
+        Quality::Fluid => Some(AMBIENT_FRAME),
+    }
+}
 /// Ambient drift amplitude, cells per second squared (drag keeps it bounded).
 const AMBIENT_AMP: f32 = 12.0;
 /// Vorticity confinement strength.
@@ -283,12 +307,14 @@ impl Glass {
     /// Reads input, advances the fixed-step accumulator and decides whether to repaint.
     /// Call once per frame before building the UI.
     pub fn begin_frame(&mut self, ctx: &egui::Context) {
-        let (dt, now, pos, delta) = ctx.input(|i| {
+        let (dt, now, pos, delta, window_active) = ctx.input(|i| {
+            let vp = i.viewport();
             (
                 f64::from(i.stable_dt),
                 i.time,
                 i.pointer.latest_pos(),
                 i.pointer.delta(),
+                vp.focused.unwrap_or(true) && !vp.minimized.unwrap_or(false),
             )
         });
         let moved = delta.length() > 0.5;
@@ -296,11 +322,13 @@ impl Glass {
             self.last_motion = Some(now);
         }
         let recent = self.last_motion.is_some_and(|t| now - t < IDLE_SECS);
-        self.animating = match self.cfg.quality {
-            Quality::Off => false,
-            Quality::Static => recent,
-            Quality::Fluid => !self.cfg.reduce_motion || recent,
-        };
+        let repaint = repaint_policy(
+            self.cfg.quality,
+            self.cfg.reduce_motion,
+            recent,
+            window_active,
+        );
+        self.animating = repaint.is_some();
         self.pointer = match (moved, pos) {
             (true, Some(p)) if dt > 0.0 => Some(PointerSample {
                 pos: p,
@@ -327,8 +355,10 @@ impl Glass {
         }
         lock(&self.panels).clear();
         self.background_slot = Some(reserve_background_slot(ctx));
-        if self.animating {
-            ctx.request_repaint();
+        match repaint {
+            Some(d) if d.is_zero() => ctx.request_repaint(),
+            Some(d) => ctx.request_repaint_after(d),
+            None => {}
         }
     }
 

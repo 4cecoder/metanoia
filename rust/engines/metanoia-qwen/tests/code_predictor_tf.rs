@@ -1008,7 +1008,11 @@ fn bench_predictor_frame() {
     let (_, h1) = read_bin(case, "talker-hidden-step1.bin");
     let f1 = golden[1];
     let mut times = Vec::new();
-    for _ in 0..30 {
+    let iters: usize = std::env::var("BENCH_ITERS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(30);
+    for _ in 0..iters {
         let t = Instant::now();
         let _ =
             l.cp.predict_frame(
@@ -1029,4 +1033,37 @@ fn bench_predictor_frame() {
         times[times.len() / 2],
         std::env::var("RAYON_NUM_THREADS").unwrap_or_else(|_| "default".into())
     );
+}
+
+/// The host-slice fast path must be bit-identical to the tensor path: same frame, all 15
+/// heads' logits compared exactly (taps force the tensor path).
+#[test]
+#[ignore = "needs the real GGUF models"]
+fn fast_path_logits_match_tensor_path_exactly() {
+    let mut l = load();
+    let case = "plain";
+    let golden = golden_frames(case);
+    let (_, h1) = read_bin(case, "talker-hidden-step1.bin");
+    let f1 = golden[1];
+    let forced: [u32; ACOUSTIC_GROUPS] = f1[1..].try_into().expect("15 codes");
+    let run = |cp: &mut CodePredictor| {
+        cp.predict_frame_trace(
+            &h1,
+            f1[0],
+            &sub_params(),
+            SEED,
+            c0_subseq(1, FRAME_CODES),
+            Some(&forced),
+        )
+        .expect("predict")
+    };
+    let (fast_codes, fast_logits) = run(&mut l.cp);
+    l.cp.layer_taps = Some(Vec::new());
+    let (slow_codes, slow_logits) = run(&mut l.cp);
+    l.cp.layer_taps = None;
+    assert_eq!(fast_codes, slow_codes);
+    for (g, (a, b)) in fast_logits.iter().zip(&slow_logits).enumerate() {
+        let same = a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits());
+        assert!(same, "head {g}: fast and tensor logits differ");
+    }
 }

@@ -7,6 +7,7 @@
 
 mod action;
 mod integrations;
+mod link;
 mod model;
 mod reducer;
 mod session;
@@ -14,6 +15,7 @@ mod settings;
 mod store;
 
 pub use action::{Action, Effect};
+pub use link::{parse_link, LinkRef};
 pub use model::{
     BookCount, BookmarkEntry, ChapterAnnotations, ChapterBlock, ChapterCount, CrossRefView,
     HighlightEntry, Job, LexiconView, LibraryCounts, LibraryData, LlmKind, LlmView, NoteSummary,

@@ -30,7 +30,7 @@ use crate::kv_cache::KvCache;
 #[cfg(test)]
 use crate::nn::value_sum_ggml;
 use crate::nn::{
-    dot_f32_ggml, ggml_expf, host_f32, load_dense, load_linear, quantize_rows_q8_0,
+    dot_f32_ggml, ggml_expf, ggml_silu, host_f32, load_dense, load_linear, quantize_rows_q8_0,
     rms_norm_with_gain, swiglu, value_sum_ggml_head, Linear,
 };
 use crate::rope::Position;
@@ -182,6 +182,10 @@ pub struct CodePredictor {
     weights: CodePredictorWeights,
     rope: PredictorRope,
     cache: KvCache,
+    /// Host-slice KV cache for the fast path (`[layer][kv_head][pos][hd]`, positions 0..=15).
+    host_k: Vec<Vec<f32>>,
+    host_v: Vec<Vec<f32>>,
+    host_len: usize,
     /// Diagnostics: when `Some`, every layer output of every pass is appended (flattened rows).
     pub layer_taps: Option<Vec<Vec<f32>>>,
     /// Diagnostics: when `Some`, the 11 intra-layer stages of every layer of every pass are
@@ -201,10 +205,15 @@ impl CodePredictor {
             ACOUSTIC_GROUPS + 1,
             weights.c0_embd.device(),
         )?;
+        let per_layer = weights.cfg.num_key_value_heads as usize * (ACOUSTIC_GROUPS + 1) * hd;
+        let n_layers = weights.cfg.num_hidden_layers as usize;
         Ok(Self {
             weights,
             rope,
             cache,
+            host_k: vec![vec![0.0; per_layer]; n_layers],
+            host_v: vec![vec![0.0; per_layer]; n_layers],
+            host_len: 0,
             layer_taps: None,
             stage_taps: None,
         })
@@ -270,12 +279,29 @@ impl CodePredictor {
             }
         }
 
+        // Fast path (CPU, no diagnostics): host slices and a preallocated cache instead of ~25
+        // tensor ops per layer per pass, which dominated the frame time (2026-11-30). Same kernels
+        // and arithmetic order, so it is bit-identical (see the predictor golden tests).
+        let fast = self.layer_taps.is_none()
+            && self.stage_taps.is_none()
+            && self.weights.c0_embd.device().is_cpu();
         self.cache.reset();
+        self.host_len = 0;
         let device = self.weights.c0_embd.device().clone();
-        let hidden_row = Tensor::from_slice(talker_hidden, (1, th), &device)?;
-        let c0_row = self.weights.c0_embd.narrow(0, c0 as usize, 1)?;
-        let prefill = Tensor::cat(&[hidden_row, c0_row], 0)?;
-        let mut logits = self.run(&prefill, &[[0, 0, 0], [1, 1, 1]], 0)?;
+        let mut logits = if fast {
+            let mut prefill = talker_hidden.to_vec();
+            prefill.extend(host_f32(&self.weights.c0_embd.narrow(
+                0,
+                c0 as usize,
+                1,
+            )?)?);
+            self.run_host(&prefill, &[0, 1], 0)?
+        } else {
+            let hidden_row = Tensor::from_slice(talker_hidden, (1, th), &device)?;
+            let c0_row = self.weights.c0_embd.narrow(0, c0 as usize, 1)?;
+            let prefill = Tensor::cat(&[hidden_row, c0_row], 0)?;
+            self.run(&prefill, &[[0, 0, 0], [1, 1, 1]], 0)?
+        };
 
         let mut out = [0u32; ACOUSTIC_GROUPS];
         let mut trace = Vec::with_capacity(ACOUSTIC_GROUPS);
@@ -284,8 +310,12 @@ impl CodePredictor {
                 // Pass k: the input code is code k-1 (sampled, or golden under forcing).
                 let fed = forced.map_or(out[k - 2], |f| f[k - 2]);
                 let row = self.weights.codec_embd[k - 2].narrow(0, fed as usize, 1)?;
-                let pos = k as u32;
-                logits = self.run(&row, &[[pos, pos, pos]], k - 1)?;
+                logits = if fast {
+                    self.run_host(&host_f32(&row)?, &[k], k - 1)?
+                } else {
+                    let pos = k as u32;
+                    self.run(&row, &[[pos, pos, pos]], k - 1)?
+                };
             }
             let draw = sample_sub(&logits, params, seed, acoustic_subseq(c0_subseq, k));
             out[k - 1] = u32::try_from(draw)
@@ -338,6 +368,132 @@ impl CodePredictor {
             .ok_or_else(|| Error::Config(format!("no code predictor head {head}")))?;
         Ok(lm.forward(&last)?.flatten_all()?.to_vec1::<f32>()?)
     }
+}
+
+impl CodePredictor {
+    /// [`Self::run`] on host slices: `input` is `T` rows of talker width at `positions`, appended
+    /// to the host cache. Same arithmetic as the tensor path, op for op.
+    fn run_host(&mut self, input: &[f32], positions: &[usize], head: usize) -> Result<Vec<f32>> {
+        let w = &self.weights;
+        let cfg = &w.cfg;
+        let t = positions.len();
+        if t == 0 || input.len() != t * w.talker_hidden {
+            return Err(Error::Config(format!(
+                "predictor host input {} for {t} rows",
+                input.len()
+            )));
+        }
+        let (nq, nkv, hd) = (
+            cfg.num_attention_heads as usize,
+            cfg.num_key_value_heads as usize,
+            cfg.head_dim as usize,
+        );
+        let eps = cfg.rms_norm_eps;
+        let mut x = match &w.mtp_proj {
+            Some(p) => p.forward_slice(input, t)?,
+            None => input.to_vec(),
+        };
+        let width = x.len() / t;
+        let start = self.host_len;
+        let stride = ACOUSTIC_GROUPS + 1;
+        if start + t > stride {
+            return Err(Error::Config("predictor host cache overflow".into()));
+        }
+        for (l, layer) in w.layers.iter().enumerate() {
+            let h = rms_rows(&x, &layer.input_norm, eps);
+            let hq = quantize_rows_q8_0(&h, width)?;
+            let mut q = layer.q.forward_q8_slice(&hq, &h, t)?;
+            let mut k = layer.k.forward_q8_slice(&hq, &h, t)?;
+            let v = layer.v.forward_q8_slice(&hq, &h, t)?;
+            q = rms_rows(&q, &layer.q_norm, eps);
+            k = rms_rows(&k, &layer.k_norm, eps);
+            self.rope.apply_rows(&mut q, nq, positions);
+            self.rope.apply_rows(&mut k, nkv, positions);
+            // Cache layout [kv_head][pos][hd]; rows arrive as [t][kv_head][hd].
+            let (kc, vc) = (&mut self.host_k[l], &mut self.host_v[l]);
+            for ti in 0..t {
+                for g in 0..nkv {
+                    let src = (ti * nkv + g) * hd;
+                    let dst = (g * stride + start + ti) * hd;
+                    kc[dst..dst + hd].copy_from_slice(&k[src..src + hd]);
+                    vc[dst..dst + hd].copy_from_slice(&v[src..src + hd]);
+                }
+            }
+            // Attention output [t][nq*hd] (the tensor path computes [nq][t][hd] then transposes).
+            let mut attn = vec![0f32; t * nq * hd];
+            let scale = 1.0f32 / (hd as f32).sqrt();
+            let group = nq / nkv;
+            for h_i in 0..nq {
+                let kvh = h_i / group;
+                for i in 0..t {
+                    let allowed = start + i + 1;
+                    let qrow = &q[(i * nq + h_i) * hd..(i * nq + h_i + 1) * hd];
+                    let mut p: Vec<f32> = (0..allowed)
+                        .map(|key| {
+                            let krow =
+                                &kc[(kvh * stride + key) * hd..(kvh * stride + key + 1) * hd];
+                            dot_f32_ggml(qrow, krow) * scale
+                        })
+                        .collect();
+                    let max = p.iter().fold(f32::NEG_INFINITY, |m, &v| m.max(v));
+                    for v in p.iter_mut() {
+                        *v = ggml_expf(*v - max);
+                    }
+                    let at = |idx: usize| if idx < allowed { p[idx] } else { 0.0 };
+                    let mut sum = 0f64;
+                    for c in (0..allowed).step_by(4) {
+                        let chunk = (at(c) + at(c + 1)) + (at(c + 2) + at(c + 3));
+                        sum += f64::from(chunk);
+                    }
+                    let inv = (1.0f64 / sum) as f32;
+                    for v in p.iter_mut() {
+                        *v *= inv;
+                    }
+                    let v_head = &vc[kvh * stride * hd..(kvh * stride + allowed) * hd];
+                    let dst = &mut attn[(i * nq + h_i) * hd..(i * nq + h_i + 1) * hd];
+                    value_sum_ggml_head(&p, v_head, hd, dst);
+                }
+            }
+            let o = layer.o.forward_slice(&attn, t)?;
+            for (xv, ov) in x.iter_mut().zip(&o) {
+                *xv += ov;
+            }
+            let h2 = rms_rows(&x, &layer.post_attn_norm, eps);
+            let h2q = quantize_rows_q8_0(&h2, width)?;
+            let gate = layer.gate.forward_q8_slice(&h2q, &h2, t)?;
+            let up = layer.up.forward_q8_slice(&h2q, &h2, t)?;
+            let mlp: Vec<f32> = gate
+                .iter()
+                .zip(&up)
+                .map(|(&g, &u)| ggml_silu(g) * u)
+                .collect();
+            let down = layer.down.forward_slice(&mlp, t)?;
+            for (xv, dv) in x.iter_mut().zip(&down) {
+                *xv += dv;
+            }
+        }
+        self.host_len = start + t;
+        let last = &x[(t - 1) * width..t * width];
+        let h = rms_rows(last, &w.norm, eps);
+        let lm = w
+            .lm_head
+            .get(head)
+            .ok_or_else(|| Error::Config(format!("no code predictor head {head}")))?;
+        lm.forward_slice(&h, 1)
+    }
+}
+
+/// `rms_norm_with_gain` on host rows of width `gain.len()` (identical arithmetic).
+fn rms_rows(x: &[f32], gain: &[f32], eps: f32) -> Vec<f32> {
+    let n = gain.len();
+    let mut out = Vec::with_capacity(x.len());
+    for row in x.chunks_exact(n) {
+        let sum: f64 = row.iter().map(|v| f64::from(v * v)).sum();
+        let mean = (sum / n as f64) as f32;
+        let scale = 1.0f32 / (mean + eps).sqrt();
+        out.extend(row.iter().zip(gain).map(|(v, w)| (v * scale) * w));
+    }
+    out
 }
 
 /// One predictor decoder block (pre-norm, QK-RMSNorm, plain NEOX RoPE, GQA, SwiGLU).
@@ -511,6 +667,34 @@ impl PredictorRope {
             theta_scale,
             cached_cs,
         })
+    }
+
+    /// [`Self::apply`] in place on host rows `[T][heads][head_dim]` at `positions` (same math).
+    fn apply_rows(&self, v: &mut [f32], heads: usize, positions: &[usize]) {
+        let d = self.head_dim;
+        let half = d / 2;
+        let mut scratch = Vec::new();
+        for (ti, &p) in positions.iter().enumerate() {
+            let cs: &[(f32, f32)] = if let Some(cached) = self.cached_cs.get(p) {
+                cached
+            } else {
+                scratch.clear();
+                let mut theta = p as f32;
+                for _ in 0..half {
+                    scratch.push((theta.cos(), theta.sin()));
+                    theta *= self.theta_scale;
+                }
+                &scratch
+            };
+            for h in 0..heads {
+                let base = (ti * heads + h) * d;
+                for (j, &(cos, sin)) in cs.iter().enumerate() {
+                    let (x0, x1) = (v[base + j], v[base + half + j]);
+                    v[base + j] = x0.mul_add(cos, -(x1 * sin));
+                    v[base + half + j] = x0.mul_add(sin, x1 * cos);
+                }
+            }
+        }
     }
 
     /// Rotates `x` `[T, heads, head_dim]`; row `i` sits at position `positions[i][0]`.

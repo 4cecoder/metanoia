@@ -12,6 +12,18 @@ fun interface WakeListener {
 }
 
 /**
+ * Plays narration for the Rust runtime with the platform speech engine. [speak] gets
+ * `{"voice":..,"verses":[{"number":n,"text":..}]}`; progress goes back to the core as
+ * `tts_verse_started` / `tts_finished` actions.
+ */
+interface Speaker {
+    fun speak(json: String)
+    fun stop()
+    fun pause()
+    fun resume()
+}
+
+/**
  * JNI surface of `libmetanoia_jni.so`. The library loads on first use, not when the
  * class is initialised, so JVM tests that never open a core never load native code.
  *
@@ -59,6 +71,18 @@ object NativeCore {
         return nativeBooks(contentDir, canon)
     }
 
+    /**
+     * Downloads the latest release APK into [dir] and verifies its SHA-256 in Rust.
+     * Returns the APK path. Blocking; throws on any failure.
+     */
+    fun downloadUpdate(dir: String): String {
+        check(loaded)
+        return nativeDownloadUpdate(dir)
+    }
+
+    @JvmStatic
+    private external fun nativeDownloadUpdate(dir: String): String
+
     @JvmStatic
     private external fun nativeBooks(contentDir: String, canon: String): String
 
@@ -76,6 +100,9 @@ object NativeCore {
 
     @JvmStatic
     private external fun nativeSetWaker(handle: Long, callback: WakeListener)
+
+    @JvmStatic
+    private external fun nativeSetSpeaker(handle: Long, speaker: Speaker?)
 
     @JvmStatic
     private external fun nativeRelease(handle: Long)
@@ -107,6 +134,11 @@ object NativeCore {
         @Synchronized
         fun setWaker(listener: WakeListener) {
             nativeSetWaker(live(), listener)
+        }
+
+        /** Attaches the narration engine (`null` detaches it). */
+        fun setSpeaker(speaker: Speaker?) {
+            nativeSetSpeaker(live(), speaker)
         }
 
         @Synchronized

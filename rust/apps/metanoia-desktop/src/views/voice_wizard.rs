@@ -7,6 +7,7 @@ use egui::{
     pos2, vec2, Align2, Color32, CornerRadius, FontId, Rect, RichText, Role, ScrollArea, Sense,
     Stroke, StrokeKind, TextEdit, Ui, UiBuilder,
 };
+use metanoia_asr::verify::{DiffKind, Verdict};
 use metanoia_state::{Action, SettingsPatch};
 use metanoia_ui::tokens::{size, space, Palette};
 use metanoia_ui::{current_palette, pill_button, section_header, toast};
@@ -164,7 +165,12 @@ fn footer_bar(
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let allowed = crate::voice_wizard::can_leave(step, &gate);
-            let (label, accessible) = if step == Step::Save {
+            let mismatch = capture
+                .verification()
+                .is_some_and(|v| v.verdict == Verdict::Mismatch);
+            let (label, accessible) = if step == Step::Save && mismatch {
+                ("Save anyway", "Save anyway")
+            } else if step == Step::Save {
                 ("Save voice", "Save voice")
             } else {
                 ("Next", "Next")
@@ -767,6 +773,7 @@ fn trim_waveform(
 
 fn transcript_step(ui: &mut Ui, capture: &mut VoiceCaptureState) {
     let p = current_palette(ui.ctx());
+    capture.asr_tick(ui.ctx());
     if let Some(clip) = &capture.loaded_clip {
         ui.label(
             RichText::new(format!(
@@ -793,6 +800,7 @@ fn transcript_step(ui: &mut Ui, capture: &mut VoiceCaptureState) {
     );
     ui.add_space(space::SM);
 
+    let ctx = ui.ctx().clone();
     let mut play = false;
     let mut stop = false;
     let playing = capture.is_playing();
@@ -806,11 +814,13 @@ fn transcript_step(ui: &mut Ui, capture: &mut VoiceCaptureState) {
             super::set_label(&b, Role::Button, "Play selection");
             play = b.clicked();
         }
-        // TODO(auto-transcribe): enable once an on-device speech-to-text model ships; it should
-        // fill `capture.transcript` from `clip.selection_samples()`. Until then it is inert.
-        ui.add_enabled_ui(false, |ui| {
-            let b = pill_button(ui, "Auto-transcribe (soon)", false);
+        let auto_busy = capture.asr.is_busy();
+        ui.add_enabled_ui(!auto_busy, |ui| {
+            let b = pill_button(ui, "Auto-transcribe", false);
             super::set_label(&b, Role::Button, "Auto-transcribe");
+            if b.clicked() {
+                capture.start_auto_transcribe(&ctx);
+            }
         });
     });
     if playing {
@@ -824,7 +834,7 @@ fn transcript_step(ui: &mut Ui, capture: &mut VoiceCaptureState) {
     }
     ui.add_space(space::SM);
 
-    let h = (ui.available_height() - 8.0).clamp(80.0, 260.0);
+    let h = (ui.available_height() - 150.0).clamp(80.0, 220.0);
     let edit = ui.add_sized(
         [ui.available_width(), h],
         TextEdit::multiline(&mut capture.transcript)
@@ -832,12 +842,160 @@ fn transcript_step(ui: &mut Ui, capture: &mut VoiceCaptureState) {
             .desired_width(f32::INFINITY),
     );
     super::set_label(&edit, Role::MultilineTextInput, "Transcript");
+    ui.add_space(space::SM);
+    verify_panel(ui, capture);
+}
+
+/// Inline verdict under the transcript box: progress, green match, amber close, red mismatch.
+fn verify_panel(ui: &mut Ui, capture: &mut VoiceCaptureState) {
+    let p = current_palette(ui.ctx());
+    let ctx = ui.ctx().clone();
+
+    if capture.asr.is_busy() {
+        let label = capture.asr.stage().label();
+        let label = if label.is_empty() {
+            "Checking...".to_string()
+        } else {
+            label
+        };
+        ui.horizontal(|ui| {
+            ui.spinner();
+            let l = ui.label(RichText::new(&label).size(size::SM).color(p.accent));
+            super::set_label(&l, Role::Label, "Verify progress");
+        });
+        return;
+    }
+    let mut check_now = false;
+    if let Some(err) = capture.asr.error.clone() {
+        toast(ui, &err, true);
+        let b = pill_button(ui, "Retry check", false);
+        super::set_label(&b, Role::Button, "Check transcript");
+        if b.clicked() {
+            check_now = true;
+        }
+    } else if capture.transcript.trim().is_empty() {
+        ui.label(
+            RichText::new(
+                "Type the transcript, or press Auto-transcribe, to check it against the audio.",
+            )
+            .size(size::SM)
+            .color(p.fg_muted),
+        );
+    } else if let Some(v) = capture.verification().cloned() {
+        let src_start = capture
+            .loaded_clip
+            .as_ref()
+            .map_or(0.0, |c| f64::from(c.source_start()));
+        let (color, headline) = match v.verdict {
+            Verdict::Match => (p.accent_teal, "Transcript matches the audio"),
+            Verdict::Close => (p.gold, "Transcript is close to the audio"),
+            Verdict::Mismatch => (p.danger, "Audio and transcript don't match"),
+        };
+        let l = ui.label(RichText::new(headline).size(size::MD).strong().color(color));
+        super::set_label(&l, Role::Label, headline);
+        if v.verdict != Verdict::Match {
+            let n = v.transcript_words.iter().filter(|w| w.differs).count();
+            ui.label(
+                RichText::new(format!(
+                    "{:.0}% of the words differ ({n} highlighted below).",
+                    v.wer * 100.0
+                ))
+                .size(size::SM)
+                .color(p.fg_muted),
+            );
+            ui.add_space(space::XS);
+            let mut job = egui::text::LayoutJob::default();
+            for (i, w) in v.transcript_words.iter().enumerate() {
+                let fmt = egui::TextFormat {
+                    font_id: FontId::proportional(size::MD),
+                    color: if w.differs { color } else { p.fg_primary },
+                    underline: if w.differs {
+                        Stroke::new(1.5, color)
+                    } else {
+                        Stroke::NONE
+                    },
+                    ..egui::TextFormat::default()
+                };
+                let sep = if i + 1 < v.transcript_words.len() {
+                    " "
+                } else {
+                    ""
+                };
+                job.append(&format!("{}{sep}", w.text), 0.0, fmt);
+            }
+            let hl = ui.label(job);
+            super::set_label(&hl, Role::Label, "Transcript with differences highlighted");
+            for d in v.diffs.iter().take(6) {
+                let line = match d.kind {
+                    DiffKind::Substitute => {
+                        format!("\"{}\" was heard as \"{}\"", d.transcript, d.heard)
+                    }
+                    DiffKind::ExtraInTranscript => {
+                        format!("\"{}\" was not heard in the audio", d.transcript)
+                    }
+                    DiffKind::MissingFromTranscript => {
+                        format!("Heard but not in your transcript: \"{}\"", d.heard)
+                    }
+                };
+                let dl = ui.label(RichText::new(&line).size(size::SM).color(p.fg_muted));
+                super::set_label(&dl, Role::ListItem, &line);
+            }
+        }
+        for h in &v.hints {
+            let msg = h.message(src_start);
+            let hl = ui.label(RichText::new(&msg).size(size::SM).color(color));
+            super::set_label(&hl, Role::Label, &msg);
+        }
+        if v.verdict == Verdict::Mismatch {
+            let heard = capture
+                .asr_key()
+                .and_then(|k| capture.asr.heard_for(k))
+                .map(|h| h.text());
+            if let Some(text) = heard.filter(|t| !t.is_empty()) {
+                ui.add_space(space::XS);
+                let b = pill_button(ui, "Use what Whisper heard", false);
+                super::set_label(&b, Role::Button, "Use what Whisper heard");
+                if b.clicked() {
+                    capture.transcript = text;
+                }
+            }
+        }
+    } else if capture.asr.model_ready() {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(
+                RichText::new("Checking the transcript...")
+                    .size(size::SM)
+                    .color(p.fg_muted),
+            );
+        });
+    } else {
+        ui.horizontal(|ui| {
+            let b = pill_button(ui, "Check transcript", false);
+            super::set_label(&b, Role::Button, "Check transcript");
+            if b.clicked() {
+                check_now = true;
+            }
+            ui.label(
+                RichText::new(format!(
+                    "Downloads a {} MB speech model once.",
+                    crate::asr_verify::whisper_download_mb()
+                ))
+                .size(size::SM)
+                .color(p.fg_muted),
+            );
+        });
+    }
+    if check_now {
+        capture.start_verify(&ctx);
+    }
 }
 
 // ---------------------------------------------------------------- step 4
 
 fn save_step(ui: &mut Ui, capture: &mut VoiceCaptureState) {
     let p = current_palette(ui.ctx());
+    capture.asr_tick(ui.ctx());
     ui.label(
         RichText::new("Name it and confirm.")
             .size(size::MD)
@@ -874,6 +1032,19 @@ fn save_step(ui: &mut Ui, capture: &mut VoiceCaptureState) {
             .size(size::SM)
             .color(p.fg_muted),
         );
+    }
+    if let Some(v) = capture.verification() {
+        let (color, text) = match v.verdict {
+            Verdict::Match => (p.accent_teal, "Transcript matches the audio."),
+            Verdict::Close => (p.gold, "Transcript is close to the audio; saving is fine."),
+            Verdict::Mismatch => (
+                p.danger,
+                "The transcript does not match the audio, so the voice may stammer. Go back and fix it, or save anyway.",
+            ),
+        };
+        ui.add_space(space::SM);
+        let l = ui.label(RichText::new(text).size(size::SM).color(color));
+        super::set_label(&l, Role::Label, text);
     }
     if let Some((msg, is_err)) = &capture.feedback {
         ui.add_space(space::SM);

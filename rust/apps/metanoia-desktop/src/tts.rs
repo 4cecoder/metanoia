@@ -60,6 +60,10 @@ struct RawVoiceEntry {
 pub struct VoiceCatalog {
     entries: BTreeMap<String, VoiceEntry>,
     user_voices_path: Option<PathBuf>,
+    /// How this catalog was loaded (bundled voices file + base dir), for live reloads.
+    bundled: Option<(PathBuf, PathBuf)>,
+    /// Modification time of the user voices file when last read.
+    user_mtime: Option<std::time::SystemTime>,
 }
 
 impl Default for VoiceCatalog {
@@ -86,13 +90,47 @@ impl VoiceCatalog {
         Self {
             entries,
             user_voices_path,
+            bundled: None,
+            user_mtime: None,
         }
+    }
+
+    fn user_file_mtime(&self) -> Option<std::time::SystemTime> {
+        self.user_voices_path
+            .as_deref()
+            .and_then(|p| std::fs::metadata(p).ok())
+            .and_then(|m| m.modified().ok())
+    }
+
+    /// Re-reads the voices when the user voices file changed on disk (a clone added by the
+    /// wizard, another app instance, or by hand). Returns true when the catalog changed, so the
+    /// caller can re-register clones with the TTS worker. Founder: a clone added while the app
+    /// was open ("missing tovia") only appeared after a restart.
+    pub fn reload_if_changed(&mut self) -> bool {
+        let Some(user) = self.user_voices_path.clone() else {
+            return false;
+        };
+        let now = self.user_file_mtime();
+        if now == self.user_mtime {
+            return false;
+        }
+        let (bundled, base) = match &self.bundled {
+            Some((b, base)) => (Some(b.clone()), base.clone()),
+            None => (
+                None,
+                user.parent().map(Path::to_path_buf).unwrap_or_default(),
+            ),
+        };
+        *self = Self::load(bundled.as_deref(), user, &base);
+        true
     }
 
     /// Loads voices from built-ins, an optional bundled `voices.json`, and the user's
     /// `<data_dir>/voices.json` (where registered clones are saved).
     pub fn load(bundled_voices: Option<&Path>, user_voices_path: PathBuf, base_dir: &Path) -> Self {
         let mut cat = Self::with_builtins(Some(user_voices_path.clone()));
+        cat.bundled = bundled_voices.map(|p| (p.to_path_buf(), base_dir.to_path_buf()));
+        cat.user_mtime = cat.user_file_mtime();
         if let Some(path) = bundled_voices {
             cat.merge_file(path, base_dir);
         }
@@ -1271,6 +1309,34 @@ mod tests {
         let app = dir.path().join("Metanoia.app/Contents/MacOS");
         std::fs::create_dir_all(&app).unwrap();
         assert_eq!(worker_beside(&app), None);
+    }
+
+    #[test]
+    fn voice_catalog_picks_up_a_clone_added_while_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let user = dir.path().join("voices.json");
+        std::fs::write(dir.path().join("a.wav"), b"RIFF").unwrap();
+        std::fs::write(&user, r#"{"alpha":{"audio":"a.wav","text":"hi"}}"#).unwrap();
+        let mut cat = VoiceCatalog::load(None, user.clone(), dir.path());
+        assert!(cat.find("alpha").is_some());
+        assert!(!cat.reload_if_changed(), "unchanged file: no reload");
+
+        std::fs::write(
+            &user,
+            r#"{"alpha":{"audio":"a.wav","text":"hi"},"tovia":{"audio":"a.wav","text":"x"}}"#,
+        )
+        .unwrap();
+        // Make the change visible even on coarse-mtime filesystems.
+        let later = std::time::SystemTime::now() + Duration::from_secs(5);
+        std::fs::File::options()
+            .write(true)
+            .open(&user)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        assert!(cat.reload_if_changed());
+        assert!(cat.find("tovia").is_some());
+        assert!(!cat.reload_if_changed());
     }
 
     #[test]

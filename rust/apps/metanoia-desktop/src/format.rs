@@ -14,12 +14,23 @@ pub fn book_display_name(name: &str) -> String {
     canon::find_book(name).map_or_else(|| name.to_string(), |b| b.display_name())
 }
 
-/// Short witness name for titles: composites by name, concrete ids as they are.
+/// Short witness name for titles: composites and shipped witnesses by name, other ids as
+/// they are.
 pub fn witness_short(id: &str) -> String {
-    crate::catalog::composite_label(id).map_or_else(|| id.to_string(), str::to_string)
+    if let Some(label) = crate::catalog::composite_label(id) {
+        return label.to_string();
+    }
+    match id {
+        "eng-web" => "WEB",
+        "eng-lxxe" => "Brenton",
+        "grc-rp2018" => "Byzantine",
+        "grc-swete" => "Swete",
+        other => other,
+    }
+    .to_string()
 }
 
-/// `"John 3 (Greek Bible)"`, or `"John 3:16 (eng-web)"` when a verse is selected.
+/// `"John 3 (Greek Bible)"`, or `"John 3:16 (WEB)"` when a verse is selected.
 pub fn passage_title(passage: &Passage) -> String {
     let book = book_display_name(&passage.book);
     let witness = witness_short(&passage.version);
@@ -102,6 +113,8 @@ mod tests {
         let p = Passage::new("greek-bible", "John", 3, None);
         assert_eq!(passage_title(&p), "John 3 (Greek Bible)");
         let p = Passage::new("eng-web", "John", 3, Some(16));
-        assert_eq!(passage_title(&p), "John 3:16 (eng-web)");
+        assert_eq!(passage_title(&p), "John 3:16 (WEB)");
+        let p = Passage::new("grc-unknown", "John", 3, None);
+        assert_eq!(passage_title(&p), "John 3 (grc-unknown)");
     }
 }

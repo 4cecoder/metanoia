@@ -241,6 +241,38 @@ pub fn reduce(state: &mut State, action: Action, canon: &dyn Canon) -> Vec<Effec
             }
         }
         Action::OpenVerse { passage, verse } => open_verse(state, passage, verse),
+        Action::LinkResolved {
+            book,
+            work,
+            chapter,
+            verse,
+        } => match work {
+            Some(work) => {
+                let passage = Passage::new(&state.passage.version, &work, chapter, verse);
+                match verse {
+                    Some(v) => open_verse(state, passage, v),
+                    None => {
+                        state.active_tab = Tab::Reader;
+                        navigate(state, passage)
+                    }
+                }
+            }
+            None => {
+                state.user_error = Some(format!("No book called \"{book}\""));
+                vec![]
+            }
+        },
+        Action::OpenLink { uri } => match crate::link::parse_link(&uri) {
+            Some(link) => vec![Effect::ResolveLink {
+                book: link.book,
+                chapter: link.chapter,
+                verse: link.verse,
+            }],
+            None => {
+                state.user_error = Some(format!("Not a Bible link: {uri}"));
+                vec![]
+            }
+        },
         Action::OpenNote { id } => {
             let target = match &state.notes_list {
                 Job::Ready(notes) => notes

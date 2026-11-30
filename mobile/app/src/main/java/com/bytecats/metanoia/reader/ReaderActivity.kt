@@ -1,93 +1,113 @@
 package com.bytecats.metanoia.reader
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.outlined.CollectionsBookmark
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
 import com.bytecats.metanoia.core.CoreAction
 import com.bytecats.metanoia.core.CoreState
 import com.bytecats.metanoia.core.CoreViewModel
-import com.bytecats.metanoia.core.Job
 import com.bytecats.metanoia.core.NativeCore
 import com.bytecats.metanoia.core.Passage
-import com.bytecats.metanoia.core.Verse
 import com.bytecats.metanoia.core.Witnesses
-import com.bytecats.metanoia.ui.theme.MetanoiaTheme
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Reader over the pure-Rust core. Content shards ship inside the APK (see
- * [ContentInstaller]); chapters, search and navigation are Rust state rendered
- * from [CoreViewModel.state].
+ * Android app over the pure-Rust core. Content shards ship inside the APK (see
+ * [ContentInstaller]). Rust owns the reading state (passage, window, selection,
+ * annotations, search, library, settings); Kotlin owns only which page is showing.
+ *
+ * Navigation map (bottom bar, one tap each):
+ *  - Read: continuous chapters; title opens the book → chapter picker; tap a verse for
+ *    actions (highlight, bookmark, note, copy, share, study).
+ *  - Search: query → hits → tap opens the verse in Read.
+ *  - Library: bookmarks / highlights / notes → tap opens the verse in Read.
+ *  - Settings: text, witness, parallel, theme, reading stats.
+ * Back always returns to Read, then leaves the app.
  */
 class ReaderActivity : ComponentActivity() {
     private var vm by mutableStateOf<CoreViewModel?>(null)
     private var books by mutableStateOf<List<BookEntry>>(emptyList())
     private var failure by mutableStateOf<String?>(null)
+    private var speaker by mutableStateOf<PlatformSpeaker?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Switches from the splash theme to Theme.Metanoia (no action bar). Without it the
+        // window keeps the splash theme's system title bar above the app.
+        installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            MetanoiaTheme {
+            val core = vm
+            val state = core?.state?.collectAsState()?.value
+            ReaderTheme(state?.settings?.themeMode ?: "system") {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    val core = vm
                     when {
                         failure != null -> Centered { Text("Could not start: $failure") }
-                        core == null -> Centered { CircularProgressIndicator() }
-                        else -> ReaderScreen(core, books)
+                        core == null || state == null -> Centered { CircularProgressIndicator() }
+                        else -> AppShell(core, state, books, speaker)
                     }
                 }
             }
         }
         lifecycleScope.launch {
             try {
-                val handle = withContext(Dispatchers.IO) {
+                val (handle, start) = withContext(Dispatchers.IO) {
                     val dir = ContentInstaller.ensureInstalled(applicationContext)
                     books = BookCatalog.parse(NativeCore.booksJson(dir.absolutePath, Witnesses.DEFAULT_CANON))
-                    NativeCore.open(
+                    val h = NativeCore.open(
                         contentDir = dir.absolutePath,
                         userDb = File(filesDir, "user.db").absolutePath,
                         settingsPath = File(filesDir, "settings.json").absolutePath,
                     )
+                    h to CoreState.fromJson(h.snapshotJson())
                 }
                 val core = CoreViewModel(handle)
-                core.dispatch(CoreAction.navigate(Passage(Witnesses.GREEK_BIBLE, "Matthew", 1, null)))
+                speaker = PlatformSpeaker(applicationContext, { core.dispatch(it) }, { core.state.value.settings }).also { core.attachSpeaker(it) }
+                core.dispatch(CoreAction.navigate(startPassage(start, books)))
+                intent?.dataString?.let { core.dispatch(CoreAction.openLink(it)) }
+                core.dispatch(CoreAction.checkForUpdate(System.currentTimeMillis(), com.bytecats.metanoia.BuildConfig.VERSION_NAME))
                 vm = core
             } catch (t: Throwable) {
                 failure = t.message ?: t.javaClass.simpleName
@@ -95,166 +115,102 @@ class ReaderActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        // Still opening: onCreate reads the new intent once the core is up.
+        val core = vm ?: return
+        intent.dataString?.let { core.dispatch(CoreAction.openLink(it)) }
+    }
+
     override fun onDestroy() {
+        vm?.attachSpeaker(null)
+        speaker?.shutdown()
         vm?.close()
         super.onDestroy()
     }
 }
 
+/** The restored session passage when its book ships, else the first book. */
+internal fun startPassage(state: CoreState, books: List<BookEntry>): Passage {
+    val p = state.passage
+    val version = if (p.version == Witnesses.GREEK_BIBLE || p.version == Witnesses.ENGLISH_BIBLE) {
+        p.version
+    } else {
+        state.settings.primaryWitness
+    }
+    val book = books.firstOrNull { it.id == p.book }
+    return if (book != null) {
+        Passage(version, book.id, p.chapter.coerceIn(1, book.chapters), null)
+    } else {
+        Passage(version, books.firstOrNull()?.id ?: "Genesis", 1, null)
+    }
+}
+
+enum class Page(val label: String, val icon: ImageVector) {
+    READ("Read", Icons.AutoMirrored.Outlined.MenuBook),
+    SEARCH("Search", Icons.Outlined.Search),
+    LIBRARY("Library", Icons.Outlined.CollectionsBookmark),
+    SETTINGS("Settings", Icons.Outlined.Tune),
+}
+
 @Composable
-private fun Centered(content: @Composable () -> Unit) =
+internal fun Centered(content: @Composable () -> Unit) =
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { content() }
 
 @Composable
-private fun ReaderScreen(core: CoreViewModel, books: List<BookEntry>) {
-    val state by core.state.collectAsState()
-    var picking by remember { mutableStateOf(false) }
-    var searching by remember { mutableStateOf(false) }
+private fun AppShell(core: CoreViewModel, state: CoreState, books: List<BookEntry>, speaker: PlatformSpeaker?) {
+    var page by rememberSaveable { mutableStateOf(Page.READ) }
+    val snackbar = remember { SnackbarHostState() }
     val titles = remember(books) { books.associate { it.id to it.title } }
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Header(state, core, titles, onPick = { picking = !picking; searching = false }, onSearch = { searching = !searching; picking = false })
-        HorizontalDivider()
-        when {
-            picking -> BookPicker(core, books) { picking = false }
-            searching -> SearchPane(state, core, titles) { searching = false }
-            else -> ChapterView(state)
-        }
+    LaunchedEffect(core) { core.errors.collect { snackbar.showSnackbar(it) } }
+    LaunchedEffect(state.userError) { state.userError?.let { snackbar.showSnackbar(it) } }
+    BackHandler(enabled = page != Page.READ) { page = Page.READ }
+
+    val openInReader: (String) -> Unit = { action ->
+        core.dispatch(action)
+        page = Page.READ
     }
-}
-
-@Composable
-private fun Header(state: CoreState, core: CoreViewModel, titles: Map<String, String>, onPick: () -> Unit, onSearch: () -> Unit) {
-    val p = state.passage
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        TextButton(onClick = { core.dispatch(CoreAction.prevChapter()) }) { Text("‹") }
-        TextButton(onClick = onPick) {
-            Text("${titles[p.book] ?: p.book} ${p.chapter}", fontWeight = FontWeight.SemiBold)
-        }
-        TextButton(onClick = onSearch) { Text("Search") }
-        TextButton(onClick = { core.dispatch(CoreAction.nextChapter()) }) { Text("›") }
-    }
-}
-
-@Composable
-private fun ChapterView(state: CoreState) {
-    when (val job = state.chapter) {
-        is Job.Ready ->
-            if (job.value.isEmpty()) {
-                // The witness lacks this book: the core settles it as empty, not as an error.
-                Centered { Text("Not in ${witnessLabel(state.passage.version)}", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            } else {
-                VerseList(job.value, state.settings.ancientFontSize)
-            }
-        is Job.Failed -> Centered { Text("Could not load chapter: ${job.message}") }
-        else -> Centered { CircularProgressIndicator() }
-    }
-}
-
-@Composable
-private fun VerseList(verses: List<Verse>, fontSize: Int) {
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        items(verses, key = { it.number }) { v ->
-            Text(
-                "${v.number}  ${v.text}",
-                fontSize = fontSize.sp,
-                lineHeight = (fontSize * 1.5f).sp,
-                modifier = Modifier.padding(vertical = 6.dp),
-            )
-        }
-    }
-}
-
-private fun witnessLabel(id: String): String = when (id) {
-    Witnesses.GREEK_BIBLE -> "Greek Bible"
-    Witnesses.ENGLISH_BIBLE -> "English Bible"
-    else -> id
-}
-
-@Composable
-private fun BookPicker(core: CoreViewModel, books: List<BookEntry>, done: () -> Unit) {
-    var book by remember { mutableStateOf<BookEntry?>(null) }
-    val current = book
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        if (current == null) {
-            var lastSection: String? = null
-            for (b in books) {
-                if (b.section != lastSection) {
-                    lastSection = b.section
-                    item(key = "section-${b.section}") {
-                        Text(
-                            b.section,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
-                        )
-                    }
-                }
-                item(key = b.id) {
-                    Text(
-                        b.title,
-                        fontSize = 18.sp,
-                        modifier = Modifier.fillMaxWidth().clickable { book = b }.padding(vertical = 12.dp),
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
+        bottomBar = {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 0.dp) {
+                Page.entries.forEach { p ->
+                    NavigationBarItem(
+                        selected = page == p,
+                        onClick = {
+                            page = p
+                            when (p) {
+                                Page.LIBRARY -> core.dispatch(CoreAction.loadLibrary()).also { core.dispatch(CoreAction.loadNotes()) }
+                                Page.SETTINGS -> core.dispatch(CoreAction.loadStats())
+                                else -> {}
+                            }
+                        },
+                        icon = {
+                            if (p == Page.SETTINGS && state.updateNotice != null) {
+                                androidx.compose.material3.BadgedBox(badge = { androidx.compose.material3.Badge() }) { Icon(p.icon, contentDescription = null) }
+                            } else {
+                                Icon(p.icon, contentDescription = null)
+                            }
+                        },
+                        label = { Text(p.label) },
                     )
                 }
             }
-        } else {
-            item {
-                Text(current.title, fontWeight = FontWeight.Bold, fontSize = 20.sp, modifier = Modifier.padding(vertical = 8.dp))
+        },
+    ) { padding ->
+        AnimatedContent(
+            targetState = page,
+            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            modifier = Modifier.padding(padding),
+            label = "page",
+        ) { target ->
+            when (target) {
+                Page.READ -> ReadScreen(core, state, books, titles)
+                Page.SEARCH -> SearchScreen(core, state, titles, openInReader)
+                Page.LIBRARY -> LibraryScreen(state, titles, openInReader)
+                Page.SETTINGS -> SettingsScreen(core, state, titles, speaker)
             }
-            items((1..current.chapters).toList(), key = { it }) { ch ->
-                Text(
-                    "Chapter $ch",
-                    fontSize = 18.sp,
-                    modifier = Modifier.fillMaxWidth().clickable {
-                        core.dispatch(CoreAction.navigate(Passage(Witnesses.GREEK_BIBLE, current.id, ch, null)))
-                        done()
-                    }.padding(vertical = 12.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SearchPane(state: CoreState, core: CoreViewModel, titles: Map<String, String>, done: () -> Unit) {
-    var query by remember { mutableStateOf(state.searchQuery) }
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it; core.dispatch(CoreAction.setSearchQuery(it)) },
-                modifier = Modifier.weight(1f),
-                singleLine = true,
-                label = { Text("Search") },
-            )
-            Button(onClick = { core.dispatch(CoreAction.submitSearch()) }, modifier = Modifier.padding(start = 8.dp)) {
-                Text("Go")
-            }
-        }
-        when (val job = state.search) {
-            is Job.Ready -> LazyColumn {
-                itemsIndexed(job.value) { i, hit ->
-                    Column(
-                        Modifier.fillMaxWidth().clickable {
-                            core.dispatch(CoreAction.openSearchHit(i))
-                            done()
-                        }.padding(vertical = 8.dp),
-                    ) {
-                        Text(
-                            "${titles[hit.passage.book] ?: hit.passage.book} ${hit.passage.chapter}:${hit.passage.verse ?: ""}",
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(hit.text)
-                    }
-                }
-            }
-            is Job.Loading -> Centered { CircularProgressIndicator() }
-            is Job.Failed -> Text("Search failed: ${job.message}")
-            else -> {}
         }
     }
 }

@@ -344,7 +344,7 @@ fn primary_witness_lacking_book_shows_not_in_witness_empty_state() {
         Job::Ready(verses) => assert!(verses.is_empty()),
         other => panic!("expected empty Ready, got {other:?}"),
     }
-    harness.get_by_label("Not in grc-rp2018");
+    harness.get_by_label("Not in Byzantine");
 }
 
 #[test]

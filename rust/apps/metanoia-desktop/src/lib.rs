@@ -1,6 +1,7 @@
 //! Metanoia desktop UI (egui on wgpu). Thin: all behaviour lives in `metanoia-state` and `metanoia-runtime`.
 
 pub mod app;
+pub mod asr_verify;
 pub mod catalog;
 pub mod clip_player;
 #[cfg(unix)]
@@ -14,6 +15,7 @@ pub mod telemetry_log;
 pub mod theme;
 pub mod tts;
 pub mod ui_registry;
+pub mod updater_ui;
 pub mod views;
 pub mod voice_capture;
 pub mod voice_wizard;

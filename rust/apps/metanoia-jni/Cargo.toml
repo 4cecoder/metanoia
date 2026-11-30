@@ -13,6 +13,8 @@ jni = "0.21"
 metanoia-runtime = { workspace = true }
 metanoia-assets = { workspace = true }
 metanoia-db = { workspace = true }
+metanoia-update = { workspace = true }
+metanoia-state = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]

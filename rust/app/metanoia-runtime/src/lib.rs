@@ -294,6 +294,15 @@ impl Runtime {
                     }
                 }
                 Effect::Search { query, version } => self.spawn(Job::Search { query, version }),
+                Effect::ResolveLink {
+                    book,
+                    chapter,
+                    verse,
+                } => self.spawn(Job::ResolveLink {
+                    book,
+                    chapter,
+                    verse,
+                }),
                 Effect::Synthesize { verses, voice } => {
                     self.spawn(Job::Synthesize { verses, voice });
                 }
