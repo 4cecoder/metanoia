@@ -59,6 +59,11 @@ pub struct DesktopApp {
     /// Last passage and narration status written to telemetry, so only changes are logged.
     logged_passage: Option<(String, u16)>,
     logged_tts: Option<String>,
+    /// Background auto-updater (none in tests and unmanaged installs).
+    updater: Option<Arc<metanoia_update::updater::Handle>>,
+    /// Set for the session after an update just completed ("Updated to ...").
+    updated_to: Option<String>,
+    launch_confirmed: bool,
     #[cfg(unix)]
     pub(crate) control: ControlState,
 }
@@ -121,9 +126,37 @@ impl DesktopApp {
             telemetry: None,
             logged_passage: None,
             logged_tts: None,
+            updater: None,
+            updated_to: None,
+            launch_confirmed: false,
             #[cfg(unix)]
             control: ControlState::default(),
         }
+    }
+
+    /// Attaches the silent auto-updater. Its first frame confirms a freshly installed version.
+    pub fn attach_updater(&mut self, handle: Arc<metanoia_update::updater::Handle>) {
+        self.updater = Some(handle);
+    }
+
+    /// Per-frame updater glue: publish status for Settings, serve its requests.
+    fn pump_updater(&mut self, ctx: &Context) {
+        let Some(handle) = self.updater.clone() else {
+            return;
+        };
+        crate::updater_ui::publish(
+            ctx,
+            crate::updater_ui::View {
+                managed: handle.managed(),
+                auto: handle.auto(),
+                status: handle.status(),
+            },
+        );
+        if crate::updater_ui::handle_requests(ctx, &handle, &mut self.updated_to) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        // Poll the worker's progress at a relaxed pace; no repaint storm while idle.
+        ctx.request_repaint_after(Duration::from_secs(30));
     }
 
     /// Attaches the telemetry journal that the Voice tab's log panel reads and writes.
@@ -421,6 +454,9 @@ impl DesktopApp {
                 glass: self.glass.as_mut(),
             };
             views::top_bar::update_banner(ui, state, &mut actions);
+            if let Some(h) = &self.updater {
+                crate::updater_ui::strip(ui, &h.status(), self.updated_to.as_deref());
+            }
             self.title_bar_y =
                 views::top_bar::show(ui, state, &self.catalog, &mut sink, &mut actions);
             views::rail::show(ui, state, &mut sink, &mut actions);
@@ -661,13 +697,27 @@ impl eframe::App for DesktopApp {
         self.pump_control(ctx);
     }
 
+    fn on_exit(&mut self) {
+        // Quit is the quiet moment to install a staged update.
+        if let Some(h) = &self.updater {
+            h.apply_on_quit();
+        }
+    }
+
     #[cfg(unix)]
     fn raw_input_hook(&mut self, _ctx: &Context, raw_input: &mut egui::RawInput) {
         self.apply_control_input(raw_input);
     }
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        self.pump_updater(ui.ctx());
         self.show(ui);
+        if !self.launch_confirmed {
+            self.launch_confirmed = true;
+            if let Some(h) = &self.updater {
+                self.updated_to = h.confirm_launch();
+            }
+        }
         // Native macOS lights: centre them on the header pill (AppKit resets them on layout, so
         // every frame). No-op elsewhere.
         frame.set_traffic_lights_position(

@@ -616,6 +616,22 @@ fn backup(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
 }
 
 fn updates(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
+    if let Some(view) = crate::updater_ui::view(ui.ctx()).filter(|v| v.managed) {
+        ui.label(crate::updater_ui::status_line(&view));
+        ui.add_space(space::SM);
+        let mut auto = view.auto;
+        let box_ = ui.add(Checkbox::new(&mut auto, "Update automatically"));
+        set_label(&box_, Role::CheckBox, "Automatic updates");
+        if box_.changed() {
+            crate::updater_ui::request(ui.ctx(), crate::updater_ui::Request::SetAuto(auto));
+        }
+        let check = ui.button("Check now");
+        set_label(&check, Role::Button, "Check now");
+        if check.clicked() {
+            crate::updater_ui::request(ui.ctx(), crate::updater_ui::Request::CheckNow);
+        }
+        return;
+    }
     let s = &state.settings;
     match &state.update_notice {
         Some(notice) => {

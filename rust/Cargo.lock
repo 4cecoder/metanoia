@@ -3354,9 +3354,14 @@ dependencies = [
 name = "metanoia-update"
 version = "2026.11.30"
 dependencies = [
+ "hex",
  "reqwest",
+ "serde",
  "serde_json",
+ "sha2",
+ "tempfile",
  "thiserror 2.0.21",
+ "zip",
 ]
 
 [[package]]

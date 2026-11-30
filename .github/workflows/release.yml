@@ -116,3 +116,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$TAG" Metanoia-"$TAG"-${{ matrix.name }}.* --clobber
+
+  # In-app auto-update verifies downloads against this file (when the API gives no digest).
+  checksums:
+    needs: desktop
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Publish SHA256SUMS
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mkdir sums && cd sums
+          gh release download "$TAG" --pattern "Metanoia-$TAG-*"
+          sha256sum Metanoia-"$TAG"-* > SHA256SUMS
+          cat SHA256SUMS
+          gh release upload "$TAG" SHA256SUMS --clobber
