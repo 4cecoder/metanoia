@@ -71,7 +71,26 @@ impl Stage {
 
 /// Speech-to-text over 16 kHz mono audio; returns word timings relative to the audio start.
 pub trait Transcriber: Send + Sync {
-    fn transcribe(&self, audio_16k: &[f32]) -> Result<Vec<WordTimestamp>, String>;
+    /// `language` is a Whisper code ("en", "el", ...); `None` lets the model guess.
+    fn transcribe(
+        &self,
+        audio_16k: &[f32],
+        language: Option<&str>,
+    ) -> Result<Vec<WordTimestamp>, String>;
+}
+
+/// Language to force for transcription, from the transcript text: Greek letters -> "el",
+/// otherwise English. Whisper tiny's own language guess is unreliable on short clips: it
+/// "heard" Welsh in a clean English Dawkins clip (2026-11-30), turning a match into garbage.
+pub fn language_hint(text: &str) -> &'static str {
+    let greek = text
+        .chars()
+        .any(|c| ('\u{0370}'..='\u{03FF}').contains(&c) || ('\u{1F00}'..='\u{1FFF}').contains(&c));
+    if greek {
+        "el"
+    } else {
+        "en"
+    }
 }
 
 /// Supplies a [`Transcriber`], downloading/loading the model on first use.
@@ -85,9 +104,14 @@ pub trait AsrProvider: Send + Sync {
 struct WhisperTranscriber(WhisperAsr);
 
 impl Transcriber for WhisperTranscriber {
-    fn transcribe(&self, audio_16k: &[f32]) -> Result<Vec<WordTimestamp>, String> {
+    fn transcribe(
+        &self,
+        audio_16k: &[f32],
+        language: Option<&str>,
+    ) -> Result<Vec<WordTimestamp>, String> {
         let opts = TranscribeOptions {
             use_vad: false,
+            language: language.map(str::to_string),
             ..TranscribeOptions::default()
         };
         self.0
@@ -222,10 +246,11 @@ pub fn analyse(
     transcriber: &dyn Transcriber,
     key: SelKey,
     samples_24k: &[f32],
+    language: Option<&str>,
 ) -> Result<Heard, String> {
     let audio_16k = resample_audio(samples_24k, 24_000, 16_000);
     let (start_active, end_active) = edge_activity(&audio_16k, 16_000, 50);
-    let words = transcriber.transcribe(&audio_16k)?;
+    let words = transcriber.transcribe(&audio_16k, language)?;
     Ok(Heard {
         key,
         words,
@@ -355,6 +380,7 @@ impl AsrState {
         kind: JobKind,
         key: SelKey,
         samples_24k: Vec<f32>,
+        language: &'static str,
         ctx: &egui::Context,
     ) {
         if let Some(job) = &mut self.job {
@@ -396,7 +422,7 @@ impl AsrState {
                     .and_then(|t| {
                         set(Stage::Listening);
                         ctx_progress.request_repaint();
-                        analyse(t.as_ref(), key, &samples_24k)
+                        analyse(t.as_ref(), key, &samples_24k, Some(language))
                     });
                 set(Stage::Idle);
                 let _ = tx.send(res);
@@ -454,7 +480,13 @@ impl AsrState {
             if self.model_ready() {
                 let since = self.seen.map_or(Duration::ZERO, |(_, t)| t.elapsed());
                 if since >= DEBOUNCE {
-                    self.start(JobKind::Verify, key, samples(), ctx);
+                    self.start(
+                        JobKind::Verify,
+                        key,
+                        samples(),
+                        language_hint(transcript),
+                        ctx,
+                    );
                 } else {
                     ctx.request_repaint_after(DEBOUNCE - since);
                 }
@@ -483,7 +515,7 @@ impl AsrState {
 pub struct StaticTranscriber(pub Vec<WordTimestamp>);
 
 impl Transcriber for StaticTranscriber {
-    fn transcribe(&self, _: &[f32]) -> Result<Vec<WordTimestamp>, String> {
+    fn transcribe(&self, _: &[f32], _: Option<&str>) -> Result<Vec<WordTimestamp>, String> {
         Ok(self.0.clone())
     }
 }
@@ -579,7 +611,7 @@ pub fn check_voice(transcriber: &dyn Transcriber, voice: &VoiceToCheck) -> Voice
             Err(e) => return VoiceOutcome::NoAudio(e.to_string()),
         };
         let key = SelKey::new(clip.samples.len(), 0.0, 0.0);
-        match analyse(transcriber, key, &clip.samples) {
+        match analyse(transcriber, key, &clip.samples, Some(language_hint(text))) {
             Ok(heard) => {
                 let v = heard.verify(text);
                 VoiceOutcome::Verified {
@@ -889,5 +921,22 @@ mod tests {
     #[test]
     fn whisper_dir_is_under_models() {
         assert!(whisper_dir(Path::new("/x")).ends_with("models/whisper"));
+    }
+}
+
+#[cfg(test)]
+mod language_tests {
+    use super::language_hint;
+
+    #[test]
+    fn transcripts_pick_the_language_whisper_must_use() {
+        assert_eq!(
+            language_hint("Of course, there are other sorts of truths"),
+            "en"
+        );
+        assert_eq!(language_hint("Ἐν ἀρχῇ ἦν ὁ λόγος"), "el");
+        assert_eq!(language_hint("Ἀγαπητοί, ἀγαπῶμεν ἀλλήλους"), "el");
+        // Empty transcript (auto-transcribe): English, not the model's unreliable guess.
+        assert_eq!(language_hint(""), "en");
     }
 }

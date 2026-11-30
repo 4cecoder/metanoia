@@ -733,8 +733,9 @@ impl VoiceCaptureState {
                 return;
             }
         }
+        let language = crate::asr_verify::language_hint(&self.transcript);
         self.asr
-            .start(kind, key, clip.selection_samples().to_vec(), ctx);
+            .start(kind, key, clip.selection_samples().to_vec(), language, ctx);
     }
 
     /// Verdict for the current transcript on the current selection, once the check has run.

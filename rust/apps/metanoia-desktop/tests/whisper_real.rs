@@ -71,3 +71,35 @@ fn real_whisper_flags_the_original_jordan_and_accepts_the_trimmed_one() {
     );
     assert_eq!(verdicts[1], Some(Verdict::Match), "trimmed clip must match");
 }
+
+/// Real-model sweep: verify every clone in a voices.json (read-only). Prints one line per
+/// voice with its verdict and hints. Run with `WHISPER_DATA_DIR=<Application Support/Metanoia>`.
+#[test]
+#[ignore = "downloads the Whisper model and reads the founder's voice files"]
+fn real_whisper_checks_every_registered_clone() {
+    let data_dir = PathBuf::from(env("WHISPER_DATA_DIR"));
+    let provider = WhisperProvider::new(whisper_dir(&data_dir));
+    let t = provider.acquire(&mut |_| {}).expect("model loads");
+    let raw = std::fs::read_to_string(data_dir.join("voices.json")).expect("voices.json");
+    let voices: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(&raw).expect("json");
+    for (id, v) in voices {
+        let audio = v["audio"].as_str().map(|a| data_dir.join(a));
+        let text = v["text"].as_str().map(str::to_string);
+        let r = check_voice(
+            t.as_ref(),
+            &VoiceToCheck {
+                id: id.clone(),
+                label: id.clone(),
+                audio,
+                text,
+            },
+        );
+        eprintln!("{}", r.summary());
+        if let VoiceOutcome::Verified { hints, .. } = &r.outcome {
+            for h in hints {
+                eprintln!("    hint: {h}");
+            }
+        }
+    }
+}
