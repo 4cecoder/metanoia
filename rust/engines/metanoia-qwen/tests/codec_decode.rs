@@ -569,14 +569,25 @@ fn golden_stream_matches_chunked() {
             codes.len(),
             t.elapsed().as_secs_f64()
         );
-        for (name, first, step) in [("2+3", 2usize, 3usize), ("1-by-1", 1, 1)] {
+        // "doubling" is the pipeline's real schedule (SynthParams: first 2, then 4, doubling to
+        // 16); the founder heard stammering in app narration (2026-11-30).
+        for (name, first, step) in [
+            ("2+3", 2usize, 3usize),
+            ("1-by-1", 1, 1),
+            ("doubling", 2, 0),
+        ] {
             let mut st = dec.new_stream();
             let mut got = Vec::new();
             let t = Instant::now();
             let mut i = 0;
             let mut first_ms = 0.0;
             let mut n = first;
+            let mut next_double = 4usize;
             while i < codes.len() {
+                if step == 0 && i > 0 {
+                    n = next_double;
+                    next_double = (next_double * 2).min(16);
+                }
                 let e = (i + n).min(codes.len());
                 let t1 = Instant::now();
                 let a = dec.decode_step(&mut st, &codes[i..e]).unwrap();
@@ -586,7 +597,9 @@ fn golden_stream_matches_chunked() {
                 }
                 got.extend(a);
                 i = e;
-                n = step;
+                if step != 0 {
+                    n = step;
+                }
             }
             let snr = snr_db(&want, &got);
             eprintln!(
