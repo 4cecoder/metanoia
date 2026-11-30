@@ -116,6 +116,31 @@ impl KvCache {
         Ok((k, v))
     }
 
+    /// Runs `f` on layer `layer`'s cached keys and values in place: `[heads][max_seq][hd]`
+    /// f32 slices plus the per-head row stride (`max_seq`). No copy, unlike [`KvCache::view`],
+    /// which re-copies the whole history every decode step. `None` off the CPU (use `view`).
+    pub fn with_host_layer<R>(
+        &self,
+        layer: usize,
+        f: impl FnOnce(&[f32], &[f32], usize) -> R,
+    ) -> Result<Option<R>> {
+        if layer >= self.keys.len() {
+            return Err(Error::Config(format!("kv layer {layer} out of range")));
+        }
+        let (ks, kl) = self.keys[layer].storage_and_layout();
+        let (vs, vl) = self.values[layer].storage_and_layout();
+        match (&*ks, &*vs) {
+            (candle_core::Storage::Cpu(k), candle_core::Storage::Cpu(v))
+                if kl.is_contiguous() && vl.is_contiguous() =>
+            {
+                let k = &k.as_slice::<f32>()?[kl.start_offset()..];
+                let v = &v.as_slice::<f32>()?[vl.start_offset()..];
+                Ok(Some(f(k, v, self.max_seq)))
+            }
+            _ => Ok(None),
+        }
+    }
+
     fn check_new(&self, layer: usize, k: &Tensor, v: &Tensor) -> Result<()> {
         if layer >= self.keys.len() {
             return Err(Error::Config(format!("kv layer {layer} out of range")));
@@ -178,6 +203,21 @@ mod tests {
         assert_eq!(vals(&v)[0], 100.0);
         // Other layer untouched.
         let (k0, _) = c.view(0, 3).unwrap();
+        // The in-place host view sees the same rows as the copying view, at stride max_seq.
+        let (kc, _) = c.view(1, 3).unwrap();
+        let kc: Vec<f32> = kc.flatten_all().unwrap().to_vec1().unwrap();
+        let same = c
+            .with_host_layer(1, |k, _v, stride| {
+                let (heads, hd, total) = (2usize, 3usize, 3usize);
+                (0..heads).all(|h| {
+                    (0..total).all(|r| {
+                        k[(h * stride + r) * hd..(h * stride + r + 1) * hd]
+                            == kc[(h * total + r) * hd..(h * total + r + 1) * hd]
+                    })
+                })
+            })
+            .unwrap();
+        assert_eq!(same, Some(true));
         assert!(vals(&k0).iter().all(|x| *x == 0.0));
     }
 

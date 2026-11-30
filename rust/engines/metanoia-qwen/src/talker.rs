@@ -581,16 +581,28 @@ fn layer_forward(
     let v_c = v.transpose(0, 1)?.contiguous()?;
     cache.write(l, &k_c, &v_c)?;
     let total = start + t;
-    let (k_all, v_all) = cache.view(l, total)?;
-
-    let attn = attention(
-        &q.transpose(0, 1)?.contiguous()?,
-        &k_all,
-        &v_all,
-        nq / nkv,
-        start,
-        stages.as_deref_mut(),
-    )?;
+    let q_h = q.transpose(0, 1)?.contiguous()?;
+    // Read the cache in place on the CPU; the copying view is only the non-CPU fallback.
+    let in_place = cache.with_host_layer(l, |k, v, stride| -> Result<Vec<f32>> {
+        let qv = host_f32(&q_h)?;
+        let shape = Shape {
+            nq,
+            t,
+            hd,
+            group: nq / nkv,
+            start,
+            stride,
+            total,
+        };
+        Ok(attention_core(&qv, k, v, &shape, stages.as_deref_mut()))
+    })?;
+    let attn = match in_place {
+        Some(out) => Tensor::from_vec(out?, (nq, t, hd), q.device())?,
+        None => {
+            let (k_all, v_all) = cache.view(l, total)?;
+            attention(&q_h, &k_all, &v_all, nq / nkv, start, stages.as_deref_mut())?
+        }
+    };
     let attn = attn.transpose(0, 1)?.contiguous()?.reshape((t, nq * hd))?;
     push_stage(&mut stages, &attn)?;
     let o = layer.o.forward(&attn)?;
@@ -647,53 +659,118 @@ fn attention(
     let qv = host_f32(q)?;
     let kv = host_f32(k)?;
     let vv = host_f32(v)?;
-    let scale = 1.0f32 / (hd as f32).sqrt();
+    let shape = Shape {
+        nq,
+        t,
+        hd,
+        group,
+        start,
+        stride: s,
+        total: s,
+    };
+    let out = attention_core(&qv, &kv, &vv, &shape, stages);
+    Ok(Tensor::from_vec(out, (nq, t, hd), q.device())?)
+}
+
+/// Attention geometry. Keys/values are `[kv_heads][stride][hd]` with `total` valid rows.
+struct Shape {
+    nq: usize,
+    t: usize,
+    hd: usize,
+    group: usize,
+    start: usize,
+    stride: usize,
+    total: usize,
+}
+
+/// Causal attention over host slices, in the oracle's exact reduction order (see
+/// `attend_row`). Heads are independent, so without debug taps they run in parallel and give
+/// bit-identical results to the sequential order.
+fn attention_core(
+    qv: &[f32],
+    kv: &[f32],
+    vv: &[f32],
+    sh: &Shape,
+    stages: Option<&mut Vec<Vec<f32>>>,
+) -> Vec<f32> {
+    let Shape { nq, t, hd, .. } = *sh;
     let mut out = vec![0f32; nq * t * hd];
-    let tap = stages.is_some();
-    let mut raw_scores = vec![0f32; if tap { nq * t * s } else { 0 }];
-    let mut probs = vec![0f32; if tap { nq * t * s } else { 0 }];
-    for h in 0..nq {
-        let kvh = h / group;
-        for i in 0..t {
-            let allowed = start + i + 1;
-            let qrow = &qv[(h * t + i) * hd..(h * t + i + 1) * hd];
-            let dots: Vec<f32> = (0..allowed)
-                .map(|key| {
-                    let krow = &kv[(kvh * s + key) * hd..(kvh * s + key + 1) * hd];
-                    dot_f32_ggml(qrow, krow)
-                })
-                .collect();
-            if tap {
-                let o = (h * t + i) * s;
-                raw_scores[o..o + allowed].copy_from_slice(&dots);
+    match stages {
+        None => {
+            use rayon::prelude::*;
+            out.par_chunks_mut(t * hd)
+                .enumerate()
+                .for_each(|(h, head_out)| {
+                    for i in 0..t {
+                        attend_row(qv, kv, vv, sh, h, i, &mut head_out[i * hd..(i + 1) * hd]);
+                    }
+                });
+        }
+        Some(st) => {
+            let s = sh.total;
+            let mut raw_scores = vec![0f32; nq * t * s];
+            let mut probs = vec![0f32; nq * t * s];
+            for h in 0..nq {
+                for i in 0..t {
+                    let dst = &mut out[(h * t + i) * hd..(h * t + i + 1) * hd];
+                    let (dots, p) = attend_row(qv, kv, vv, sh, h, i, dst);
+                    let o = (h * t + i) * s;
+                    raw_scores[o..o + dots.len()].copy_from_slice(&dots);
+                    probs[o..o + p.len()].copy_from_slice(&p);
+                }
             }
-            let mut p: Vec<f32> = dots.iter().map(|d| d * scale).collect();
-            let max = p.iter().fold(f32::NEG_INFINITY, |m, &x| m.max(x));
-            for x in p.iter_mut() {
-                *x = ggml_expf(*x - max);
-            }
-            let at = |idx: usize| if idx < allowed { p[idx] } else { 0.0 };
-            let mut sum = 0f64;
-            for c in (0..allowed).step_by(4) {
-                let chunk = (at(c) + at(c + 1)) + (at(c + 2) + at(c + 3));
-                sum += f64::from(chunk);
-            }
-            let inv = (1.0f64 / sum) as f32;
-            for x in p.iter_mut() {
-                *x *= inv;
-            }
-            if tap {
-                let o = (h * t + i) * s;
-                probs[o..o + allowed].copy_from_slice(&p);
-            }
-            let dst = &mut out[(h * t + i) * hd..(h * t + i + 1) * hd];
-            let v_head = &vv[kvh * s * hd..(kvh + 1) * s * hd];
-            value_sum_ggml_head(&p, v_head, hd, dst);
+            st.push(raw_scores);
+            st.push(probs);
         }
     }
-    if let Some(st) = stages {
-        st.push(raw_scores);
-        st.push(probs);
+    out
+}
+
+/// One query row of head `h`: scores, ggml softmax, value sum into `dst`. Returns the raw
+/// scores and probabilities for debug taps.
+fn attend_row(
+    qv: &[f32],
+    kv: &[f32],
+    vv: &[f32],
+    sh: &Shape,
+    h: usize,
+    i: usize,
+    dst: &mut [f32],
+) -> (Vec<f32>, Vec<f32>) {
+    let Shape {
+        t,
+        hd,
+        group,
+        start,
+        stride,
+        ..
+    } = *sh;
+    let scale = 1.0f32 / (hd as f32).sqrt();
+    let kvh = h / group;
+    let allowed = start + i + 1;
+    let qrow = &qv[(h * t + i) * hd..(h * t + i + 1) * hd];
+    let dots: Vec<f32> = (0..allowed)
+        .map(|key| {
+            let krow = &kv[(kvh * stride + key) * hd..(kvh * stride + key + 1) * hd];
+            dot_f32_ggml(qrow, krow)
+        })
+        .collect();
+    let mut p: Vec<f32> = dots.iter().map(|d| d * scale).collect();
+    let max = p.iter().fold(f32::NEG_INFINITY, |m, &x| m.max(x));
+    for x in p.iter_mut() {
+        *x = ggml_expf(*x - max);
     }
-    Ok(Tensor::from_vec(out, (nq, t, hd), q.device())?)
+    let at = |idx: usize| if idx < allowed { p[idx] } else { 0.0 };
+    let mut sum = 0f64;
+    for c in (0..allowed).step_by(4) {
+        let chunk = (at(c) + at(c + 1)) + (at(c + 2) + at(c + 3));
+        sum += f64::from(chunk);
+    }
+    let inv = (1.0f64 / sum) as f32;
+    for x in p.iter_mut() {
+        *x *= inv;
+    }
+    let v_head = &vv[kvh * stride * hd..(kvh * stride + allowed) * hd];
+    value_sum_ggml_head(&p, v_head, hd, dst);
+    (dots, p)
 }
