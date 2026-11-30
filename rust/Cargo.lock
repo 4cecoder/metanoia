@@ -3057,7 +3057,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-asr"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "candle-core",
  "serde",
@@ -3068,7 +3068,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-assets"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "hex",
  "serde",
@@ -3081,7 +3081,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-content"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "clap",
  "hex",
@@ -3102,7 +3102,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-control"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "crossbeam-channel",
  "metanoia-protocol",
@@ -3113,7 +3113,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-core"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "serde",
  "serde_json",
@@ -3122,7 +3122,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-db"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "rusqlite",
  "serde",
@@ -3132,7 +3132,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-desktop"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "base64 0.22.1",
  "cpal",
@@ -3161,7 +3161,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-glass"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "bytemuck",
  "eframe",
@@ -3172,7 +3172,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-harness"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "clap",
  "flate2",
@@ -3192,7 +3192,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-insights"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "metanoia-core",
  "metanoia-telemetry",
@@ -3206,7 +3206,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-jni"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "jni 0.21.1",
  "metanoia-assets",
@@ -3218,7 +3218,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-llm"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "reqwest",
  "serde_json",
@@ -3227,7 +3227,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-media"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "hex",
  "hound",
@@ -3240,7 +3240,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-protocol"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "serde",
  "serde_json",
@@ -3250,7 +3250,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-qwen"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "candle-core",
  "libm",
@@ -3263,7 +3263,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-runtime"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "crossbeam-channel",
  "metanoia-core",
@@ -3278,7 +3278,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-scrape"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "reqwest",
  "scraper",
@@ -3288,7 +3288,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-state"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "serde",
  "serde_json",
@@ -3296,7 +3296,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-sync"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "proptest",
  "rusqlite",
@@ -3308,7 +3308,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-telemetry"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "serde",
  "serde_json",
@@ -3320,7 +3320,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-tts"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "hound",
  "reqwest",
@@ -3332,7 +3332,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-tts-worker"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "metanoia-qwen",
  "metanoia-tts",
@@ -3342,7 +3342,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-ui"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "egui",
  "egui_extras",
@@ -3352,7 +3352,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-update"
-version = "2026.11.29"
+version = "2026.11.30"
 dependencies = [
  "reqwest",
  "serde_json",
