@@ -274,6 +274,8 @@ fn check_voices_reports_each_registered_clone() {
             ready: true,
         }));
     h.run_steps(2);
+    h.get_by_role_and_label(Role::Tab, "Narrators").click();
+    h.run_steps(2);
     assert!(!is_disabled(&h, Role::Button, "Check voices"));
     h.get_by_role_and_label(Role::Button, "Check voices")
         .click();

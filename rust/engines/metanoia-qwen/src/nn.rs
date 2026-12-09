@@ -246,6 +246,55 @@ impl Q8Matrix {
         })
     }
 
+    /// Repacks any non-Q8_0 CPU quantized tensor (e.g. `Q4_K_M`, `Q6_K`, `Q4_0`, `F16`) into our
+    /// pre-unpacked `Q8Matrix` once at load time, so every quant unlocks NEON `sdot` / 4x4 tiled
+    /// prefill, fused QKV/GateUp, zero-alloc `CpScratch`, and Apple AMX instead of falling back
+    /// to candle's unaccelerated scalar `QMatMul`.
+    fn from_dequantized_qtensor(w: &QTensor) -> Result<Self> {
+        let (out, inn) = w.shape().dims2()?;
+        if inn % QK8_0 != 0 {
+            return Err(Error::Config(format!(
+                "q8 repack width {inn} is not a multiple of {QK8_0}"
+            )));
+        }
+        let nb = inn / QK8_0;
+        let f32_tensor = w.dequantize(&Device::Cpu)?;
+        let flat = host_f32(&f32_tensor)?;
+        let total_blocks = out * nb;
+        let mut scales = vec![0.0f32; total_blocks];
+        let mut qs = vec![[0i8; QK8_0]; total_blocks];
+        scales
+            .par_chunks_mut(nb)
+            .zip(qs.par_chunks_mut(nb))
+            .zip(flat.par_chunks_exact(inn))
+            .for_each(|((s_row, q_row), x_row)| {
+                for b in 0..nb {
+                    let blk = &x_row[b * QK8_0..(b + 1) * QK8_0];
+                    let mut amax = 0.0f32;
+                    for &v in blk {
+                        let a = v.abs();
+                        if a > amax {
+                            amax = a;
+                        }
+                    }
+                    let d = amax / 127.0;
+                    let inv = if d > 0.0 { 1.0 / d } else { 0.0 };
+                    s_row[b] = d;
+                    let q = &mut q_row[b];
+                    for (dst, &v) in q.iter_mut().zip(blk) {
+                        *dst = (v * inv).round().clamp(-127.0, 127.0) as i8;
+                    }
+                }
+            });
+        Ok(Self {
+            out,
+            inn,
+            nb,
+            scales,
+            qs,
+        })
+    }
+
     /// On macOS (`Accelerate` / Apple AMX), large multi-row matmuls (`rows >= 16`, e.g. Talker
     /// prefill and Codec transformer) run ~8-10x faster by dequantizing the Q8_0 matrix in
     /// parallel and dispatching `cblas_sgemm` on AMX instead of per-row NEON matvecs.
@@ -1058,8 +1107,15 @@ impl Linear {
             Some(b) if b.device().is_cpu() => Some(host_f32(b)?),
             _ => None,
         };
-        let weight = if weight.dtype() == GgmlDType::Q8_0 && weight.device().is_cpu() {
+        let weight = if weight.device().is_cpu() && weight.dtype() == GgmlDType::Q8_0 {
             Weight::Q8(Box::new(Q8Matrix::from_qtensor(&weight)?))
+        } else if weight.device().is_cpu()
+            && weight
+                .shape()
+                .dims2()
+                .is_ok_and(|(_, inn)| inn % QK8_0 == 0)
+        {
+            Weight::Q8(Box::new(Q8Matrix::from_dequantized_qtensor(&weight)?))
         } else {
             Weight::Other(QMatMul::from_qtensor(weight)?)
         };

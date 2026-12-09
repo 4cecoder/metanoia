@@ -66,6 +66,8 @@ fn log_panel_shows_navigation_and_clear_hides_it() {
 
     h.get_by_role_and_label(Role::Tab, "Voice").click();
     h.run_steps(2);
+    h.get_by_role_and_label(Role::Tab, "Models & LAN").click();
+    h.run_steps(2);
     h.get_by_label("nav.passage book=John chapter=3  ok");
 
     h.get_by_role_and_label(Role::Button, "Clear log").click();

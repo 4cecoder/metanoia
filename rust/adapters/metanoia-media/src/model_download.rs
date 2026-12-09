@@ -132,9 +132,9 @@ pub fn ensure_model_file<H: HttpClient>(
     while have < file.size {
         let end = (have + CHUNK - 1).min(file.size - 1);
         let headers = [("Range".to_string(), format!("bytes={have}-{end}"))];
-        let body = if let Some(ref peer) = lan_url {
+        let (status, body) = if let Some(ref peer) = lan_url {
             match fetch(http, peer, &headers) {
-                Ok(b) => b,
+                Ok(r) => r,
                 Err(_) => {
                     lan_url = None;
                     fetch(http, file.url, &headers)?
@@ -149,9 +149,16 @@ pub fn ensure_model_file<H: HttpClient>(
                 file.name
             )));
         }
+        // If a server ignored Range and returned 200 OK while resuming, restart cleanly from 0
+        // instead of corrupting the .part file by appending byte 0 at offset `have`.
+        if status == 200 && have > 0 {
+            drop(out);
+            let _ = fs::remove_file(&part);
+            out = OpenOptions::new().create(true).append(true).open(&part)?;
+            have = 0;
+        }
         let want = (end - have + 1) as usize;
-        // A server that ignores Range returns the whole file with 200; only accept it from 0.
-        let slice = if body.len() > want && have == 0 {
+        let slice = if status == 200 && have == 0 {
             &body[..file.size.min(body.len() as u64) as usize]
         } else {
             &body[..body.len().min(want)]
@@ -180,11 +187,11 @@ fn fetch<H: HttpClient>(
     http: &H,
     url: &str,
     headers: &[(String, String)],
-) -> Result<Vec<u8>, ModelDownloadError> {
+) -> Result<(u16, Vec<u8>), ModelDownloadError> {
     let mut last = String::new();
     for _ in 0..=RETRIES {
         match http.get(url, headers) {
-            Ok(r) if r.status == 200 || r.status == 206 => return Ok(r.body),
+            Ok(r) if r.status == 200 || r.status == 206 => return Ok((r.status, r.body)),
             Ok(r) => last = format!("HTTP {}", r.status),
             Err(e) => last = e.to_string(),
         }

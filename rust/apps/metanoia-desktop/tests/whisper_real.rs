@@ -96,7 +96,18 @@ fn real_whisper_checks_every_registered_clone() {
             },
         );
         eprintln!("{}", r.summary());
-        if let VoiceOutcome::Verified { hints, .. } = &r.outcome {
+        if let VoiceOutcome::Verified { verdict, hints, .. } = &r.outcome {
+            if std::env::var("WHISPER_SHOW_HEARD").is_ok() && *verdict != Verdict::Match {
+                if let Some(p) = v["audio"].as_str().map(|a| data_dir.join(a)) {
+                    if let Ok(clip) = metanoia_media::read_clip_samples(&p) {
+                        let a16 = metanoia_asr::resample_24k_to_16k(&clip.samples);
+                        if let Ok(words) = t.transcribe(&a16, Some("en")) {
+                            let heard: Vec<&str> = words.iter().map(|w| w.word.as_str()).collect();
+                            eprintln!("    heard: {}", heard.join(" "));
+                        }
+                    }
+                }
+            }
             for h in hints {
                 eprintln!("    hint: {h}");
             }

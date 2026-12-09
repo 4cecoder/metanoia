@@ -165,20 +165,29 @@ private fun ReadingSessionsBar(
                 },
                 trailingIcon = if (sessions.size > 1) {
                     {
-                        Icon(
-                            Icons.Filled.Close,
-                            contentDescription = "Close tab",
+                        Box(
+                            contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(14.dp)
+                                .size(28.dp)
                                 .clickable {
                                     sessions.removeAt(idx)
-                                    activeIdx = activeIdx.coerceAtMost(sessions.lastIndex)
+                                    activeIdx = when {
+                                        idx < activeIdx -> (activeIdx - 1).coerceAtLeast(0)
+                                        activeIdx > sessions.lastIndex -> sessions.lastIndex
+                                        else -> activeIdx
+                                    }
                                     val target = sessions[activeIdx]
                                     if (!samePlace(target, current) || target.version != current.version) {
                                         core.dispatch(CoreAction.navigate(target))
                                     }
                                 },
-                        )
+                        ) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = "Close tab",
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                     }
                 } else {
                     null

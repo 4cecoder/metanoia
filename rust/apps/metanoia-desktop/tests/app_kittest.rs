@@ -390,13 +390,25 @@ fn voice_tab_picks_narrator_and_controls_play_pause_stop() {
     });
     settle(&mut harness, "John", 3);
 
-    // Switch to Voice tab and pick "Ryan" from the Narrator Library.
+    // Register a cloned narrator, switch to Voice -> Narrators, and pick it.
+    let wav = data_dir.path().join("scourby.wav");
+    std::fs::write(&wav, b"RIFF$\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\xc0]\x00\x00\x80\xbb\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00").unwrap();
+    harness
+        .state_mut()
+        .voices_mut()
+        .register_clone("scourby", wav, None)
+        .unwrap();
+
     harness.get_by_role_and_label(Role::Tab, "Voice").click();
     harness.run();
-    harness.get_by_label("Ryan").click();
+    harness
+        .get_by_role_and_label(Role::Tab, "Narrators")
+        .click();
     harness.run();
-    assert_eq!(harness.state().state().settings.selected_voice, "ryan");
-    assert_eq!(harness.state().state().tts.voice, "ryan");
+    harness.get_by_label("Scourby").click();
+    harness.run();
+    assert_eq!(harness.state().state().settings.selected_voice, "scourby");
+    assert_eq!(harness.state().state().tts.voice, "scourby");
 
     // Play -> enters Playing on verse 1, then Pause -> Paused, then Stop -> Idle.
     harness.state_mut().dispatch(Action::TtsPlay);

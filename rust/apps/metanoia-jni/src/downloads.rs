@@ -392,12 +392,14 @@ pub fn transcribe_clip(
     end_sec: f32,
 ) -> Result<String, String> {
     let clip = read_clip_samples(wav_path).map_err(|e| format!("cannot read wav: {e}"))?;
+    let start = start_sec.max(0.0);
+    let end = end_sec.max(start + 0.5);
     let trimmed = trim_samples(
         &clip.samples,
         TARGET_SAMPLE_RATE,
         ClipRange {
-            start_sec: Some(f64::from(start_sec.max(0.0))),
-            end_sec: Some(f64::from(end_sec.max(start_sec + 0.5))),
+            start_sec: Some(f64::from(start)),
+            end_sec: Some(f64::from(end)),
         },
     );
     if trimmed.is_empty() {
@@ -588,9 +590,21 @@ fn run_gguf_download(
         let resp = fetch_with_retries(&http, url, &headers)?;
 
         if resp.status == 416 && have > 0 {
-            // Range not satisfiable usually means the .part file is already complete.
-            total = have;
-            break;
+            if total > 0 && have >= total {
+                break;
+            }
+            // Stale/oversized .part file: reset cleanly and restart from byte 0.
+            out.take();
+            let _ = fs::remove_file(&part);
+            out = Some(
+                OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&part)
+                    .map_err(|e| format!("cannot recreate {}: {e}", part.display()))?,
+            );
+            have = 0;
+            continue;
         }
         if resp.status == 200 {
             // Server ignored Range and returned the full file.
@@ -606,11 +620,14 @@ fn run_gguf_download(
         }
 
         if total == 0 {
-            if let Some(t) = resp.content_range_total.or(resp.content_length) {
+            if let Some(t) = resp.content_range_total {
                 total = t;
             }
         }
         if resp.body.is_empty() {
+            if total > 0 && have < total {
+                return Err(format!("truncated download at {have}/{total} bytes"));
+            }
             break;
         }
         if let Some(f) = out.as_mut() {
@@ -618,9 +635,12 @@ fn run_gguf_download(
                 .map_err(|e| format!("write error: {e}"))?;
         }
         have += resp.body.len() as u64;
-        on_progress("Downloading", have, total);
+        on_progress("Downloading", have, total.max(have));
 
-        if (total > 0 && have >= total) || (resp.body.len() as u64) < CHUNK_BYTES {
+        if total > 0 && have >= total {
+            break;
+        }
+        if total == 0 && (resp.body.len() as u64) < CHUNK_BYTES {
             break;
         }
     }

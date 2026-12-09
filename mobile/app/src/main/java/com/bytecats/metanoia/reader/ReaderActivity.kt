@@ -118,6 +118,7 @@ class ReaderActivity : ComponentActivity() {
                 intent?.dataString?.let { core.dispatch(CoreAction.openLink(it)) }
                 core.dispatch(CoreAction.checkForUpdate(System.currentTimeMillis(), com.bytecats.metanoia.BuildConfig.VERSION_NAME))
                 vm = core
+                intent?.let { handleBenchIntent(it, core) }
             } catch (t: Throwable) {
                 failure = t.message ?: t.javaClass.simpleName
             }
@@ -140,6 +141,40 @@ class ReaderActivity : ComponentActivity() {
         // Still opening: onCreate reads the new intent once the core is up.
         val core = vm ?: return
         intent.dataString?.let { core.dispatch(CoreAction.openLink(it)) }
+        handleBenchIntent(intent, core)
+    }
+
+    /**
+     * Developer E2E benchmark trigger via ADB:
+     * `adb shell am start -n com.bytecats.metanoia/.reader.ReaderActivity --es bench_voice dawkins --es bench_text "In the beginning..."`
+     */
+    private fun handleBenchIntent(intent: Intent, core: CoreViewModel) {
+        val benchVoice = intent.getStringExtra("bench_voice")?.trim().orEmpty()
+        val benchText = intent.getStringExtra("bench_text")?.trim().orEmpty()
+        val benchVerse = intent.getIntExtra("bench_verse", -1)
+        val benchPlay = intent.getBooleanExtra("bench_play", false)
+        if (benchVoice.isEmpty() && benchText.isEmpty() && benchVerse < 0 && !benchPlay) return
+
+        val voicesDir = File(filesDir, "voices").apply { mkdirs() }
+        val modelsDir = resolveModelsDir(applicationContext, core.state.value.settings.customModelDir)
+        if (intent.getBooleanExtra("bench_clear_cache", false)) {
+            File(voicesDir, "tts_cache").deleteRecursively()
+        }
+        val patch = buildList<Pair<String, Any?>> {
+            add("use_native_tts" to false)
+            if (benchVoice.isNotEmpty()) add("selected_voice" to benchVoice)
+        }
+        core.dispatch(CoreAction.updateSettings(*patch.toTypedArray()))
+        core.configureCustomTts(
+            enabled = true,
+            modelsDir = modelsDir.absolutePath,
+            voicesDir = voicesDir.absolutePath,
+        )
+        when {
+            benchText.isNotEmpty() -> core.dispatch(CoreAction.ttsSpeakText(benchText))
+            benchVerse > 0 -> core.dispatch(CoreAction.ttsSpeakVerse(benchVerse))
+            benchPlay -> core.dispatch(CoreAction.ttsPlay())
+        }
     }
 
     override fun onDestroy() {

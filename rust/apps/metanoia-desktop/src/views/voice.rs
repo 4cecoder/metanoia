@@ -29,11 +29,13 @@ pub fn content(
         return;
     }
     let p = current_palette(ui.ctx());
+    let model_dir = resolve_qwen_model_dir(&state.settings.custom_model_dir);
+    metanoia_media::start_lan_cache_server(model_dir);
     let subpage_id = ui.make_persistent_id("metanoia.voice.subpage");
     let mut subpage: u8 = ui.data(|d| d.get_temp::<u8>(subpage_id).unwrap_or(0));
 
     // Top compartmentalized 4-page hub bar + quick Clone Studio launcher.
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         for (idx, label) in [
             (0u8, "Narrate"),
             (1u8, "Narrators"),
@@ -41,18 +43,17 @@ pub fn content(
             (3u8, "Models & LAN"),
         ] {
             let btn = pill_button(ui, label, subpage == idx);
-            record(&btn, Role::Tab, label, None);
+            super::set_label(&btn, Role::Tab, label);
             if btn.clicked() {
                 subpage = idx;
             }
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let open = pill_button(ui, "Clone a voice", true);
-            record(&open, Role::Button, "Clone a voice", None);
-            if open.clicked() {
-                capture.open_wizard();
-            }
-        });
+        ui.add_space(space::SM);
+        let open = pill_button(ui, "Clone a voice", true);
+        super::set_label(&open, Role::Button, "Clone a voice");
+        if open.clicked() {
+            capture.open_wizard();
+        }
     });
     ui.data_mut(|d| d.insert_temp(subpage_id, subpage));
     ui.add_space(space::SM);
@@ -347,7 +348,7 @@ pub fn content(
                     .inner_margin(egui::Margin::same(12))
                     .corner_radius(egui::CornerRadius::same(12))
                     .show(ui, |ui| {
-                        model_download_section(ui, &ctx);
+                        model_download_section(ui, &ctx, &state.settings.custom_model_dir);
                     });
                 ui.add_space(space::SM);
                 egui::Frame::group(ui.style())
@@ -524,15 +525,32 @@ fn desktop_model_dl() -> &'static std::sync::Mutex<DesktopModelDl> {
     DL.get_or_init(|| std::sync::Mutex::new(DesktopModelDl::default()))
 }
 
-fn default_qwen_model_dir() -> std::path::PathBuf {
+fn resolve_qwen_model_dir(custom_dir: &str) -> std::path::PathBuf {
+    let trimmed = custom_dir.trim();
+    if !trimmed.is_empty() {
+        return std::path::PathBuf::from(trimmed);
+    }
     if let Ok(d) = std::env::var("METANOIA_MODEL_DIR") {
-        return std::path::PathBuf::from(d);
+        if !d.trim().is_empty() {
+            return std::path::PathBuf::from(d);
+        }
     }
     let home = std::env::var("HOME").unwrap_or_default();
-    std::path::PathBuf::from(home).join("Library/Application Support/Metanoia/models/qwen3")
+    #[cfg(target_os = "macos")]
+    {
+        std::path::PathBuf::from(home).join("Library/Application Support/Metanoia/models/qwen3")
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        std::path::PathBuf::from(home).join(".local/share/metanoia/models/qwen3")
+    }
 }
 
-fn start_desktop_model_download(file: metanoia_media::ModelFile, ctx: egui::Context) {
+fn start_desktop_model_download(
+    file: metanoia_media::ModelFile,
+    dir: std::path::PathBuf,
+    ctx: egui::Context,
+) {
     if let Ok(mut st) = desktop_model_dl().lock() {
         if st.active_name.is_some() {
             return;
@@ -544,7 +562,6 @@ fn start_desktop_model_download(file: metanoia_media::ModelFile, ctx: egui::Cont
         st.finished_msg = None;
     }
     std::thread::spawn(move || {
-        let dir = default_qwen_model_dir();
         let res: Result<std::path::PathBuf, String> =
             match metanoia_media::ReqwestHttpClient::new(60) {
                 Ok(http) => {
@@ -571,10 +588,10 @@ fn start_desktop_model_download(file: metanoia_media::ModelFile, ctx: egui::Cont
 }
 
 /// Self-contained Desktop GGUF Model Manager (Fast Q4_K_M + Studio Q8_0) with resumable
-/// HTTP Range + SHA-256 verification.
-fn model_download_section(ui: &mut Ui, ctx: &egui::Context) {
+/// HTTP Range + SHA-256 verification and Steam-style LAN cache.
+fn model_download_section(ui: &mut Ui, ctx: &egui::Context, custom_dir: &str) {
     let p = current_palette(ui.ctx());
-    let dir = default_qwen_model_dir();
+    let dir = resolve_qwen_model_dir(custom_dir);
     metanoia_media::start_lan_cache_server(dir.clone());
     let (active_name, done, total, error, finished_msg) = desktop_model_dl()
         .lock()
@@ -589,13 +606,18 @@ fn model_download_section(ui: &mut Ui, ctx: &egui::Context) {
         })
         .unwrap_or_default();
 
-    ui.add_space(space::MD);
+    ui.add_space(space::XS);
     section_header(ui, "Voice Engine Models (GGUF)");
     ui.add_space(space::XS);
     ui.label(
         RichText::new("Download Fast (Q4_K_M) for lower RAM & speed, or Studio (Q8_0) for peak fidelity. Resumable & SHA-256 verified.")
             .size(size::SM)
             .color(p.fg_muted),
+    );
+    ui.label(
+        RichText::new("LAN cache active (UDP :8788 / HTTP :8789) - peers on Wi-Fi pull cached models automatically.")
+            .size(size::SM)
+            .color(p.accent_teal),
     );
     ui.add_space(space::XS);
 
@@ -621,7 +643,7 @@ fn model_download_section(ui: &mut Ui, ctx: &egui::Context) {
     for (label, spec) in items {
         let present = metanoia_media::model_is_present(&dir, &spec);
         let is_this = active_name.as_deref() == Some(spec.name);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let status_color = if present { p.accent_teal } else { p.fg_primary };
             let tag = if present {
                 "Installed"
@@ -639,11 +661,20 @@ fn model_download_section(ui: &mut Ui, ctx: &egui::Context) {
                     let del = pill_button(ui, "Delete", false);
                     super::set_label(&del, Role::Button, &format!("Delete {label}"));
                     if del.clicked() {
-                        let _ = std::fs::remove_file(dir.join(spec.name));
+                        let main_res = std::fs::remove_file(dir.join(spec.name));
                         let _ = std::fs::remove_file(dir.join(format!("{}.part", spec.name)));
                         if let Ok(mut st) = desktop_model_dl().lock() {
-                            st.finished_msg = Some(format!("Deleted {} (freed space)", spec.name));
-                            st.error = None;
+                            match main_res {
+                                Ok(()) => {
+                                    st.finished_msg =
+                                        Some(format!("Deleted {} (freed space)", spec.name));
+                                    st.error = None;
+                                }
+                                Err(e) => {
+                                    st.error = Some(format!("Could not delete {}: {e}", spec.name));
+                                    st.finished_msg = None;
+                                }
+                            }
                         }
                     }
                 });
@@ -660,7 +691,7 @@ fn model_download_section(ui: &mut Ui, ctx: &egui::Context) {
                     );
                     super::set_label(&btn, Role::Button, &format!("Download {label}"));
                     if btn.clicked() {
-                        start_desktop_model_download(spec, ctx.clone());
+                        start_desktop_model_download(spec, dir.clone(), ctx.clone());
                     }
                 });
             }

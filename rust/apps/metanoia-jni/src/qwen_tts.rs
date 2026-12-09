@@ -151,19 +151,37 @@ pub fn register_voice(
     std::fs::create_dir_all(voices_dir)
         .map_err(|e| format!("cannot create voices directory: {e}"))?;
 
+    // Stage & validate the WAV to a temp file BEFORE overwriting any existing working voice.
     let wav_filename = format!("{name}.wav");
     let dest_wav = voices_dir.join(&wav_filename);
-    if source_wav != dest_wav {
-        std::fs::copy(source_wav, &dest_wav)
-            .map_err(|e| format!("cannot copy WAV into voices directory: {e}"))?;
-    }
+    let staged_wav = voices_dir.join(format!(".{name}.staging.wav"));
+    std::fs::copy(source_wav, &staged_wav)
+        .map_err(|e| format!("cannot stage WAV into voices directory: {e}"))?;
 
-    // Validate the WAV can actually be decoded by the TTS registry before saving.
-    let mut table = read_stored_voices(voices_dir);
+    let mut check_table = read_stored_voices(voices_dir);
     let clean_text = transcript
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
+    check_table.insert(
+        name.clone(),
+        StoredVoice {
+            audio: format!(".{name}.staging.wav"),
+            text: clean_text.clone(),
+            mode: "custom".to_owned(),
+        },
+    );
+    let check_json = serde_json::to_string_pretty(&check_table)
+        .map_err(|e| format!("cannot serialize voices.json: {e}"))?;
+    if let Err(e) = VoiceRegistry::parse(&check_json, voices_dir) {
+        let _ = std::fs::remove_file(&staged_wav);
+        return Err(format!("invalid WAV clip: {e}"));
+    }
+
+    std::fs::rename(&staged_wav, &dest_wav)
+        .map_err(|e| format!("cannot install WAV into voices directory: {e}"))?;
+
+    let mut table = read_stored_voices(voices_dir);
     table.insert(
         name.clone(),
         StoredVoice {
@@ -172,37 +190,38 @@ pub fn register_voice(
             mode: "custom".to_owned(),
         },
     );
-
     let json = serde_json::to_string_pretty(&table)
         .map_err(|e| format!("cannot serialize voices.json: {e}"))?;
-    if let Err(e) = VoiceRegistry::parse(&json, voices_dir) {
-        let _ = std::fs::remove_file(&dest_wav);
-        return Err(format!("invalid WAV clip: {e}"));
-    }
 
-    // Remove any stale `.prep` cache so the updated clip prepares cleanly on first use.
+    // Remove any stale `.prep` cache and cached verse PCMs for this voice so re-recorded
+    // clips never replay stale audio.
     let prep = metanoia_qwen::prep::path_for(&dest_wav);
     if prep.is_file() {
         let _ = std::fs::remove_file(prep);
     }
+    let _ = std::fs::remove_dir_all(voice_pcm_cache_dir(voices_dir, &name));
 
     let voices_json = voices_dir.join("voices.json");
     std::fs::write(&voices_json, json).map_err(|e| format!("cannot write voices.json: {e}"))?;
     Ok(name)
 }
 
-/// Removes a custom voice from `voices_dir/voices.json` and deletes its `.wav` and `.prep`.
+/// Removes a custom voice from `voices_dir/voices.json` and deletes its `.wav`, `.prep`,
+/// `.png` avatar, and cached verse PCMs.
 pub fn delete_voice(voices_dir: &Path, raw_name: &str) -> Result<(), String> {
-    let name = raw_name.trim().to_ascii_lowercase();
-    if name.is_empty() || name == "default" {
+    let name = sanitize_voice_name(raw_name)?;
+    if name == "default" {
         return Err("cannot delete the default voice".into());
     }
     let mut table = read_stored_voices(voices_dir);
     if let Some(entry) = table.remove(&name) {
         let wav_path = voices_dir.join(&entry.audio);
         let prep_path = metanoia_qwen::prep::path_for(&wav_path);
+        let avatar_path = voices_dir.join(format!("{name}.png"));
         let _ = std::fs::remove_file(&wav_path);
         let _ = std::fs::remove_file(&prep_path);
+        let _ = std::fs::remove_file(&avatar_path);
+        let _ = std::fs::remove_dir_all(voice_pcm_cache_dir(voices_dir, &name));
         let json = serde_json::to_string_pretty(&table)
             .map_err(|e| format!("cannot serialize voices.json: {e}"))?;
         std::fs::write(voices_dir.join("voices.json"), json)
@@ -345,8 +364,13 @@ fn verse_cache_key(voice: &str, text: &str) -> String {
     format!("{h1:016x}{h2:016x}.pcm")
 }
 
-fn verse_cache_dir(voices_dir: &Path) -> PathBuf {
-    voices_dir.parent().unwrap_or(voices_dir).join("tts_cache")
+fn voice_pcm_cache_dir(voices_dir: &Path, voice: &str) -> PathBuf {
+    let safe = sanitize_voice_name(voice).unwrap_or_else(|_| "unknown".to_owned());
+    voices_dir
+        .parent()
+        .unwrap_or(voices_dir)
+        .join("tts_cache")
+        .join(safe)
 }
 
 fn read_cached_pcm(path: &Path) -> Option<(u32, Vec<i16>)> {
@@ -469,7 +493,7 @@ impl QwenSynth {
         crate::lan_diag::start_once(crate::lan_diag::DEFAULT_DIAG_PORT);
         metanoia_media::start_lan_cache_server(models_dir.clone());
         if let Ok(mut cfg) = self.config.lock() {
-            let dir_changed = cfg.models_dir != models_dir;
+            let dir_changed = cfg.models_dir != models_dir || cfg.voices_dir != voices_dir;
             cfg.enabled = enabled;
             cfg.models_dir = models_dir;
             cfg.voices_dir = voices_dir;
@@ -564,15 +588,17 @@ impl QwenSynth {
                 }))
                 .unwrap_or_else(|_| Err("synthesis worker panicked".into()));
                 if let Err(msg) = res {
-                    if let Ok(mut err) = last_error.lock() {
-                        *err = Some(msg.clone());
+                    if generation.load(Ordering::SeqCst) == gen {
+                        if let Ok(mut err) = last_error.lock() {
+                            *err = Some(msg.clone());
+                        }
+                        set_progress(&progress, |p| {
+                            p.active = false;
+                            p.stage = "Error".into();
+                            p.detail = msg.clone();
+                            p.error = Some(msg);
+                        });
                     }
-                    set_progress(&progress, |p| {
-                        p.active = false;
-                        p.stage = "Error".into();
-                        p.detail = msg.clone();
-                        p.error = Some(msg);
-                    });
                 } else if generation.load(Ordering::SeqCst) == gen {
                     set_progress(&progress, |p| {
                         p.active = false;
@@ -699,12 +725,25 @@ fn run_synthesis(
         return Ok(());
     };
 
-    let known = loaded.engine.voice_names();
+    let known: Vec<String> = loaded
+        .engine
+        .voice_names()
+        .into_iter()
+        .filter(|v| v != "default")
+        .collect();
     let requested = voice.trim().to_ascii_lowercase();
-    let chosen_voice = if known.iter().any(|v| v == &requested) {
+    let chosen_voice = if !requested.is_empty()
+        && requested != "default"
+        && known.iter().any(|v| v == &requested)
+    {
         requested
+    } else if let Some(first) = known.first() {
+        first.clone()
     } else {
-        "default".to_owned()
+        return Err(
+            "No cloned voices installed yet. Open Voice Studio to clone a voice or install a Voice Pack."
+                .to_owned(),
+        );
     };
 
     let mut opened_rate: Option<u32> = None;
@@ -732,8 +771,8 @@ fn run_synthesis(
 
         // Fast path: if this exact (voice, verse) was already synthesized, stream straight
         // from the on-device PCM cache in <10 ms with 0% CPU.
-        let cache_file =
-            verse_cache_dir(&cfg.voices_dir).join(verse_cache_key(&chosen_voice, &spoken_text));
+        let cache_file = voice_pcm_cache_dir(&cfg.voices_dir, &chosen_voice)
+            .join(verse_cache_key(&chosen_voice, &spoken_text));
         if let Some((sr, cached)) = read_cached_pcm(&cache_file) {
             let secs = cached.len() as f32 / sr.max(1) as f32;
             set_progress(progress, |p| {
@@ -788,6 +827,7 @@ fn run_synthesis(
         let mut verse_sr: u32 = 24_000;
         let mut chunk_count: usize = 0;
         let mut total_samples_rendered: usize = 0;
+        let mut first_chunk_ms: Option<u64> = None;
 
         for (seg_idx, seg_text) in segments.iter().enumerate() {
             if generation.load(Ordering::SeqCst) != gen {
@@ -819,6 +859,9 @@ fn run_synthesis(
                     opened_rate = Some(chunk.sample_rate);
                 }
                 chunk_count += 1;
+                if first_chunk_ms.is_none() {
+                    first_chunk_ms = Some(verse_started.elapsed().as_millis() as u64);
+                }
                 total_samples_rendered += chunk.samples.len();
                 let audio_secs = total_samples_rendered as f32 / verse_sr.max(1) as f32;
                 let elapsed_secs = verse_started.elapsed().as_secs_f32();
@@ -884,6 +927,12 @@ fn run_synthesis(
             } else {
                 0.0
             };
+            let ttfa_ms = first_chunk_ms.unwrap_or(0);
+            let steady_rtf = if audio_secs > 0.05 {
+                (elapsed_secs - (ttfa_ms as f32 / 1000.0)).max(0.0) / audio_secs
+            } else {
+                0.0
+            };
             crate::lan_diag::record_segment(crate::lan_diag::SegmentTelemetry {
                 ts_ms: std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -892,6 +941,8 @@ fn run_synthesis(
                 verse: verse.number,
                 audio_secs,
                 elapsed_secs,
+                first_chunk_ms: ttfa_ms,
+                steady_rtf,
                 rtf,
                 chunks: chunk_count,
                 cached: false,

@@ -27,6 +27,8 @@ pub struct SegmentTelemetry {
     pub verse: u16,
     pub audio_secs: f32,
     pub elapsed_secs: f32,
+    pub first_chunk_ms: u64,
+    pub steady_rtf: f32,
     pub rtf: f32,
     pub chunks: usize,
     pub cached: bool,
@@ -115,8 +117,15 @@ pub fn record_segment(seg: SegmentTelemetry) {
             st.segments.pop_front();
         }
         let summary = format!(
-            "v{} ({}) {:.1}s audio in {:.1}s ({:.2}x RTF, cached={})",
-            seg.verse, seg.voice, seg.audio_secs, seg.elapsed_secs, seg.rtf, seg.cached
+            "v{} ({}) {:.2}s audio in {:.2}s (TTFA {}ms, steady {:.2}x, total {:.2}x RTF, cached={})",
+            seg.verse,
+            seg.voice,
+            seg.audio_secs,
+            seg.elapsed_secs,
+            seg.first_chunk_ms,
+            seg.steady_rtf,
+            seg.rtf,
+            seg.cached
         );
         st.segments.push_back(seg);
         if st.events.len() >= MAX_EVENTS {
@@ -215,13 +224,16 @@ pub fn start_once(port: u16) {
                 return;
             };
             for stream in listener.incoming().flatten() {
-                handle_client(stream);
+                let _ = std::thread::Builder::new()
+                    .name("metanoia-diag-conn".into())
+                    .spawn(move || handle_client(stream));
             }
         });
 }
 
 fn handle_client(mut stream: std::net::TcpStream) {
     let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+    let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(5)));
     let mut buf = [0u8; 1024];
     let n = stream.read(&mut buf).unwrap_or(0);
     if n == 0 {
@@ -262,6 +274,8 @@ mod tests {
             verse: 1,
             audio_secs: 4.5,
             elapsed_secs: 5.0,
+            first_chunk_ms: 850,
+            steady_rtf: 0.92,
             rtf: 1.11,
             chunks: 5,
             cached: false,

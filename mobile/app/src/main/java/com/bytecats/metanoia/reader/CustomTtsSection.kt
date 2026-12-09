@@ -6,8 +6,10 @@ import android.graphics.BitmapFactory
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,9 +26,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.FileOpen
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Mic
@@ -35,9 +40,13 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -60,7 +69,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -75,6 +86,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 internal fun CustomTtsControls(
     core: CoreViewModel,
@@ -83,6 +95,7 @@ internal fun CustomTtsControls(
     set: (Array<Pair<String, Any?>>) -> Unit,
 ) {
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val modelsDir = remember(s.customModelDir) { resolveModelsDir(context, s.customModelDir) }
     val voicesDir = remember { File(context.filesDir, "voices").apply { mkdirs() } }
@@ -93,6 +106,33 @@ internal fun CustomTtsControls(
     var refreshTick by remember { mutableIntStateOf(0) }
     var showAddDialog by rememberSaveable { mutableStateOf(false) }
     var showEngineDetails by rememberSaveable { mutableStateOf(false) }
+    var pendingDeleteVoice by remember { mutableStateOf<String?>(null) }
+    var contextMenuVoice by remember { mutableStateOf<com.bytecats.metanoia.core.CustomVoiceEntry?>(null) }
+    var editingVoice by remember { mutableStateOf<com.bytecats.metanoia.core.CustomVoiceEntry?>(null) }
+    var avatarVoice by remember { mutableStateOf<String?>(null) }
+    var avatarStatusMsg by remember { mutableStateOf<String?>(null) }
+
+    val avatarPhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent(),
+    ) { uri ->
+        val target = avatarVoice
+        if (uri != null && target != null) {
+            scope.launch {
+                val res = runCatching {
+                    withContext(Dispatchers.IO) {
+                        VoiceAvatarStudio.savePhotoBadge(context, uri, voicesDir, target)
+                    }
+                }
+                avatarStatusMsg = if (res.isSuccess) {
+                    "Updated chibi badge for ${friendlyVoiceName(target)}"
+                } else {
+                    "Avatar error: ${res.exceptionOrNull()?.message}"
+                }
+                avatarVoice = null
+                refreshTick++
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         hw = runCatching {
@@ -130,7 +170,14 @@ internal fun CustomTtsControls(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text("Narrators", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Column {
+                Text("Narrators", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Tap to select · Hold for options",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedButton(onClick = { showAddDialog = true }) {
                     Icon(Icons.Outlined.Add, contentDescription = null)
@@ -143,65 +190,280 @@ internal fun CustomTtsControls(
             }
         }
 
-        val voiceList = status?.voices.orEmpty()
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            voiceList.forEach { v ->
-                val chosen = s.selectedVoice.equals(v.name, ignoreCase = true)
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (chosen) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable { set(arrayOf("selected_voice" to v.name)) },
+        if (lastError.isNotBlank()) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.errorContainer,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            ) {
+                Text(
+                    lastError,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(10.dp),
+                )
+            }
+        }
+
+        if (!avatarStatusMsg.isNullOrBlank()) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    Text(
+                        avatarStatusMsg.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { avatarStatusMsg = null }) { Text("Dismiss") }
+                }
+            }
+        }
+
+        val voiceList = status?.voices.orEmpty()
+        if (voiceList.isEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("No cloned narrators yet", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Clone a voice from YouTube, your mic, or a WAV clip in Voice Studio.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Button(onClick = onOpenStudio) { Text("Open Voice Studio") }
+                }
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                voiceList.forEach { v ->
+                    val chosen = s.selectedVoice.equals(v.name, ignoreCase = true)
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (chosen) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .combinedClickable(
+                                onClick = { set(arrayOf("selected_voice" to v.name)) },
+                                onLongClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    contextMenuVoice = v
+                                },
+                            ),
                     ) {
-                        VoiceAvatar(v.name)
-                        Column(Modifier.padding(start = 12.dp).weight(1f)) {
-                            Text(
-                                friendlyVoiceName(v.name),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (chosen) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                            )
-                            val meta = buildList {
-                                add(if (v.clone) "Cloned voice" else "Built-in Qwen3")
-                                if (v.clone && v.hasTranscript) add("High-Fidelity ICL")
-                                if (v.clone && v.prepCached) add("Warm")
-                            }.joinToString(" · ")
-                            Text(
-                                meta,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (chosen) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        IconButton(onClick = {
-                            set(arrayOf("use_native_tts" to false, "selected_voice" to v.name))
-                            core.dispatch(com.bytecats.metanoia.core.CoreAction.ttsTestVoice())
-                        }) {
-                            Icon(Icons.Outlined.PlayArrow, contentDescription = "Audition voice")
-                        }
-                        if (v.clone) {
-                            IconButton(onClick = {
-                                scope.launch {
-                                    runCatching {
-                                        withContext(Dispatchers.IO) {
-                                            NativeCore.deleteVoice(voicesDir.absolutePath, v.name)
-                                        }
-                                    }
-                                    if (chosen) set(arrayOf("selected_voice" to "default"))
-                                    refreshTick++
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            VoiceAvatar(v.name, voicesDir = voicesDir)
+                            Column(Modifier.padding(start = 12.dp).weight(1f)) {
+                                Text(
+                                    friendlyVoiceName(v.name),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (chosen) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                )
+                                val meta = buildList {
+                                    add(if (v.clone) "Cloned voice" else "Built-in Qwen3")
+                                    if (v.clone && v.hasTranscript) add("High-Fidelity ICL")
+                                    if (v.clone && v.prepCached) add("Warm")
+                                }.joinToString(" · ")
+                                Text(
+                                    meta,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (chosen) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            IconButton(
+                                enabled = status?.ready == true,
+                                onClick = {
+                                    set(arrayOf("use_native_tts" to false, "selected_voice" to v.name))
+                                    core.dispatch(com.bytecats.metanoia.core.CoreAction.ttsTestVoice())
+                                },
+                            ) {
+                                Icon(Icons.Outlined.PlayArrow, contentDescription = "Audition voice")
+                            }
+                            if (v.clone) {
+                                IconButton(onClick = { pendingDeleteVoice = v.name }) {
+                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete voice")
                                 }
-                            }) {
-                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete voice")
                             }
                         }
                     }
                 }
             }
+        }
+
+        val menuTarget = contextMenuVoice
+        if (menuTarget != null) {
+            val hasAvatar = remember(menuTarget.name, refreshTick) {
+                hasChibiAvatar(context, voicesDir, menuTarget.name)
+            }
+            val customAvatarFile = VoiceAvatarStudio.avatarFile(voicesDir, menuTarget.name)
+            ModalBottomSheet(onDismissRequest = { contextMenuVoice = null }) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        VoiceAvatar(menuTarget.name, voicesDir = voicesDir, sizeDp = 52)
+                        Column(Modifier.padding(start = 14.dp).weight(1f)) {
+                            Text(
+                                friendlyVoiceName(menuTarget.name),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                if (hasAvatar) "Chibi avatar active · 256x256 PNG" else "No chibi avatar yet",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    HorizontalDivider()
+                    ListItem(
+                        headlineContent = { Text("Audition Narrator") },
+                        supportingContent = { Text("Speak a quick sample with this voice") },
+                        leadingContent = { Icon(Icons.Outlined.PlayArrow, contentDescription = null) },
+                        modifier = Modifier.clickable(enabled = status?.ready == true) {
+                            contextMenuVoice = null
+                            set(arrayOf("use_native_tts" to false, "selected_voice" to menuTarget.name))
+                            core.dispatch(com.bytecats.metanoia.core.CoreAction.ttsTestVoice())
+                        },
+                    )
+                    ListItem(
+                        headlineContent = { Text(if (hasAvatar) "Change Chibi Avatar (Photo)" else "Add Chibi Avatar (Photo)") },
+                        supportingContent = { Text("Pick a portrait photo to craft a 256x256 gold-rimmed badge") },
+                        leadingContent = { Icon(Icons.Outlined.Face, contentDescription = null) },
+                        modifier = Modifier.clickable {
+                            contextMenuVoice = null
+                            avatarVoice = menuTarget.name
+                            avatarPhotoPicker.launch("image/*")
+                        },
+                    )
+                    ListItem(
+                        headlineContent = { Text(if (hasAvatar) "Regenerate Gold Crest Badge" else "Generate Instant Gold Crest") },
+                        supportingContent = { Text("Instant 256x256 illuminated-manuscript badge (offline)") },
+                        leadingContent = { Icon(Icons.Outlined.AutoAwesome, contentDescription = null) },
+                        modifier = Modifier.clickable {
+                            val name = menuTarget.name
+                            contextMenuVoice = null
+                            scope.launch {
+                                runCatching {
+                                    withContext(Dispatchers.IO) {
+                                        VoiceAvatarStudio.saveCrestBadge(voicesDir, name)
+                                    }
+                                }.onSuccess {
+                                    avatarStatusMsg = "Generated gold crest avatar for ${friendlyVoiceName(name)}"
+                                    refreshTick++
+                                }.onFailure { err ->
+                                    avatarStatusMsg = "Avatar error: ${err.message}"
+                                }
+                            }
+                        },
+                    )
+                    if (customAvatarFile.isFile) {
+                        ListItem(
+                            headlineContent = { Text("Remove Custom Avatar") },
+                            supportingContent = { Text("Revert to packaged chibi or monogram") },
+                            leadingContent = { Icon(Icons.Outlined.Refresh, contentDescription = null) },
+                            modifier = Modifier.clickable {
+                                customAvatarFile.delete()
+                                contextMenuVoice = null
+                                avatarStatusMsg = "Removed custom avatar for ${friendlyVoiceName(menuTarget.name)}"
+                                refreshTick++
+                            },
+                        )
+                    }
+                    if (menuTarget.clone) {
+                        ListItem(
+                            headlineContent = { Text("Edit Voice & Transcript") },
+                            supportingContent = { Text("Edit ICL transcript or run Whisper Magic Transcribe") },
+                            leadingContent = { Icon(Icons.Outlined.Edit, contentDescription = null) },
+                            modifier = Modifier.clickable {
+                                contextMenuVoice = null
+                                editingVoice = menuTarget
+                            },
+                        )
+                        ListItem(
+                            headlineContent = { Text("Delete Voice", color = MaterialTheme.colorScheme.error) },
+                            supportingContent = { Text("Remove cloned WAV, cache, and avatar") },
+                            leadingContent = {
+                                Icon(
+                                    Icons.Outlined.DeleteOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                            },
+                            modifier = Modifier.clickable {
+                                contextMenuVoice = null
+                                pendingDeleteVoice = menuTarget.name
+                            },
+                        )
+                    }
+                    Spacer(Modifier.height(18.dp))
+                }
+            }
+        }
+
+        val editTarget = editingVoice
+        if (editTarget != null) {
+            EditVoiceTranscriptDialog(
+                voiceName = editTarget.name,
+                voicesDir = voicesDir,
+                modelsDir = modelsDir,
+                onDismiss = { editingVoice = null },
+                onSaved = {
+                    editingVoice = null
+                    avatarStatusMsg = "Updated transcript & cleared cache for ${friendlyVoiceName(editTarget.name)}"
+                    refreshTick++
+                },
+            )
+        }
+
+        val toDelete = pendingDeleteVoice
+        if (toDelete != null) {
+            AlertDialog(
+                onDismissRequest = { pendingDeleteVoice = null },
+                title = { Text("Delete ${friendlyVoiceName(toDelete)}?") },
+                text = { Text("This removes the cloned WAV, cached prep, and avatar from this device.") },
+                confirmButton = {
+                    Button(onClick = {
+                        pendingDeleteVoice = null
+                        val wasChosen = s.selectedVoice.equals(toDelete, ignoreCase = true)
+                        val fallback = voiceList.firstOrNull { !it.name.equals(toDelete, ignoreCase = true) }?.name
+                        scope.launch {
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    NativeCore.deleteVoice(voicesDir.absolutePath, toDelete)
+                                }
+                            }
+                            if (wasChosen) {
+                                if (fallback != null) {
+                                    set(arrayOf("selected_voice" to fallback))
+                                } else {
+                                    set(arrayOf("use_native_tts" to true))
+                                }
+                            }
+                            refreshTick++
+                        }
+                    }) { Text("Delete") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingDeleteVoice = null }) { Text("Cancel") }
+                },
+            )
         }
 
         // 2. Compact collapsible Engine & Hardware drawer below Narrators
@@ -286,13 +548,125 @@ private fun friendlyVoiceName(raw: String): String = when (raw.lowercase()) {
     else -> raw.replace('_', ' ').replaceFirstChar { it.uppercase() }
 }
 
+private fun hasChibiAvatar(context: android.content.Context, voicesDir: File, name: String): Boolean {
+    if (VoiceAvatarStudio.avatarFile(voicesDir, name).isFile) return true
+    val key = "voice_${name.lowercase().replace(Regex("[^a-z0-9_]"), "")}"
+    return context.resources.getIdentifier(key, "drawable", context.packageName) != 0
+}
+
+@Composable
+private fun EditVoiceTranscriptDialog(
+    voiceName: String,
+    voicesDir: File,
+    modelsDir: File,
+    onDismiss: () -> Unit,
+    onSaved: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val wavFile = remember(voiceName, voicesDir) { File(voicesDir, "$voiceName.wav") }
+    val txtFile = remember(voiceName, voicesDir) { File(voicesDir, "$voiceName.txt") }
+    var transcript by remember(voiceName) {
+        mutableStateOf(runCatching { if (txtFile.isFile) txtFile.readText().trim() else "" }.getOrDefault(""))
+    }
+    var busy by remember { mutableStateOf(false) }
+    var statusText by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("Edit ${friendlyVoiceName(voiceName)}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "Accurate transcripts dramatically improve Qwen3 ICL voice fidelity.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = transcript,
+                    onValueChange = { transcript = it },
+                    label = { Text("Reference transcript") },
+                    minLines = 3,
+                    maxLines = 6,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedButton(
+                    enabled = !busy && wavFile.isFile,
+                    onClick = {
+                        busy = true
+                        statusText = "Running Whisper Magic Transcribe..."
+                        scope.launch {
+                            val res = runCatching {
+                                withContext(Dispatchers.IO) {
+                                    NativeCore.transcribeClip(
+                                        modelsDir = modelsDir.absolutePath,
+                                        wavPath = wavFile.absolutePath,
+                                        startSec = 0.0,
+                                        endSec = 30.0,
+                                    )
+                                }
+                            }
+                            busy = false
+                            res.onSuccess { heard ->
+                                if (heard.isNotBlank()) {
+                                    transcript = heard.trim()
+                                    statusText = "Whisper filled transcript (${heard.split(' ').size} words)."
+                                } else {
+                                    statusText = "Whisper heard silence or model not downloaded."
+                                }
+                            }.onFailure { err ->
+                                statusText = "Whisper error: ${err.message}"
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Outlined.AutoAwesome, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Magic Transcribe (Whisper)")
+                }
+                statusText?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !busy && wavFile.isFile,
+                onClick = {
+                    busy = true
+                    scope.launch {
+                        val res = runCatching {
+                            withContext(Dispatchers.IO) {
+                                NativeCore.registerVoice(
+                                    voicesDir = voicesDir.absolutePath,
+                                    name = voiceName,
+                                    wavPath = wavFile.absolutePath,
+                                    transcript = transcript.trim(),
+                                )
+                            }
+                        }
+                        busy = false
+                        res.onSuccess { onSaved() }.onFailure { err ->
+                            statusText = "Save error: ${err.message}"
+                        }
+                    }
+                },
+            ) { Text("Save") }
+        },
+        dismissButton = {
+            TextButton(enabled = !busy, onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
 @Composable
 internal fun VoiceAvatar(name: String, voicesDir: File? = null, sizeDp: Int = 44) {
     val ctx = LocalContext.current
-    val customBitmap = remember(name, voicesDir) {
-        val dir = voicesDir ?: File(ctx.filesDir, "voices")
-        val f = VoiceAvatarStudio.avatarFile(dir, name)
-        if (f.isFile) runCatching { BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() }.getOrNull() else null
+    val dir = voicesDir ?: File(ctx.filesDir, "voices")
+    val f = VoiceAvatarStudio.avatarFile(dir, name)
+    val mtime = if (f.isFile) f.lastModified() else 0L
+    val customBitmap = remember(name, dir.absolutePath, mtime) {
+        if (mtime > 0L) runCatching { BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() }.getOrNull() else null
     }
     val key = "voice_${name.lowercase().replace(Regex("[^a-z0-9_]"), "")}"
     val resId = remember(key) {

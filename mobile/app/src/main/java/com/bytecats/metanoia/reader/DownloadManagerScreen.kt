@@ -5,6 +5,9 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -439,7 +442,7 @@ private fun VoiceCloneStudioWizard(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 listOf(
@@ -546,7 +549,7 @@ private fun VoiceCloneStudioWizard(
         1 -> {
             val a = analysis
             if (a == null) {
-                onStepChange(0)
+                LaunchedEffect(Unit) { onStepChange(0) }
             } else {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
@@ -594,7 +597,7 @@ private fun VoiceCloneStudioWizard(
                         )
                         // Zoom + Loop + Presets studio toolbar
                         Row(
-                            Modifier.fillMaxWidth(),
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -623,7 +626,7 @@ private fun VoiceCloneStudioWizard(
                         }
                         // Precision nudge + duration chips
                         Row(
-                            Modifier.fillMaxWidth(),
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             FilterChip(
@@ -723,7 +726,10 @@ private fun VoiceCloneStudioWizard(
                         }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text("Narrator Avatar (256x256 PNG)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
                                 FilterChip(
                                     selected = false,
                                     enabled = voiceName.isNotBlank(),
@@ -915,14 +921,23 @@ private fun ProAudioTrimmer(
 
     val dur = durationSecs.coerceAtLeast(0.5f)
     val visibleDur = (dur / zoom.coerceAtLeast(1f)).coerceAtMost(dur)
-    val center = ((startSec + endSec) * 0.5f).coerceIn(visibleDur * 0.5f, (dur - visibleDur * 0.5f).coerceAtLeast(visibleDur * 0.5f))
-    val viewStart = (center - visibleDur * 0.5f).coerceIn(0f, (dur - visibleDur).coerceAtLeast(0f))
+    val bars = if (peaks.isEmpty()) List(64) { 0.25f } else peaks
+
+    var dragMode by remember { mutableStateOf(DragTarget.NONE) }
+    var lockedViewStart by remember { mutableStateOf<Float?>(null) }
+    val computedCenter = ((startSec + endSec) * 0.5f).coerceIn(
+        visibleDur * 0.5f,
+        (dur - visibleDur * 0.5f).coerceAtLeast(visibleDur * 0.5f),
+    )
+    val computedViewStart = (computedCenter - visibleDur * 0.5f).coerceIn(0f, (dur - visibleDur).coerceAtLeast(0f))
+    val viewStart = lockedViewStart ?: computedViewStart
     val viewEnd = (viewStart + visibleDur).coerceAtMost(dur)
 
-    val bars = if (peaks.isEmpty()) List(64) { 0.25f } else peaks
-    var dragMode by remember { mutableStateOf(DragTarget.NONE) }
-    var curStart by remember(startSec) { mutableStateOf(startSec) }
-    var curEnd by remember(endSec) { mutableStateOf(endSec) }
+    val latestStart = rememberUpdatedState(startSec)
+    val latestEnd = rememberUpdatedState(endSec)
+    val latestViewStart = rememberUpdatedState(viewStart)
+    val latestVisibleDur = rememberUpdatedState(visibleDur)
+    val latestOnChange = rememberUpdatedState(onChangeRange)
 
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         // Time ruler
@@ -935,7 +950,7 @@ private fun ProAudioTrimmer(
                 Text(
                     formatTimecode(t),
                     fontFamily = FontFamily.Monospace,
-                    fontSize = 10.sp,
+                    fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -949,53 +964,66 @@ private fun ProAudioTrimmer(
                 Modifier
                     .fillMaxWidth()
                     .height(112.dp)
-                    .pointerInput(viewStart, visibleDur, dur) {
+                    .pointerInput(dur) {
                         detectTapGestures { offset ->
                             val w = size.width.coerceAtLeast(1).toFloat()
-                            val tapped = viewStart + (offset.x / w).coerceIn(0f, 1f) * visibleDur
-                            val span = (curEnd - curStart).coerceIn(2f, dur)
+                            val vs = latestViewStart.value
+                            val vd = latestVisibleDur.value
+                            val tapped = vs + (offset.x / w).coerceIn(0f, 1f) * vd
+                            val span = (latestEnd.value - latestStart.value).coerceIn(1f, dur)
                             val ns = (tapped - span * 0.5f).coerceIn(0f, (dur - span).coerceAtLeast(0f))
-                            curStart = ns
-                            curEnd = (ns + span).coerceAtMost(dur)
-                            onChangeRange(curStart, curEnd)
+                            latestOnChange.value(ns, (ns + span).coerceAtMost(dur))
                         }
                     }
-                    .pointerInput(viewStart, visibleDur, dur) {
+                    .pointerInput(dur) {
                         detectHorizontalDragGestures(
                             onDragStart = { offset ->
                                 val w = size.width.coerceAtLeast(1).toFloat()
-                                val x0 = ((curStart - viewStart) / visibleDur) * w
-                                val x1 = ((curEnd - viewStart) / visibleDur) * w
+                                val vs = latestViewStart.value
+                                val vd = latestVisibleDur.value
+                                lockedViewStart = vs
+                                val x0 = ((latestStart.value - vs) / vd) * w
+                                val x1 = ((latestEnd.value - vs) / vd) * w
                                 val hitPx = 44.dp.toPx()
+                                val dLeft = kotlin.math.abs(offset.x - x0)
+                                val dRight = kotlin.math.abs(offset.x - x1)
                                 dragMode = when {
-                                    kotlin.math.abs(offset.x - x0) <= hitPx -> DragTarget.LEFT_HANDLE
-                                    kotlin.math.abs(offset.x - x1) <= hitPx -> DragTarget.RIGHT_HANDLE
-                                    offset.x in x0..x1 -> DragTarget.WINDOW
+                                    dLeft <= hitPx && dRight <= hitPx ->
+                                        if (dLeft <= dRight) DragTarget.LEFT_HANDLE else DragTarget.RIGHT_HANDLE
+                                    dLeft <= hitPx -> DragTarget.LEFT_HANDLE
+                                    dRight <= hitPx -> DragTarget.RIGHT_HANDLE
                                     else -> DragTarget.WINDOW
                                 }
                             },
-                            onDragEnd = { dragMode = DragTarget.NONE },
-                            onDragCancel = { dragMode = DragTarget.NONE },
+                            onDragEnd = {
+                                dragMode = DragTarget.NONE
+                                lockedViewStart = null
+                            },
+                            onDragCancel = {
+                                dragMode = DragTarget.NONE
+                                lockedViewStart = null
+                            },
                         ) { change, dragAmount ->
                             change.consume()
                             val w = size.width.coerceAtLeast(1).toFloat()
-                            val dt = (dragAmount / w) * visibleDur
+                            val dt = (dragAmount / w) * latestVisibleDur.value
+                            var ns = latestStart.value
+                            var ne = latestEnd.value
                             when (dragMode) {
                                 DragTarget.LEFT_HANDLE -> {
-                                    curStart = (curStart + dt).coerceIn(0f, (curEnd - 1f).coerceAtLeast(0f))
+                                    ns = (ns + dt).coerceIn(0f, (ne - 1f).coerceAtLeast(0f))
                                 }
                                 DragTarget.RIGHT_HANDLE -> {
-                                    curEnd = (curEnd + dt).coerceIn((curStart + 1f).coerceAtMost(dur), dur)
+                                    ne = (ne + dt).coerceIn((ns + 1f).coerceAtMost(dur), dur)
                                 }
                                 DragTarget.WINDOW -> {
-                                    val span = (curEnd - curStart).coerceIn(1f, dur)
-                                    val ns = (curStart + dt).coerceIn(0f, (dur - span).coerceAtLeast(0f))
-                                    curStart = ns
-                                    curEnd = (ns + span).coerceAtMost(dur)
+                                    val span = (ne - ns).coerceIn(1f, dur)
+                                    ns = (ns + dt).coerceIn(0f, (dur - span).coerceAtLeast(0f))
+                                    ne = (ns + span).coerceAtMost(dur)
                                 }
                                 DragTarget.NONE -> Unit
                             }
-                            onChangeRange(curStart, curEnd)
+                            latestOnChange.value(ns, ne)
                         }
                     },
             ) {

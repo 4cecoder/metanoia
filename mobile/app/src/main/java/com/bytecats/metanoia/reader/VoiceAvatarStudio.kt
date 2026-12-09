@@ -30,35 +30,48 @@ object VoiceAvatarStudio {
 
     /**
      * Renders a crisp 256x256 circular gold-rimmed PNG badge from a user-selected photo URI.
+     * Uses two-pass `inSampleSize` decoding so 12MP-50MP photos never OOM.
      */
     fun savePhotoBadge(context: Context, uri: Uri, voicesDir: File, voiceName: String): File {
-        val raw = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
-            ?: error("Could not decode image")
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        val minDim = minOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+        var sample = 1
+        while (minDim / (sample * 2) >= AVATAR_PX * 2) {
+            sample *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val raw = context.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, decodeOpts)
+        } ?: error("Could not decode image")
         val out = Bitmap.createBitmap(AVATAR_PX, AVATAR_PX, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(out)
-        canvas.drawColor(INK_BG)
+        try {
+            val canvas = Canvas(out)
+            canvas.drawColor(INK_BG)
 
-        val cx = AVATAR_PX / 2f
-        val cy = AVATAR_PX / 2f
-        val r = AVATAR_PX * 0.44f
+            val cx = AVATAR_PX / 2f
+            val cy = AVATAR_PX / 2f
+            val r = AVATAR_PX * 0.44f
 
-        // Center-crop source photo into circular mask
-        val side = minOf(raw.width, raw.height)
-        val sx = (raw.width - side) / 2
-        val sy = (raw.height - side) / 2
-        val srcRect = Rect(sx, sy, sx + side, sy + side)
-        val dstRect = Rect((cx - r).toInt(), (cy - r).toInt(), (cx + r).toInt(), (cy + r).toInt())
+            val side = minOf(raw.width, raw.height)
+            val sx = (raw.width - side) / 2
+            val sy = (raw.height - side) / 2
+            val srcRect = Rect(sx, sy, sx + side, sy + side)
+            val dstRect = Rect((cx - r).toInt(), (cy - r).toInt(), (cx + r).toInt(), (cy + r).toInt())
 
-        canvas.save()
-        val clip = Path().apply { addCircle(cx, cy, r, Path.Direction.CW) }
-        canvas.clipPath(clip)
-        val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        canvas.drawBitmap(raw, srcRect, dstRect, imgPaint)
-        canvas.restore()
-        raw.recycle()
+            canvas.save()
+            val clip = Path().apply { addCircle(cx, cy, r, Path.Direction.CW) }
+            canvas.clipPath(clip)
+            val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(raw, srcRect, dstRect, imgPaint)
+            canvas.restore()
 
-        drawGoldRim(canvas, cx, cy, r)
-        return writePng(out, avatarFile(voicesDir, voiceName))
+            drawGoldRim(canvas, cx, cy, r)
+            return writePng(out, avatarFile(voicesDir, voiceName))
+        } finally {
+            if (!raw.isRecycled) raw.recycle()
+            if (!out.isRecycled) out.recycle()
+        }
     }
 
     /**

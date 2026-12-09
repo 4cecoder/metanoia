@@ -181,7 +181,9 @@ fn footer_bar(
                 if next.clicked() {
                     capture.stop_playback();
                     if step == Step::Save {
-                        let _ = capture.save_clone(voices, audio_sink);
+                        if let Err(err) = capture.save_clone(voices, audio_sink) {
+                            capture.feedback = Some((err, true));
+                        }
                     } else {
                         let _ = capture.wizard.advance(&gate);
                     }
