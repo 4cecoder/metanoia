@@ -11,6 +11,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 jni = "0.21"
 metanoia-runtime = { workspace = true }
+metanoia-asr = { workspace = true }
 metanoia-assets = { workspace = true }
 metanoia-db = { workspace = true }
 metanoia-media = { workspace = true, features = ["net"] }

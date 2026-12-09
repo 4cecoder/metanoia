@@ -617,6 +617,26 @@ pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeTrimAndR
     })
 }
 
+/// Magic Transcribe: runs pure-Rust Whisper Tiny on `[start_sec, end_sec]` of `wav_path`.
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeTranscribeClip(
+    mut env: JNIEnv,
+    _class: JClass,
+    models_dir: JString,
+    wav_path: JString,
+    start_sec: f64,
+    end_sec: f64,
+) -> jstring {
+    guarded(&mut env, std::ptr::null_mut(), |env| {
+        let models = PathBuf::from(read_string(env, &models_dir)?);
+        let wav = PathBuf::from(read_string(env, &wav_path)?);
+        let text =
+            crate::downloads::transcribe_clip(&models, &wav, start_sec as f32, end_sec as f32)
+                .map_err(JniError::Runtime)?;
+        new_jstring(env, &text)
+    })
+}
+
 /// Cancels an active download job by `job_id`.
 #[no_mangle]
 pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeCancelDownload(

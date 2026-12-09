@@ -3219,6 +3219,7 @@ name = "metanoia-jni"
 version = "2026.12.9"
 dependencies = [
  "jni 0.21.1",
+ "metanoia-asr",
  "metanoia-assets",
  "metanoia-db",
  "metanoia-media",

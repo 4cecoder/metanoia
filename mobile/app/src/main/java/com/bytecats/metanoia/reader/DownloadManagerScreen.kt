@@ -156,6 +156,7 @@ fun DownloadManagerPage(
     when (page) {
         0 -> VoiceCloneStudioWizard(
             core = core,
+            modelsDir = modelsDir,
             voicesDir = voicesDir,
             mediaCacheDir = mediaCacheDir,
             step = studioStep,
@@ -191,6 +192,7 @@ fun DownloadManagerPage(
 @Composable
 private fun VoiceCloneStudioWizard(
     core: CoreViewModel,
+    modelsDir: File,
     voicesDir: File,
     mediaCacheDir: File,
     step: Int,
@@ -230,6 +232,7 @@ private fun VoiceCloneStudioWizard(
     }
     var voiceName by rememberSaveable { mutableStateOf("") }
     var transcript by rememberSaveable { mutableStateOf("") }
+    var transcribing by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var savedBanner by remember { mutableStateOf<String?>(null) }
     var previewJob by remember { mutableStateOf<Job?>(null) }
@@ -692,12 +695,53 @@ private fun VoiceCloneStudioWizard(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    Button(
+                        enabled = !transcribing && a != null,
+                        onClick = {
+                            val src = a ?: return@Button
+                            transcribing = true
+                            error = null
+                            scope.launch {
+                                runCatching {
+                                    withContext(Dispatchers.IO) {
+                                        NativeCore.transcribeClip(
+                                            modelsDir = modelsDir.absolutePath,
+                                            wavPath = src.wavPath,
+                                            startSec = rangeStart.toDouble(),
+                                            endSec = rangeEnd.toDouble(),
+                                        )
+                                    }
+                                }.onSuccess { text ->
+                                    transcribing = false
+                                    if (text.isNotBlank()) {
+                                        transcript = text
+                                    } else {
+                                        error = "Whisper heard no speech in that span. Try sliding the clip."
+                                    }
+                                }.onFailure { err ->
+                                    transcribing = false
+                                    error = err.message ?: "Magic Transcribe failed"
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        if (transcribing) {
+                            CircularProgressIndicator(Modifier.height(18.dp).width(18.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Magic Transcribing (Whisper)...")
+                        } else {
+                            Icon(Icons.Outlined.GraphicEq, null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Magic Transcribe (Auto-Fill with Whisper)")
+                        }
+                    }
                     OutlinedTextField(
                         value = transcript,
                         onValueChange = { transcript = it },
-                        label = { Text("Transcript (optional, enables high-fidelity ICL)") },
-                        placeholder = { Text("Exact words spoken in the selected span") },
-                        maxLines = 3,
+                        label = { Text("Transcript (enables high-fidelity ICL cloning)") },
+                        placeholder = { Text("Tap Magic Transcribe above or type the spoken words") },
+                        maxLines = 4,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }

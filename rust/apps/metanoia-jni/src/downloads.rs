@@ -10,12 +10,31 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
+use metanoia_asr::{resample_24k_to_16k, AsrEngine, TranscribeOptions, WhisperAsr};
 use metanoia_media::{
-    model_download::sha256_file, read_clip_samples, suggest_clip, trim_and_write_wav,
-    waveform_peaks, GrabRequest, HttpClient, MediaService, ReqwestHttpClient, QWEN3_CODEC_Q4_K_M,
-    QWEN3_CODEC_Q8_0, QWEN3_TALKER_Q4_K_M, QWEN3_TALKER_Q8_0, TARGET_SAMPLE_RATE,
+    ensure_model_file, model_download::sha256_file, read_clip_samples, suggest_clip,
+    trim_and_write_wav, trim_samples, waveform_peaks, ClipRange, GrabRequest, HttpClient,
+    MediaService, ModelFile, ReqwestHttpClient, QWEN3_CODEC_Q4_K_M, QWEN3_CODEC_Q8_0,
+    QWEN3_TALKER_Q4_K_M, QWEN3_TALKER_Q8_0, TARGET_SAMPLE_RATE,
 };
 use serde::Serialize;
+
+const WHISPER_MODEL: ModelFile = ModelFile {
+    name: "model-tiny-q80.gguf",
+    url: "https://huggingface.co/lmz/candle-whisper/resolve/02d8350e5402f18725eadb6101b4963d181b0b5e/model-tiny-q80.gguf",
+    sha256: "edcc907db61aef092f1244dc1e53c55056b472be343e9bbb4dc12ebd4740392f",
+    size: 41_841_632,
+};
+
+const WHISPER_TOKENIZER: ModelFile = ModelFile {
+    name: "tokenizer-tiny.json",
+    url: "https://huggingface.co/lmz/candle-whisper/resolve/02d8350e5402f18725eadb6101b4963d181b0b5e/tokenizer-tiny.json",
+    sha256: "dfc530298b6fbed1a97c6472c575b026453706e2a204c7f7038f2c9d208b0759",
+    size: 2_480_452,
+};
+
+static WHISPER_ENGINE: LazyLock<Mutex<Option<(PathBuf, WhisperAsr)>>> =
+    LazyLock::new(|| Mutex::new(None));
 
 const CHUNK_BYTES: u64 = 4 * 1024 * 1024;
 const RETRIES: usize = 3;
@@ -361,6 +380,60 @@ pub fn trim_and_register_voice(
     let res = crate::qwen_tts::register_voice(voices_dir, name, &staged, transcript);
     let _ = fs::remove_file(&staged);
     res
+}
+
+/// Magic Transcribe: ensures Whisper Tiny (42 MB, checking Steam-style LAN cache first) is
+/// downloaded into `models_dir`, trims `wav_path` to `[start_sec, end_sec]`, resamples to
+/// 16 kHz, and returns the transcribed speech text for high-fidelity ICL voice cloning.
+pub fn transcribe_clip(
+    models_dir: &Path,
+    wav_path: &Path,
+    start_sec: f32,
+    end_sec: f32,
+) -> Result<String, String> {
+    let clip = read_clip_samples(wav_path).map_err(|e| format!("cannot read wav: {e}"))?;
+    let trimmed = trim_samples(
+        &clip.samples,
+        TARGET_SAMPLE_RATE,
+        ClipRange {
+            start_sec: Some(f64::from(start_sec.max(0.0))),
+            end_sec: Some(f64::from(end_sec.max(start_sec + 0.5))),
+        },
+    );
+    if trimmed.is_empty() {
+        return Err("selected audio window is empty".into());
+    }
+    let audio_16k = resample_24k_to_16k(&trimmed);
+
+    let mut guard = WHISPER_ENGINE
+        .lock()
+        .map_err(|_| "whisper lock poisoned".to_owned())?;
+    let needs_load = guard
+        .as_ref()
+        .is_none_or(|(loaded_dir, _)| loaded_dir != models_dir);
+    if needs_load {
+        let http = ReqwestHttpClient::new(60).map_err(|e| format!("network error: {e}"))?;
+        let model_path = ensure_model_file(&http, models_dir, &WHISPER_MODEL, &mut |_, _| {})
+            .map_err(|e| format!("Whisper model download failed: {e}"))?;
+        let tok_path = ensure_model_file(&http, models_dir, &WHISPER_TOKENIZER, &mut |_, _| {})
+            .map_err(|e| format!("Whisper tokenizer download failed: {e}"))?;
+        let asr = WhisperAsr::from_gguf_with_tokenizer_cpu(&model_path, &tok_path)
+            .map_err(|e| format!("Whisper load failed: {e}"))?;
+        *guard = Some((models_dir.to_path_buf(), asr));
+    }
+    let Some((_, asr)) = guard.as_ref() else {
+        return Err("Whisper engine unavailable".into());
+    };
+    let opts = TranscribeOptions {
+        use_vad: false,
+        word_timestamps: false,
+        language: Some("en".to_owned()),
+        ..TranscribeOptions::default()
+    };
+    let transcript = asr
+        .transcribe(&audio_16k, &opts)
+        .map_err(|e| format!("transcription failed: {e}"))?;
+    Ok(transcript.text.trim().to_owned())
 }
 
 #[derive(Debug, Clone, Serialize)]

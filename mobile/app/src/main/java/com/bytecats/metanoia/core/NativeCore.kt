@@ -160,11 +160,25 @@ object NativeCore {
         return nativeTrimAndRegisterVoice(sourceWav, voicesDir, name, startSec, endSec, transcript)
     }
 
+    /** Magic Transcribe: runs pure-Rust Whisper Tiny on [startSec]..[endSec] of [wavPath]. */
+    fun transcribeClip(modelsDir: String, wavPath: String, startSec: Double, endSec: Double): String {
+        check(loaded)
+        return nativeTranscribeClip(modelsDir, wavPath, startSec, endSec)
+    }
+
     /** Cancels an active download job. */
     fun cancelDownload(jobId: String): Boolean {
         check(loaded)
         return nativeCancelDownload(jobId)
     }
+
+    @JvmStatic
+    private external fun nativeTranscribeClip(
+        modelsDir: String,
+        wavPath: String,
+        startSec: Double,
+        endSec: Double,
+    ): String
 
     @JvmStatic
     private external fun nativeDownloadCatalog(modelsDir: String): String
