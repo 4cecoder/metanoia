@@ -25,7 +25,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Instant;
 
 use candle_core::{Device, Tensor};
@@ -49,7 +49,37 @@ use crate::{Error, GgufFile, Result, TalkerConfig, Tokenizer};
 
 /// File names inside the model directory.
 pub const TALKER_GGUF: &str = "qwen-talker-0.6b-base-Q8_0.gguf";
+pub const TALKER_GGUF_Q4_K_M: &str = "qwen-talker-0.6b-base-Q4_K_M.gguf";
 pub const CODEC_GGUF: &str = "qwen-tokenizer-12hz-Q8_0.gguf";
+pub const CODEC_GGUF_Q4_K_M: &str = "qwen-tokenizer-12hz-Q4_K_M.gguf";
+
+/// Resolves which talker GGUF to load from `model_dir`, auto-detecting `Q4_K_M` or `Q8_0`.
+/// On Android prefers `Q4_K_M` when both are installed; on desktop prefers `Q8_0` when both exist.
+pub fn resolve_talker_gguf(model_dir: &Path) -> PathBuf {
+    let order = if cfg!(target_os = "android") {
+        [TALKER_GGUF_Q4_K_M, TALKER_GGUF]
+    } else {
+        [TALKER_GGUF, TALKER_GGUF_Q4_K_M]
+    };
+    for name in order {
+        let p = model_dir.join(name);
+        if p.is_file() {
+            return p;
+        }
+    }
+    model_dir.join(order[0])
+}
+
+/// Resolves which 12 Hz codec GGUF to load from `model_dir`, auto-detecting `Q8_0` or `Q4_K_M`.
+pub fn resolve_codec_gguf(model_dir: &Path) -> PathBuf {
+    for name in [CODEC_GGUF, CODEC_GGUF_Q4_K_M] {
+        let p = model_dir.join(name);
+        if p.is_file() {
+            return p;
+        }
+    }
+    model_dir.join(CODEC_GGUF)
+}
 
 /// One codec frame: semantic code then 15 acoustic codes.
 pub type Frame = [u32; FRAME_CODES];
@@ -232,6 +262,8 @@ pub struct QwenTts {
     text_specials: TextSpecials,
     device: Device,
     cache: Option<KvCache>,
+    /// Row width and flat f32 embeddings of the last prefill stored in `cache` (for KV prefix reuse).
+    cached_prefix: (usize, Vec<f32>),
     refs: HashMap<RefKey, Arc<RefVoice>>,
 }
 
@@ -267,16 +299,21 @@ impl QwenTts {
         // parallel matvec otherwise waits on the slow efficiency cores: the code predictor ran a
         // frame in 63 ms on 4 threads vs 145 ms on all 8 of an M-series Mac (2026-11-30).
         let n = opts.threads.unwrap_or_else(crate::cpu::performance_cores);
-        // Err means the global pool already exists; keep it.
+        // Err means the global pool already exists; keep it. Pin each worker to the
+        // performance cluster on Android/Linux big.LITTLE SoCs (e.g. Google Tensor G4).
         let _ = rayon::ThreadPoolBuilder::new()
             .num_threads(n)
+            .start_handler(|_| {
+                let _ = crate::cpu::pin_current_thread_to_performance_cores();
+            })
             .build_global();
+        let _ = crate::cpu::pin_current_thread_to_performance_cores();
         let device = make_device(opts.device)?;
-        let gguf = GgufFile::open(model_dir.join(TALKER_GGUF))?;
+        let gguf = GgufFile::open(resolve_talker_gguf(model_dir))?;
         let cfg = TalkerConfig::from_gguf(&gguf)?;
         let talker = Talker::new(TalkerWeights::load(&gguf, &cfg, &device)?)?;
         let predictor = CodePredictor::new(CodePredictorWeights::load(&gguf, &cfg, &device)?)?;
-        let codec_gguf = GgufFile::open(model_dir.join(CODEC_GGUF))?;
+        let codec_gguf = GgufFile::open(resolve_codec_gguf(model_dir))?;
         let codec = CodecDecoder::load(&codec_gguf)?;
         let tok = Tokenizer::from_gguf(&gguf)?;
         let speaker = SpeakerEncoder::load(&gguf)?;
@@ -296,6 +333,7 @@ impl QwenTts {
             text_specials,
             device,
             cache: None,
+            cached_prefix: (0, Vec::new()),
             refs: HashMap::new(),
         })
     }
@@ -318,6 +356,7 @@ impl QwenTts {
     /// Drops every cached reference voice.
     pub fn clear_reference_cache(&mut self) {
         self.refs.clear();
+        self.cached_prefix = (0, Vec::new());
     }
 
     /// Computes and caches the reference data of a clone voice. Returns the x-vector width.
@@ -484,6 +523,7 @@ impl QwenTts {
                 return Ok(c);
             }
         }
+        self.cached_prefix = (0, Vec::new());
         let cfg = self.talker.config();
         let cap = needed.div_ceil(512) * 512;
         KvCache::new(
@@ -555,9 +595,38 @@ impl QwenTts {
             },
         };
 
-        let t_ctx = prefill.input_embed.dim(0)?;
+        let (t_ctx, hidden_w) = prefill.input_embed.dims2()?;
         let mut cache = self.take_cache(t_ctx + params.max_new + 1)?;
-        let (mut hidden_t, mut logits_t) = self.talker.prefill(&prefill.input_embed, &mut cache)?;
+        let flat_embed = crate::nn::host_f32(&prefill.input_embed)?;
+        // Reuse exact matching leading KV rows (the invariant role + speaker + ICL reference
+        // prefix across consecutive verses of the same voice). Strictly causal -> bit-identical.
+        let common = if self.cached_prefix.0 == hidden_w && hidden_w > 0 && !cache.is_empty() {
+            let max_rows = (self.cached_prefix.1.len() / hidden_w)
+                .min(cache.len())
+                .min(t_ctx.saturating_sub(1));
+            let mut n = 0;
+            while n < max_rows {
+                let lo = n * hidden_w;
+                let hi = lo + hidden_w;
+                if flat_embed[lo..hi] == self.cached_prefix.1[lo..hi] {
+                    n += 1;
+                } else {
+                    break;
+                }
+            }
+            n
+        } else {
+            0
+        };
+        let (mut hidden_t, mut logits_t) = if common > 0 {
+            cache.truncate(common)?;
+            let suffix = prefill.input_embed.narrow(0, common, t_ctx - common)?;
+            self.talker.prefill_from(&suffix, common, &mut cache)?
+        } else {
+            cache.reset();
+            self.talker.prefill(&prefill.input_embed, &mut cache)?
+        };
+        self.cached_prefix = (hidden_w, flat_embed);
         let prefill_ms = ms(t_prefill);
 
         let talker_params = TalkerParams {
@@ -624,101 +693,169 @@ impl QwenTts {
         let mut next_flush = params.first_chunk_frames.max(1);
         let mut chunk_n = params.chunk_frames.max(1);
         let mut cancelled = false;
+        let mut codec_err: Option<Error> = None;
 
-        'gen: for step in 0..params.max_new {
-            let t_talk = Instant::now();
-            if step > 0 {
-                let frame = stats.codes[step - 1];
-                let ctx = OverlayCtx::from_prefill(&self.talker, &prefill);
-                let embed = next_input_embedding(&frame, step - 1, &ctx)?;
-                let (h, lg) = self.talker.decode_step(&embed, &mut cache)?;
-                hidden_t = h;
-                logits_t = lg;
-            }
-            let mut logits: Vec<f32> = logits_t.to_vec1()?;
-            let vocab = logits.len();
-            apply_suppress(
-                &mut logits,
-                vocab.saturating_sub(SUPPRESS_TAIL) as i64,
-                vocab as i64,
-                Some(eos),
-            );
-            let subseq = c0_subseq(step, FRAME_CODES);
-            let c0 =
-                sample_top_k_p(&mut logits, &talker_params, &history, params.seed, subseq).token;
-            let hidden: Vec<f32> = hidden_t
-                .narrow(0, hidden_t.dim(0)? - 1, 1)?
-                .flatten_all()?
-                .to_vec1()?;
-            stats.talker_ms += ms(t_talk);
-            if c0 == eos {
-                stats.stop = Stop::Eos;
-                break;
-            }
-            let c0 = u32::try_from(c0).map_err(|_| Error::Config("c0 overflow".into()))?;
+        // Overlap Talker+Predictor (CPU NEON) with CodecDecoder (Apple AMX / parallel worker)
+        // on a scoped consumer thread. Audio order and DecoderStream state are 100% identical
+        // to the sequential path; sink callbacks stay on the caller thread.
+        let codec_ref = &self.codec;
+        let talker_ref = &mut self.talker;
+        let predictor_ref = &mut self.predictor;
 
-            let t_pred = Instant::now();
-            let acoustic: [u32; ACOUSTIC_GROUPS] =
-                self.predictor
-                    .predict_frame(&hidden, c0, &sub, params.seed, subseq, None)?;
-            stats.predictor_ms += ms(t_pred);
+        std::thread::scope(|scope| {
+            let (tx_codes, rx_codes) = mpsc::sync_channel::<Vec<Frame>>(2);
+            let (tx_wav, rx_wav) = mpsc::channel::<Result<(Vec<f32>, f64)>>();
 
-            let mut frame: Frame = [0; FRAME_CODES];
-            frame[0] = c0;
-            frame[1..].copy_from_slice(&acoustic);
-            history.push(c0 as i32);
-            stats.codes.push(frame);
-            pending.push(frame);
-            stats.frames += 1;
-
-            if stats.frames >= next_flush {
-                let t_codec = Instant::now();
-                let wav = self.codec.decode_step(&mut stream, &pending)?;
-                pending.clear();
-                stats.codec_ms += ms(t_codec);
-                next_flush = stats.frames + chunk_n;
-                chunk_n = (chunk_n * 2).min(params.max_chunk_frames.max(1));
-                if !self.emit(&mut sink, wav, &mut stats, t_call) {
-                    cancelled = true;
-                    break 'gen;
+            scope.spawn(move || {
+                crate::cpu::pin_current_thread_to_performance_cores();
+                let mut stream = stream;
+                while let Ok(batch) = rx_codes.recv() {
+                    let t_codec = Instant::now();
+                    let res = codec_ref
+                        .decode_step(&mut stream, &batch)
+                        .map(|wav| (wav, ms(t_codec)));
+                    if tx_wav.send(res).is_err() {
+                        break;
+                    }
                 }
-            }
-        }
+            });
 
+            let mut drain_ready = |stats: &mut Stats,
+                                   cancelled: &mut bool,
+                                   codec_err: &mut Option<Error>,
+                                   block: bool| {
+                loop {
+                    let item = if block {
+                        rx_wav.recv().ok()
+                    } else {
+                        rx_wav.try_recv().ok()
+                    };
+                    let Some(res) = item else {
+                        break;
+                    };
+                    match res {
+                        Ok((wav, c_ms)) => {
+                            stats.codec_ms += c_ms;
+                            if !*cancelled && !wav.is_empty() {
+                                if stats.chunks == 0 {
+                                    stats.first_audio_ms = ms(t_call);
+                                }
+                                stats.chunks += 1;
+                                stats.samples += wav.len();
+                                if !sink(AudioChunk {
+                                    samples: wav,
+                                    sample_rate: SAMPLE_RATE,
+                                }) {
+                                    *cancelled = true;
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            if codec_err.is_none() {
+                                *codec_err = Some(e);
+                            }
+                            *cancelled = true;
+                            break;
+                        }
+                    }
+                }
+            };
+
+            let gen_res: Result<()> = (|| {
+                for step in 0..params.max_new {
+                    drain_ready(&mut stats, &mut cancelled, &mut codec_err, false);
+                    if cancelled {
+                        break;
+                    }
+                    let t_talk = Instant::now();
+                    if step > 0 {
+                        let frame = stats.codes[step - 1];
+                        let ctx = OverlayCtx::from_prefill(talker_ref, &prefill);
+                        let embed = next_input_embedding(&frame, step - 1, &ctx)?;
+                        let (h, lg) = talker_ref.decode_step(&embed, &mut cache)?;
+                        hidden_t = h;
+                        logits_t = lg;
+                    }
+                    let mut logits: Vec<f32> = logits_t.to_vec1()?;
+                    let vocab = logits.len();
+                    apply_suppress(
+                        &mut logits,
+                        vocab.saturating_sub(SUPPRESS_TAIL) as i64,
+                        vocab as i64,
+                        Some(eos),
+                    );
+                    let subseq = c0_subseq(step, FRAME_CODES);
+                    let c0 =
+                        sample_top_k_p(&mut logits, &talker_params, &history, params.seed, subseq)
+                            .token;
+                    let hidden: Vec<f32> = hidden_t
+                        .narrow(0, hidden_t.dim(0)? - 1, 1)?
+                        .flatten_all()?
+                        .to_vec1()?;
+                    stats.talker_ms += ms(t_talk);
+                    if c0 == eos {
+                        stats.stop = Stop::Eos;
+                        break;
+                    }
+                    let c0 = u32::try_from(c0).map_err(|_| Error::Config("c0 overflow".into()))?;
+
+                    let t_pred = Instant::now();
+                    let acoustic: [u32; ACOUSTIC_GROUPS] = predictor_ref.predict_frame(
+                        &hidden,
+                        c0,
+                        &sub,
+                        params.seed,
+                        subseq,
+                        None,
+                    )?;
+                    stats.predictor_ms += ms(t_pred);
+
+                    let mut frame: Frame = [0; FRAME_CODES];
+                    frame[0] = c0;
+                    frame[1..].copy_from_slice(&acoustic);
+                    history.push(c0 as i32);
+                    stats.codes.push(frame);
+                    pending.push(frame);
+                    stats.frames += 1;
+
+                    if stats.frames >= next_flush {
+                        let batch = std::mem::take(&mut pending);
+                        if tx_codes.send(batch).is_err() {
+                            break;
+                        }
+                        next_flush = stats.frames + chunk_n;
+                        chunk_n = (chunk_n * 2).min(params.max_chunk_frames.max(1));
+                    }
+                    drain_ready(&mut stats, &mut cancelled, &mut codec_err, false);
+                    if cancelled {
+                        break;
+                    }
+                }
+                Ok(())
+            })();
+
+            if let Err(e) = gen_res {
+                if codec_err.is_none() {
+                    codec_err = Some(e);
+                }
+                cancelled = true;
+            } else if !cancelled && !pending.is_empty() {
+                let _ = tx_codes.send(std::mem::take(&mut pending));
+            }
+            // Close the channel so the codec thread finishes its final batch and exits.
+            drop(tx_codes);
+            drain_ready(&mut stats, &mut cancelled, &mut codec_err, true);
+        });
+
+        self.cache = Some(cache);
+        if let Some(e) = codec_err {
+            return Err(e);
+        }
         if cancelled {
             stats.stop = Stop::Cancelled;
-        } else if !pending.is_empty() {
-            let t_codec = Instant::now();
-            let wav = self.codec.decode_step(&mut stream, &pending)?;
-            stats.codec_ms += ms(t_codec);
-            if !self.emit(&mut sink, wav, &mut stats, t_call) {
-                stats.stop = Stop::Cancelled;
-            }
         }
-        self.cache = Some(cache);
         stats.total_ms = ms(t_call);
         Ok(stats)
-    }
-
-    fn emit(
-        &self,
-        sink: &mut impl FnMut(AudioChunk) -> bool,
-        samples: Vec<f32>,
-        stats: &mut Stats,
-        t_call: Instant,
-    ) -> bool {
-        if samples.is_empty() {
-            return true;
-        }
-        if stats.chunks == 0 {
-            stats.first_audio_ms = ms(t_call);
-        }
-        stats.chunks += 1;
-        stats.samples += samples.len();
-        sink(AudioChunk {
-            samples,
-            sample_rate: SAMPLE_RATE,
-        })
     }
 }
 

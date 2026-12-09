@@ -37,6 +37,73 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
+ * Aggressive background auto-updater banner shown at the top of the app whenever a newer
+ * release is detected. Automatically downloads and SHA-256-verifies the APK in the background
+ * so tapping "Install" launches the Android installer with zero wait.
+ */
+@Composable
+fun AutoUpdateBanner(core: CoreViewModel, state: CoreState) {
+    val notice = state.updateNotice ?: return
+    val context = LocalContext.current
+    var downloading by remember(notice.tag) { mutableStateOf(false) }
+    var stagedApk by remember(notice.tag) { mutableStateOf<File?>(null) }
+    var error by remember(notice.tag) { mutableStateOf<String?>(null) }
+
+    androidx.compose.runtime.LaunchedEffect(notice.tag) {
+        downloading = true
+        error = null
+        val res = withContext(Dispatchers.IO) {
+            runCatching {
+                File(NativeCore.downloadUpdate(File(context.cacheDir, "apk-updates").absolutePath))
+            }
+        }
+        downloading = false
+        res.fold(
+            onSuccess = { stagedApk = it },
+            onFailure = { error = it.message ?: "download failed" },
+        )
+    }
+
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                val msg = when {
+                    stagedApk != null -> "Metanoia ${notice.tag} ready to install"
+                    downloading -> "Downloading Metanoia ${notice.tag}…"
+                    error != null -> "Update ${notice.tag} failed: $error"
+                    else -> "Metanoia ${notice.tag} available"
+                }
+                Text(msg, style = MaterialTheme.typography.labelLarge)
+                if (downloading) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))
+                }
+            }
+            if (stagedApk != null) {
+                Button(onClick = {
+                    val apk = stagedApk ?: return@Button
+                    if (!context.packageManager.canRequestPackageInstalls()) {
+                        context.startActivity(
+                            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                        return@Button
+                    }
+                    install(context, apk)
+                }) { Text("Install") }
+            }
+            TextButton(onClick = { core.dispatch(CoreAction.dismissUpdate()) }) { Text("Later") }
+        }
+    }
+}
+
+/**
  * Shows the core's update notice. The check, version comparison, download and SHA-256
  * verification all run in Rust (`metanoia-update`); this only hands the verified APK to
  * the system installer, which always asks the user to confirm.

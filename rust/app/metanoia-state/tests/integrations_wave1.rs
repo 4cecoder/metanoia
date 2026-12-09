@@ -183,6 +183,16 @@ fn update_check_runs_once_per_day() {
         },
     );
     assert!(effects.is_empty());
+
+    // Aggressive auto-update cadence: after 5 minutes a fresh check runs.
+    let effects = apply(
+        &mut s,
+        Action::CheckForUpdate {
+            now_ms: now + 5 * 60 * 1000,
+            current: "0.1.0".into(),
+        },
+    );
+    assert!(matches!(effects.as_slice(), [Effect::CheckUpdate { .. }]));
 }
 
 #[test]

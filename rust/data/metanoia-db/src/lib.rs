@@ -266,29 +266,70 @@ fn row_to_hit(r: &rusqlite::Row<'_>) -> rusqlite::Result<SearchHit> {
     })
 }
 
-/// Splits "Book C[:V]" into (raw book text, chapter, optional verse).
+/// Splits shorthand or full Scripture references into `(raw_book, chapter, optional_verse)`.
+///
+/// Accepts `John 3:16`, `jn 3 16`, `jn 3.16`, `1jn4:8`, `Jn. 3:16-18`, `ps 23`, `gen1:1`.
 pub(crate) fn parse_reference(input: &str) -> Option<(&str, u32, Option<u32>)> {
     let s = input.trim();
-    let (head, verse) = match s.rfind(':') {
-        Some(i) => {
-            let v = &s[i + 1..];
-            if v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) {
-                return None;
-            }
-            (&s[..i], Some(v.parse::<u32>().ok()?))
-        }
-        None => (s, None),
-    };
-    let without_chapter = head.trim_end_matches(|c: char| c.is_ascii_digit());
-    let chapter_str = &head[without_chapter.len()..];
-    if chapter_str.is_empty() {
+    if s.is_empty() {
         return None;
     }
-    let book = without_chapter.trim_end();
+
+    // Strip optional trailing verse range (e.g. `3:16-18` -> `3:16`).
+    let s = match s.rfind('-') {
+        Some(i) if s[i + 1..].bytes().all(|b| b.is_ascii_digit()) && !s[i + 1..].is_empty() => {
+            let before = s[..i].trim_end();
+            if before.ends_with(|c: char| c.is_ascii_digit())
+                && (before.contains(':') || before.contains('.'))
+            {
+                before
+            } else {
+                s
+            }
+        }
+        _ => s,
+    };
+
+    // 1. Explicit `:` or `.` between chapter and verse (e.g. `jn 3:16`, `gen 1.1`, `1jn4:8`).
+    if let Some(i) = s.rfind([':', '.']) {
+        let v = &s[i + 1..];
+        let before = &s[..i];
+        if !v.is_empty()
+            && v.bytes().all(|b| b.is_ascii_digit())
+            && before.ends_with(|c: char| c.is_ascii_digit())
+        {
+            let without_chapter = before.trim_end_matches(|c: char| c.is_ascii_digit());
+            let chapter_str = &before[without_chapter.len()..];
+            let book = without_chapter.trim_end_matches(|c: char| c.is_whitespace() || c == '.');
+            if !chapter_str.is_empty() && book.chars().any(|c| c.is_alphabetic()) {
+                return Some((book, chapter_str.parse().ok()?, Some(v.parse().ok()?)));
+            }
+        }
+    }
+
+    // 2. Space-separated `Book C V` (e.g. `jn 3 16`, `1 cor 13 4`, `ps 23 1`).
+    let without_last = s.trim_end_matches(|c: char| c.is_ascii_digit());
+    let last_num = &s[without_last.len()..];
+    if last_num.is_empty() {
+        return None;
+    }
+    let before_last = without_last.trim_end();
+    if without_last.len() > before_last.len() && before_last.ends_with(|c: char| c.is_ascii_digit())
+    {
+        let without_prev = before_last.trim_end_matches(|c: char| c.is_ascii_digit());
+        let prev_num = &before_last[without_prev.len()..];
+        let book = without_prev.trim_end_matches(|c: char| c.is_whitespace() || c == '.');
+        if !prev_num.is_empty() && book.chars().any(|c| c.is_alphabetic()) {
+            return Some((book, prev_num.parse().ok()?, Some(last_num.parse().ok()?)));
+        }
+    }
+
+    // 3. Chapter-only `Book C` or `BookC` (e.g. `ps 23`, `gen1`, `Jn. 3`).
+    let book = without_last.trim_end_matches(|c: char| c.is_whitespace() || c == '.');
     if !book.chars().any(|c| c.is_alphabetic()) {
         return None;
     }
-    Some((book, chapter_str.parse().ok()?, verse))
+    Some((book, last_num.parse().ok()?, None))
 }
 
 fn normalize_book(name: &str) -> String {

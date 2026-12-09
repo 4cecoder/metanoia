@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.RecordVoiceOver
@@ -173,31 +174,70 @@ fun BookPicker(books: List<BookEntry>, current: Passage, onClose: () -> Unit, on
 @Composable
 fun SearchScreen(core: CoreViewModel, state: CoreState, titles: Map<String, String>, open: (String) -> Unit) {
     var query by rememberSaveable { mutableStateOf(state.searchQuery) }
+    // 0 = Smart (ref + FTS + auto-fuzzy), 1 = Fuzzy (~), 2 = Regex (/.../)
+    var mode by rememberSaveable { mutableStateOf(0) }
+
+    fun wireQuery(raw: String, m: Int): String {
+        val t = raw.trim()
+        if (t.isEmpty()) return ""
+        return when (m) {
+            1 -> if (t.startsWith("~")) t else "~$t"
+            2 -> if (t.startsWith("/") || t.startsWith("re:")) t else "/$t/"
+            else -> t
+        }
+    }
+
+    fun dispatchSearch(raw: String, m: Int, submit: Boolean = false) {
+        val w = wireQuery(raw, m)
+        core.dispatch(CoreAction.setSearchQuery(w))
+        if (submit && w.isNotEmpty()) core.dispatch(CoreAction.submitSearch())
+    }
+
     Column(Modifier.fillMaxSize()) {
         PageTitle("Search")
         OutlinedTextField(
             value = query,
-            onValueChange = { query = it; core.dispatch(CoreAction.setSearchQuery(it)) },
+            onValueChange = { query = it; dispatchSearch(it, mode) },
             leadingIcon = { Icon(Icons.Outlined.Search, null) },
             trailingIcon = {
                 if (query.isNotEmpty()) IconButton(onClick = { query = ""; core.dispatch(CoreAction.clearSearch()) }) {
                     Icon(Icons.Outlined.Close, "Clear")
                 }
             },
-            placeholder = { Text("Words, names, λόγος…") },
+            placeholder = {
+                Text(
+                    when (mode) {
+                        1 -> "Fuzzy: logos, beggining, θεοσ…"
+                        2 -> "Regex: λογ.*θεο, word|light…"
+                        else -> "John 3:16, λόγος, logos, /regex/…"
+                    },
+                )
+            },
             singleLine = true,
             shape = RoundedCornerShape(16.dp),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { core.dispatch(CoreAction.submitSearch()) }),
+            keyboardActions = KeyboardActions(onSearch = { dispatchSearch(query, mode, submit = true) }),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         )
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            listOf("Smart", "Fuzzy ~", "Regex /…/").forEachIndexed { i, label ->
+                SegmentedButton(
+                    selected = mode == i,
+                    onClick = {
+                        mode = i
+                        if (query.isNotBlank()) dispatchSearch(query, i, submit = true)
+                    },
+                    shape = SegmentedButtonDefaults.itemShape(i, 3),
+                ) { Text(label) }
+            }
+        }
         when (val job = state.search) {
             is Job.Ready -> {
                 Text(
                     "${job.value.size} results",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
                 )
                 LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
                     itemsIndexed(job.value) { i, hit ->
@@ -211,8 +251,35 @@ fun SearchScreen(core: CoreViewModel, state: CoreState, titles: Map<String, Stri
             }
             is Job.Loading -> Centered { CircularProgressIndicator() }
             is Job.Failed -> Centered { Text("Search failed: ${job.message}") }
-            else -> Centered {
-                Text("Search the whole Bible in Greek or English.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else -> Column(
+                Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    "Search Greek & English by reference, fuzzy typo, quoted phrase, exclusion (-word), or regex.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                ) {
+                    listOf("John 3:16", "~logos", "/λογ.*θεο/").forEach { ex ->
+                        androidx.compose.material3.AssistChip(
+                            onClick = {
+                                query = ex
+                                mode = when {
+                                    ex.startsWith("~") -> 1
+                                    ex.startsWith("/") -> 2
+                                    else -> 0
+                                }
+                                dispatchSearch(ex, mode, submit = true)
+                            },
+                            label = { Text(ex) },
+                        )
+                    }
+                }
             }
         }
     }
@@ -301,7 +368,9 @@ fun SettingsScreen(core: CoreViewModel, state: CoreState, titles: Map<String, St
                     Column {
                         val themeLabel = when (s.themeMode) { "dark" -> "Night"; "light" -> "Day"; else -> "Auto" }
                         HubRow(Icons.Outlined.Palette, "Appearance", "$themeLabel · Greek ${s.ancientFontSize} · English ${s.englishFontSize}") { page = "appearance" }
-                        HubRow(Icons.Outlined.RecordVoiceOver, "Narration", "Speed ${"%.2f".format(s.speechSpeed)}× · pitch ${"%.2f".format(s.speechPitch)}") { page = "narration" }
+                        val narrationMode = if (s.useNativeTts) "System" else "Qwen3 (${s.selectedVoice})"
+                        HubRow(Icons.Outlined.RecordVoiceOver, "Narration", "$narrationMode · ${"%.2f".format(s.speechSpeed)}×") { page = "narration" }
+                        HubRow(Icons.Outlined.CloudDownload, "Voice Studio & Downloads", "GGUF models · yt-dlp audio · trim & clone") { page = "downloads" }
                         HubRow(Icons.AutoMirrored.Outlined.MenuBook, "Text", "${witnessLabel(state.passage.version)}" + if (s.parallel) " · parallel" else "") { page = "text" }
                         HubRow(Icons.Outlined.Info, "About", "Metanoia ${com.bytecats.metanoia.BuildConfig.VERSION_NAME.substringBefore("-g")}", last = true) { page = "about" }
                     }
@@ -330,7 +399,8 @@ fun SettingsScreen(core: CoreViewModel, state: CoreState, titles: Map<String, St
                             FontSlider("English text size", s.englishFontSize) { set("english_font_size" to it) }
                             Toggle("Verse numbers", s.showVerseNumbers) { set("show_verse_numbers" to it) }
                         }
-                        "narration" -> NarrationSettings(s, speaker) { f -> set(*f) }
+                        "narration" -> NarrationSettings(core, s, speaker, onOpenStudio = { page = "downloads" }) { f -> set(*f) }
+                        "downloads" -> DownloadManagerPage(core, s) { f -> set(*f) }
                         "text" -> {
                             Text("Primary text", style = MaterialTheme.typography.bodyMedium)
                             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 6.dp)) {
@@ -391,7 +461,17 @@ private fun HubRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title:
 }
 
 @Composable
-private fun NarrationSettings(s: com.bytecats.metanoia.core.Settings, speaker: PlatformSpeaker?, set: (Array<Pair<String, Any?>>) -> Unit) {
+private fun NarrationSettings(
+    core: CoreViewModel,
+    s: com.bytecats.metanoia.core.Settings,
+    speaker: PlatformSpeaker?,
+    onOpenStudio: () -> Unit,
+    set: (Array<Pair<String, Any?>>) -> Unit,
+) {
+    CustomTtsControls(core, s, onOpenStudio, set)
+    if (!s.useNativeTts) {
+        return
+    }
     var voices by remember { mutableStateOf<List<PlatformSpeaker.VoiceChoice>>(emptyList()) }
     androidx.compose.runtime.LaunchedEffect(speaker) {
         // The engine binds asynchronously; poll briefly until it lists its voices.
@@ -404,7 +484,7 @@ private fun NarrationSettings(s: com.bytecats.metanoia.core.Settings, speaker: P
     var showAll by rememberSaveable { mutableStateOf(false) }
     SliderRow("Speed", s.speechSpeed, 0.5f..2f, "%.2f×") { set(arrayOf("speech_speed" to it)) }
     SliderRow("Pitch", s.speechPitch, 0.5f..1.5f, "%.2f") { set(arrayOf("speech_pitch" to it)) }
-    Text("Voice", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+    Text("System Voices", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
     if (voices.isEmpty()) {
         Text("Loading voices…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -425,12 +505,6 @@ private fun NarrationSettings(s: com.bytecats.metanoia.core.Settings, speaker: P
     if (voices.size > 5) {
         androidx.compose.material3.TextButton(onClick = { showAll = !showAll }) { Text(if (showAll) "Fewer voices" else "All ${voices.size} voices") }
     }
-    Text(
-        "Your own cloned voices come to the phone in a coming release.",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = 4.dp),
-    )
 }
 
 @Composable

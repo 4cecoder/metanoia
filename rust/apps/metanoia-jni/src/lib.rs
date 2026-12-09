@@ -19,9 +19,12 @@
 
 pub mod books;
 pub mod core_thread;
+pub mod downloads;
 pub mod error;
 pub mod handles;
 mod jni_api;
+pub mod lan_diag;
 pub mod packs;
+pub mod qwen_tts;
 pub mod speech;
 pub mod update;

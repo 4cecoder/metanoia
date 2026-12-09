@@ -119,8 +119,17 @@ fun VerseSheet(core: CoreViewModel, state: CoreState, titles: Map<String, String
                 SheetAction(if (bookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder, if (bookmarked) "Saved" else "Bookmark") {
                     core.dispatch(CoreAction.toggleBookmark())
                 }
-                SheetAction(Icons.Outlined.Headphones, "Listen") {
-                    first?.let { core.dispatch(CoreAction.ttsPlayFrom(it)) }
+                SheetAction(
+                    Icons.Outlined.Headphones,
+                    if (state.selection.size == 1) "Listen" else "Listen from here",
+                ) {
+                    first?.let { verse ->
+                        if (state.selection.size == 1) {
+                            core.dispatch(CoreAction.ttsSpeakVerse(verse))
+                        } else {
+                            core.dispatch(CoreAction.ttsPlayFrom(verse))
+                        }
+                    }
                     onDismiss()
                 }
                 SheetAction(Icons.Outlined.EditNote, "Note") { writing = true }

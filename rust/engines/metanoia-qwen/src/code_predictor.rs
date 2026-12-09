@@ -30,8 +30,8 @@ use crate::kv_cache::KvCache;
 #[cfg(test)]
 use crate::nn::value_sum_ggml;
 use crate::nn::{
-    dot_f32_ggml, ggml_expf, ggml_silu, host_f32, load_dense, load_linear, quantize_rows_q8_0,
-    rms_norm_with_gain, swiglu, value_sum_ggml_head, Linear,
+    dot_f32_ggml, ggml_expf, ggml_silu, host_f32, load_dense, load_linear, quantize_row_q8_0_into,
+    quantize_rows_q8_0, rms_norm_with_gain, swiglu, value_sum_ggml_head, Linear, Q8Block,
 };
 use crate::rope::Position;
 use crate::sampling::{sample_sub, SubParams};
@@ -56,11 +56,15 @@ struct CpLayer {
     q: Linear,
     k: Linear,
     v: Linear,
+    /// Fused `Q+K+V` CPU Q8_0 matrix (1 rayon dispatch instead of 3).
+    qkv: Option<(Linear, usize, usize, usize)>,
     o: Linear,
     q_norm: Vec<f32>,
     k_norm: Vec<f32>,
     gate: Linear,
     up: Linear,
+    /// Fused `gate+up` CPU Q8_0 matrix (1 rayon dispatch instead of 2).
+    gate_up: Option<(Linear, usize, usize)>,
     down: Linear,
 }
 
@@ -140,17 +144,34 @@ impl CodePredictorWeights {
         let mut layers = Vec::with_capacity(cp.num_hidden_layers as usize);
         for l in 0..cp.num_hidden_layers {
             let p = |s: &str| format!("code_pred.blk.{l}.{s}");
+            let q = load_linear(gguf, &p("attn_q.weight"), None, device)?;
+            let k = load_linear(gguf, &p("attn_k.weight"), None, device)?;
+            let v = load_linear(gguf, &p("attn_v.weight"), None, device)?;
+            let qkv = match (q.cpu_q8_out(), k.cpu_q8_out(), v.cpu_q8_out()) {
+                (Some(qo), Some(ko), Some(vo)) => {
+                    Linear::concat_cpu_q8(&[&q, &k, &v]).map(|m| (m, qo, ko, vo))
+                }
+                _ => None,
+            };
+            let gate = load_linear(gguf, &p("ffn_gate.weight"), None, device)?;
+            let up = load_linear(gguf, &p("ffn_up.weight"), None, device)?;
+            let gate_up = match (gate.cpu_q8_out(), up.cpu_q8_out()) {
+                (Some(go), Some(uo)) => Linear::concat_cpu_q8(&[&gate, &up]).map(|m| (m, go, uo)),
+                _ => None,
+            };
             layers.push(CpLayer {
                 input_norm: host_f32(&load_dense(gguf, &p("attn_norm.weight"), device)?)?,
                 post_attn_norm: host_f32(&load_dense(gguf, &p("ffn_norm.weight"), device)?)?,
-                q: load_linear(gguf, &p("attn_q.weight"), None, device)?,
-                k: load_linear(gguf, &p("attn_k.weight"), None, device)?,
-                v: load_linear(gguf, &p("attn_v.weight"), None, device)?,
+                q,
+                k,
+                v,
+                qkv,
                 o: load_linear(gguf, &p("attn_output.weight"), None, device)?,
                 q_norm: host_f32(&load_dense(gguf, &p("attn_q_norm.weight"), device)?)?,
                 k_norm: host_f32(&load_dense(gguf, &p("attn_k_norm.weight"), device)?)?,
-                gate: load_linear(gguf, &p("ffn_gate.weight"), None, device)?,
-                up: load_linear(gguf, &p("ffn_up.weight"), None, device)?,
+                gate,
+                up,
+                gate_up,
                 down: load_linear(gguf, &p("ffn_down.weight"), None, device)?,
             });
         }
@@ -176,6 +197,20 @@ impl CodePredictorWeights {
     }
 }
 
+/// Reusable scratch buffers for `CodePredictor::forward_host` so single-row acoustic steps
+/// (14 of 15 passes per frame) perform zero heap allocations across all 5 layers.
+#[derive(Debug, Default)]
+struct CpScratch {
+    h: Vec<f32>,
+    hq: Vec<Q8Block>,
+    qkv: Vec<f32>,
+    attn: Vec<f32>,
+    o: Vec<f32>,
+    gu: Vec<f32>,
+    mlp: Vec<f32>,
+    down: Vec<f32>,
+}
+
 /// Code predictor with its frame-local KV cache.
 #[derive(Debug)]
 pub struct CodePredictor {
@@ -186,6 +221,7 @@ pub struct CodePredictor {
     host_k: Vec<Vec<f32>>,
     host_v: Vec<Vec<f32>>,
     host_len: usize,
+    scratch: CpScratch,
     /// Diagnostics: when `Some`, every layer output of every pass is appended (flattened rows).
     pub layer_taps: Option<Vec<Vec<f32>>>,
     /// Diagnostics: when `Some`, the 11 intra-layer stages of every layer of every pass are
@@ -214,6 +250,7 @@ impl CodePredictor {
             host_k: vec![vec![0.0; per_layer]; n_layers],
             host_v: vec![vec![0.0; per_layer]; n_layers],
             host_len: 0,
+            scratch: CpScratch::default(),
             layer_taps: None,
             stage_taps: None,
         })
@@ -399,12 +436,156 @@ impl CodePredictor {
         if start + t > stride {
             return Err(Error::Config("predictor host cache overflow".into()));
         }
+        let scale = 1.0f32 / (hd as f32).sqrt();
+        let group = nq / nkv;
+        if t == 1 {
+            let sc = &mut self.scratch;
+            let mut p_buf = [0f32; ACOUSTIC_GROUPS + 1];
+            let allowed = start + 1;
+            for (l, layer) in w.layers.iter().enumerate() {
+                rms_rows_into(&x, &layer.input_norm, eps, &mut sc.h);
+                quantize_row_q8_0_into(&sc.h, &mut sc.hq)?;
+                let (qo, ko) = if let Some((qkv, qo, ko, _vo)) = &layer.qkv {
+                    if !qkv.forward_q8_row_into(&sc.hq, &mut sc.qkv) {
+                        sc.qkv = qkv.forward_slice(&sc.h, 1)?;
+                    }
+                    (*qo, *ko)
+                } else {
+                    let q = layer.q.forward_slice(&sc.h, 1)?;
+                    let k = layer.k.forward_slice(&sc.h, 1)?;
+                    let v = layer.v.forward_slice(&sc.h, 1)?;
+                    let (qo, ko) = (q.len(), k.len());
+                    sc.qkv.clear();
+                    sc.qkv.extend_from_slice(&q);
+                    sc.qkv.extend_from_slice(&k);
+                    sc.qkv.extend_from_slice(&v);
+                    (qo, ko)
+                };
+                let (q_slice, kv_slice) = sc.qkv.split_at_mut(qo);
+                let (k_slice, v_slice) = kv_slice.split_at_mut(ko);
+                rms_rows_inplace(q_slice, &layer.q_norm, eps);
+                rms_rows_inplace(k_slice, &layer.k_norm, eps);
+                self.rope.apply_rows(q_slice, nq, positions);
+                self.rope.apply_rows(k_slice, nkv, positions);
+
+                let (kc, vc) = (&mut self.host_k[l], &mut self.host_v[l]);
+                for g in 0..nkv {
+                    let src = g * hd;
+                    let dst = (g * stride + start) * hd;
+                    kc[dst..dst + hd].copy_from_slice(&k_slice[src..src + hd]);
+                    vc[dst..dst + hd].copy_from_slice(&v_slice[src..src + hd]);
+                }
+
+                sc.attn.resize(nq * hd, 0.0);
+                for h_i in 0..nq {
+                    let kvh = h_i / group;
+                    let qrow = &q_slice[h_i * hd..(h_i + 1) * hd];
+                    let p = &mut p_buf[..allowed];
+                    let mut max = f32::NEG_INFINITY;
+                    for (key, slot) in p.iter_mut().enumerate() {
+                        let krow = &kc[(kvh * stride + key) * hd..(kvh * stride + key + 1) * hd];
+                        let s = dot_f32_ggml(qrow, krow) * scale;
+                        *slot = s;
+                        if s > max {
+                            max = s;
+                        }
+                    }
+                    for v in p.iter_mut() {
+                        *v = ggml_expf(*v - max);
+                    }
+                    let at = |idx: usize| if idx < allowed { p[idx] } else { 0.0 };
+                    let mut sum = 0f64;
+                    for c in (0..allowed).step_by(4) {
+                        let chunk = (at(c) + at(c + 1)) + (at(c + 2) + at(c + 3));
+                        sum += f64::from(chunk);
+                    }
+                    let inv = (1.0f64 / sum) as f32;
+                    for v in p.iter_mut() {
+                        *v *= inv;
+                    }
+                    let v_head = &vc[kvh * stride * hd..(kvh * stride + allowed) * hd];
+                    let dst = &mut sc.attn[h_i * hd..(h_i + 1) * hd];
+                    value_sum_ggml_head(p, v_head, hd, dst);
+                }
+
+                quantize_row_q8_0_into(&sc.attn, &mut sc.hq)?;
+                if !layer.o.forward_q8_row_into(&sc.hq, &mut sc.o) {
+                    sc.o = layer.o.forward_slice(&sc.attn, 1)?;
+                }
+                for (xv, ov) in x.iter_mut().zip(&sc.o) {
+                    *xv += ov;
+                }
+
+                rms_rows_into(&x, &layer.post_attn_norm, eps, &mut sc.h);
+                quantize_row_q8_0_into(&sc.h, &mut sc.hq)?;
+                if let Some((gu, go, _uo)) = &layer.gate_up {
+                    if !gu.forward_q8_row_into(&sc.hq, &mut sc.gu) {
+                        sc.gu = gu.forward_slice(&sc.h, 1)?;
+                    }
+                    let (g_row, u_row) = sc.gu.split_at(*go);
+                    sc.mlp.clear();
+                    sc.mlp
+                        .extend(g_row.iter().zip(u_row).map(|(&g, &u)| ggml_silu(g) * u));
+                } else {
+                    let gate = layer.gate.forward_slice(&sc.h, 1)?;
+                    let up = layer.up.forward_slice(&sc.h, 1)?;
+                    sc.mlp.clear();
+                    sc.mlp
+                        .extend(gate.iter().zip(&up).map(|(&g, &u)| ggml_silu(g) * u));
+                }
+
+                quantize_row_q8_0_into(&sc.mlp, &mut sc.hq)?;
+                if !layer.down.forward_q8_row_into(&sc.hq, &mut sc.down) {
+                    sc.down = layer.down.forward_slice(&sc.mlp, 1)?;
+                }
+                for (xv, dv) in x.iter_mut().zip(&sc.down) {
+                    *xv += dv;
+                }
+            }
+            self.host_len = start + 1;
+            rms_rows_into(&x, &w.norm, eps, &mut sc.h);
+            let lm = w
+                .lm_head
+                .get(head)
+                .ok_or_else(|| Error::Config(format!("no code predictor head {head}")))?;
+            quantize_row_q8_0_into(&sc.h, &mut sc.hq)?;
+            let mut logits = Vec::new();
+            if lm.forward_q8_row_into(&sc.hq, &mut logits) {
+                return Ok(logits);
+            }
+            return lm.forward_slice(&sc.h, 1);
+        }
+
         for (l, layer) in w.layers.iter().enumerate() {
             let h = rms_rows(&x, &layer.input_norm, eps);
             let hq = quantize_rows_q8_0(&h, width)?;
-            let mut q = layer.q.forward_q8_slice(&hq, &h, t)?;
-            let mut k = layer.k.forward_q8_slice(&hq, &h, t)?;
-            let v = layer.v.forward_q8_slice(&hq, &h, t)?;
+            let (mut q, mut k, v) = if let Some((qkv, qo, ko, vo)) = &layer.qkv {
+                let all = qkv.forward_q8_slice(&hq, &h, t)?;
+                let total = qo + ko + vo;
+                if t == 1 {
+                    (
+                        all[..*qo].to_vec(),
+                        all[*qo..*qo + *ko].to_vec(),
+                        all[*qo + *ko..].to_vec(),
+                    )
+                } else {
+                    let mut qv = Vec::with_capacity(t * qo);
+                    let mut kv = Vec::with_capacity(t * ko);
+                    let mut vv = Vec::with_capacity(t * vo);
+                    for row in all.chunks_exact(total) {
+                        qv.extend_from_slice(&row[..*qo]);
+                        kv.extend_from_slice(&row[*qo..*qo + *ko]);
+                        vv.extend_from_slice(&row[*qo + *ko..]);
+                    }
+                    (qv, kv, vv)
+                }
+            } else {
+                (
+                    layer.q.forward_q8_slice(&hq, &h, t)?,
+                    layer.k.forward_q8_slice(&hq, &h, t)?,
+                    layer.v.forward_q8_slice(&hq, &h, t)?,
+                )
+            };
             q = rms_rows(&q, &layer.q_norm, eps);
             k = rms_rows(&k, &layer.k_norm, eps);
             self.rope.apply_rows(&mut q, nq, positions);
@@ -423,19 +604,22 @@ impl CodePredictor {
             let mut attn = vec![0f32; t * nq * hd];
             let scale = 1.0f32 / (hd as f32).sqrt();
             let group = nq / nkv;
+            let mut p_buf = [0f32; ACOUSTIC_GROUPS + 1];
             for h_i in 0..nq {
                 let kvh = h_i / group;
                 for i in 0..t {
                     let allowed = start + i + 1;
                     let qrow = &q[(i * nq + h_i) * hd..(i * nq + h_i + 1) * hd];
-                    let mut p: Vec<f32> = (0..allowed)
-                        .map(|key| {
-                            let krow =
-                                &kc[(kvh * stride + key) * hd..(kvh * stride + key + 1) * hd];
-                            dot_f32_ggml(qrow, krow) * scale
-                        })
-                        .collect();
-                    let max = p.iter().fold(f32::NEG_INFINITY, |m, &v| m.max(v));
+                    let p = &mut p_buf[..allowed];
+                    let mut max = f32::NEG_INFINITY;
+                    for (key, slot) in p.iter_mut().enumerate() {
+                        let krow = &kc[(kvh * stride + key) * hd..(kvh * stride + key + 1) * hd];
+                        let s = dot_f32_ggml(qrow, krow) * scale;
+                        *slot = s;
+                        if s > max {
+                            max = s;
+                        }
+                    }
                     for v in p.iter_mut() {
                         *v = ggml_expf(*v - max);
                     }
@@ -451,7 +635,7 @@ impl CodePredictor {
                     }
                     let v_head = &vc[kvh * stride * hd..(kvh * stride + allowed) * hd];
                     let dst = &mut attn[(i * nq + h_i) * hd..(i * nq + h_i + 1) * hd];
-                    value_sum_ggml_head(&p, v_head, hd, dst);
+                    value_sum_ggml_head(p, v_head, hd, dst);
                 }
             }
             let o = layer.o.forward_slice(&attn, t)?;
@@ -460,13 +644,23 @@ impl CodePredictor {
             }
             let h2 = rms_rows(&x, &layer.post_attn_norm, eps);
             let h2q = quantize_rows_q8_0(&h2, width)?;
-            let gate = layer.gate.forward_q8_slice(&h2q, &h2, t)?;
-            let up = layer.up.forward_q8_slice(&h2q, &h2, t)?;
-            let mlp: Vec<f32> = gate
-                .iter()
-                .zip(&up)
-                .map(|(&g, &u)| ggml_silu(g) * u)
-                .collect();
+            let mlp: Vec<f32> = if let Some((gu, go, uo)) = &layer.gate_up {
+                let all = gu.forward_q8_slice(&h2q, &h2, t)?;
+                let total = go + uo;
+                let mut out = Vec::with_capacity(t * go);
+                for row in all.chunks_exact(total) {
+                    let (g_row, u_row) = row.split_at(*go);
+                    out.extend(g_row.iter().zip(u_row).map(|(&g, &u)| ggml_silu(g) * u));
+                }
+                out
+            } else {
+                let gate = layer.gate.forward_q8_slice(&h2q, &h2, t)?;
+                let up = layer.up.forward_q8_slice(&h2q, &h2, t)?;
+                gate.iter()
+                    .zip(&up)
+                    .map(|(&g, &u)| ggml_silu(g) * u)
+                    .collect()
+            };
             let down = layer.down.forward_slice(&mlp, t)?;
             for (xv, dv) in x.iter_mut().zip(&down) {
                 *xv += dv;
@@ -485,15 +679,35 @@ impl CodePredictor {
 
 /// `rms_norm_with_gain` on host rows of width `gain.len()` (identical arithmetic).
 fn rms_rows(x: &[f32], gain: &[f32], eps: f32) -> Vec<f32> {
-    let n = gain.len();
     let mut out = Vec::with_capacity(x.len());
+    rms_rows_into(x, gain, eps, &mut out);
+    out
+}
+
+/// `rms_norm_with_gain` writing into a reusable `Vec<f32>` buffer.
+fn rms_rows_into(x: &[f32], gain: &[f32], eps: f32, out: &mut Vec<f32>) {
+    let n = gain.len();
+    out.clear();
+    out.reserve(x.len());
     for row in x.chunks_exact(n) {
         let sum: f64 = row.iter().map(|v| f64::from(v * v)).sum();
         let mean = (sum / n as f64) as f32;
         let scale = 1.0f32 / (mean + eps).sqrt();
         out.extend(row.iter().zip(gain).map(|(v, w)| (v * scale) * w));
     }
-    out
+}
+
+/// `rms_norm_with_gain` in place on host rows of width `gain.len()`.
+fn rms_rows_inplace(x: &mut [f32], gain: &[f32], eps: f32) {
+    let n = gain.len();
+    for row in x.chunks_exact_mut(n) {
+        let sum: f64 = row.iter().map(|v| f64::from(v * v)).sum();
+        let mean = (sum / n as f64) as f32;
+        let scale = 1.0f32 / (mean + eps).sqrt();
+        for (v, w) in row.iter_mut().zip(gain) {
+            *v = (*v * scale) * w;
+        }
+    }
 }
 
 /// One predictor decoder block (pre-norm, QK-RMSNorm, plain NEOX RoPE, GQA, SwiGLU).

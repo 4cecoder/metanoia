@@ -2,6 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Lets the in-app updater (com.bytecats.metanoia.update.ApkInstaller)
          hand a downloaded APK straight to the system package installer
          instead of routing through a browser — see docs/ANDROID_DEEP_LINKS.md's

@@ -169,19 +169,22 @@ fn get(url: &str) -> Result<String, UpdateError> {
         .map_err(|e| UpdateError::Transport(e.to_string()))
 }
 
-/// Downloads the latest release's Android APK into `dir` and verifies its SHA-256 (from
-/// GitHub's asset digest or the release's `SHA256SUMS`). Returns the APK path. An APK
-/// that can't be verified is never returned.
-pub fn download_android_apk(
-    dir: &std::path::Path,
-    progress: &mut dyn FnMut(u64, u64),
-) -> Result<std::path::PathBuf, String> {
+/// The latest release, parsed.
+fn latest_release() -> Result<Release, String> {
     let body =
         get(&format!("{API_BASE}/repos/{REPO}/releases/latest")).map_err(|e| e.to_string())?;
     let value: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
-    let release = parse_release(&value).map_err(|e| e.to_string())?;
-    let asset = plan::pick_asset(&release.assets, &release.tag, "android", "aarch64")
-        .ok_or_else(|| format!("release {} has no Android APK", release.tag))?;
+    parse_release(&value).map_err(|e| e.to_string())
+}
+
+/// Downloads `asset` of `release` into `dir` and verifies its SHA-256 (GitHub's asset digest,
+/// else the release's `SHA256SUMS`). Returns the file path. An unverifiable file is refused.
+fn download_verified_asset(
+    release: &Release,
+    asset: &plan::Asset,
+    dir: &std::path::Path,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<std::path::PathBuf, String> {
     let sums = match plan::sums_asset(&release.assets) {
         Some(s) if asset.sha256.is_none() => Some(plan::parse_sums(
             &fetch::get_text(&s.url).map_err(|e| e.to_string())?,
@@ -203,9 +206,57 @@ pub fn download_android_apk(
         progress,
     )
     .map_err(|e| e.to_string())?;
-    let apk = dir.join(&asset.name);
-    std::fs::rename(&part, &apk).map_err(|e| e.to_string())?;
-    Ok(apk)
+    let out = dir.join(&asset.name);
+    std::fs::rename(&part, &out).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/// Downloads the latest release's Android APK into `dir` (verified). Returns the APK path.
+pub fn download_android_apk(
+    dir: &std::path::Path,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<std::path::PathBuf, String> {
+    let release = latest_release()?;
+    let asset = plan::pick_asset(&release.assets, &release.tag, "android", "aarch64")
+        .ok_or_else(|| format!("release {} has no Android APK", release.tag))?
+        .clone();
+    download_verified_asset(&release, &asset, dir, progress)
+}
+
+/// Android asset packs (`main.*.obb` models, `patch.*.obb` content) of the latest release:
+/// `(tag, packs)`.
+pub fn latest_android_packs() -> Result<(String, Vec<plan::Asset>), String> {
+    let release = latest_release()?;
+    let packs = android_packs(&release.assets);
+    Ok((release.tag, packs))
+}
+
+/// The `.obb` assets among `assets`, content packs first.
+pub fn android_packs(assets: &[plan::Asset]) -> Vec<plan::Asset> {
+    let mut packs: Vec<plan::Asset> = assets
+        .iter()
+        .filter(|a| {
+            a.name.ends_with(".obb")
+                && (a.name.starts_with("main.") || a.name.starts_with("patch."))
+        })
+        .cloned()
+        .collect();
+    packs.sort_by_key(|a| (a.name.starts_with("main."), a.name.clone()));
+    packs
+}
+
+/// Downloads the latest release's pack `name` into `dir` (the app's OBB directory), verified.
+pub fn download_android_pack(
+    name: &str,
+    dir: &std::path::Path,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<std::path::PathBuf, String> {
+    let release = latest_release()?;
+    let asset = android_packs(&release.assets)
+        .into_iter()
+        .find(|a| a.name == name)
+        .ok_or_else(|| format!("release {} has no pack {name}", release.tag))?;
+    download_verified_asset(&release, &asset, dir, progress)
 }
 
 /// Prefilled "new issue" link. Carries only what the user typed plus the app version and
@@ -258,6 +309,33 @@ mod tests {
         assert!(is_newer("2026.12.01", "2026.11.30-g3a38858"));
         assert!(!is_newer("2026.11.29", "2026.11.30-g3a38858"));
         assert!(!is_newer("1.0.0-rc.1", "1.0.0-g3a38858"));
+    }
+
+    #[test]
+    fn android_packs_are_the_obb_assets_content_first() {
+        let a = |n: &str| plan::Asset {
+            name: n.into(),
+            url: format!("https://github.com/x/{n}"),
+            size: 1,
+            sha256: None,
+        };
+        let assets = vec![
+            a("main.2026120101.com.bytecats.metanoia.obb"),
+            a("metanoia-android-2026.12.01.apk"),
+            a("patch.2026120101.com.bytecats.metanoia.lexicon.obb"),
+            a("patch.2026120101.com.bytecats.metanoia.content-orthodox.obb"),
+            a("SHA256SUMS"),
+            a("other.obb"),
+        ];
+        let names: Vec<_> = android_packs(&assets).into_iter().map(|p| p.name).collect();
+        assert_eq!(
+            names,
+            [
+                "patch.2026120101.com.bytecats.metanoia.content-orthodox.obb",
+                "patch.2026120101.com.bytecats.metanoia.lexicon.obb",
+                "main.2026120101.com.bytecats.metanoia.obb",
+            ]
+        );
     }
 
     #[test]

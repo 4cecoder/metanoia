@@ -224,12 +224,24 @@ pub fn trim_and_write_wav(
         start_sec: Some(start_f64),
         end_sec: Some(end_f64),
     };
-    let trimmed = trim_samples(samples_24k, TARGET_SAMPLE_RATE, range);
+    let mut trimmed = trim_samples(samples_24k, TARGET_SAMPLE_RATE, range);
     if trimmed.is_empty() {
         return Err(MediaError::InvalidRange {
             start_sec: start_f64,
             end_sec: end_f64,
         });
+    }
+    // Auto-normalize quiet captures to -0.9 dB peak (0.90) so Qwen3 speaker/codec encoders
+    // preserve exact vocal timbre even from quiet YouTube clips or mic recordings.
+    let peak = trimmed
+        .iter()
+        .filter(|s| s.is_finite())
+        .fold(0.0_f32, |m, &s| m.max(s.abs()));
+    if peak > 0.01 && peak < 0.85 {
+        let gain = (0.90 / peak).min(10.0);
+        for s in &mut trimmed {
+            *s = (*s * gain).clamp(-1.0, 1.0);
+        }
     }
 
     let clip = AudioClip {

@@ -15,7 +15,7 @@ members = [
 
 [workspace.package]
 edition = "2021"
-version = "2026.12.1"
+version = "2026.12.9"
 license = "MIT"
 rust-version = "1.85"
 
@@ -43,6 +43,7 @@ metanoia-sync = { path = "app/metanoia-sync" }
 metanoia-insights = { path = "app/metanoia-insights" }
 metanoia-qwen = { path = "engines/metanoia-qwen" }
 metanoia-tts = { path = "engines/metanoia-tts" }
+metanoia-tts-worker = { path = "engines/metanoia-tts-worker" }
 metanoia-asr = { path = "engines/metanoia-asr" }
 # external
 serde = { version = "1", features = ["derive"] }

@@ -529,8 +529,17 @@ object CoreAction {
 
     fun ttsStop(): String = obj("tts_stop")
 
-    /** Narration starts at [verse] of the loaded chapter. */
+    /** Narration starts at [verse] of the loaded chapter and continues forward. */
     fun ttsPlayFrom(verse: Int): String = obj("tts_play_from", "verse" to verse)
+
+    /** Synthesizes and plays ONLY verse [number] of the loaded chapter. */
+    fun ttsSpeakVerse(number: Int): String = obj("tts_speak_verse", "number" to number)
+
+    /** Plays a short sample sentence with the currently selected voice. */
+    fun ttsTestVoice(): String = obj("tts_test_voice")
+
+    /** Synthesizes arbitrary [text] with the currently selected voice (Voice Clone Studio). */
+    fun ttsSpeakText(text: String): String = obj("tts_speak_text", "text" to text)
 
     fun ttsVerseStarted(number: Int): String = obj("tts_verse_started", "number" to number)
 

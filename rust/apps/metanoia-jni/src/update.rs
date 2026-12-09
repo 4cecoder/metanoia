@@ -31,3 +31,22 @@ impl Integrations for AndroidIntegrations {
 pub fn download_apk(dir: &Path) -> Result<String, String> {
     metanoia_update::download_android_apk(dir, &mut |_, _| {}).map(|p| p.display().to_string())
 }
+
+/// The latest release's Android packs as JSON: `{"tag":..,"packs":[{"name":..,"size":n}]}`.
+pub fn latest_packs_json() -> Result<String, String> {
+    let (tag, packs) = metanoia_update::latest_android_packs()?;
+    Ok(serde_json::json!({
+        "tag": tag,
+        "packs": packs
+            .iter()
+            .map(|p| serde_json::json!({"name": p.name, "size": p.size}))
+            .collect::<Vec<_>>(),
+    })
+    .to_string())
+}
+
+/// Downloads and verifies pack `name` of the latest release into `dir`; returns its path.
+pub fn download_pack(name: &str, dir: &Path) -> Result<String, String> {
+    metanoia_update::download_android_pack(name, dir, &mut |_, _| {})
+        .map(|p| p.display().to_string())
+}

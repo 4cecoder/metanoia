@@ -24,6 +24,19 @@ interface Speaker {
 }
 
 /**
+ * Receives 24 kHz mono 16-bit PCM chunks streamed from the in-process Rust Qwen3 engine.
+ * Backed by Android `AudioTrack`.
+ */
+interface PcmSink {
+    fun open(sampleRate: Int)
+    fun write(samples: ShortArray)
+    fun drain()
+    fun pause()
+    fun resume()
+    fun stop()
+}
+
+/**
  * JNI surface of `libmetanoia_jni.so`. The library loads on first use, not when the
  * class is initialised, so JVM tests that never open a core never load native code.
  *
@@ -79,6 +92,151 @@ object NativeCore {
         check(loaded)
         return nativeDownloadUpdate(dir)
     }
+
+    /** Hardware / Tensor G4 profile (SoC, P-core mask, NEON dotprod/i8mm, TPU note) as JSON. */
+    fun hardwareInfoJson(): String {
+        check(loaded)
+        return nativeHardwareInfo()
+    }
+
+    /** Custom Qwen3 model availability and registered clone voices as JSON. */
+    fun ttsStatusJson(modelsDir: String, voicesDir: String): String {
+        check(loaded)
+        return nativeTtsStatus(modelsDir, voicesDir)
+    }
+
+    /** Validates and registers a custom voice WAV into [voicesDir]/voices.json. */
+    fun registerVoice(voicesDir: String, name: String, wavPath: String, transcript: String): String {
+        check(loaded)
+        return nativeRegisterVoice(voicesDir, name, wavPath, transcript)
+    }
+
+    /** Removes a custom voice from [voicesDir]/voices.json and deletes its WAV/prep files. */
+    fun deleteVoice(voicesDir: String, name: String) {
+        check(loaded)
+        nativeDeleteVoice(voicesDir, name)
+    }
+
+    /** Catalog of known GGUF models and their on-disk status in [modelsDir]. */
+    fun downloadCatalogJson(modelsDir: String): String {
+        check(loaded)
+        return nativeDownloadCatalog(modelsDir)
+    }
+
+    /** Live snapshot of all GGUF and mediagrab (yt-dlp port) download jobs as JSON. */
+    fun downloadsSnapshotJson(): String {
+        check(loaded)
+        return nativeDownloadsSnapshot()
+    }
+
+    /** Starts a resumable GGUF download job into [destDir]/[fileName]. Returns `jobId`. */
+    fun startGgufDownload(url: String, destDir: String, fileName: String, expectedSha256: String): String {
+        check(loaded)
+        return nativeStartGgufDownload(url, destDir, fileName, expectedSha256)
+    }
+
+    /** Starts a pure-Rust `mediagrab` (yt-dlp port) audio extraction job. Returns `jobId`. */
+    fun startMediaGrab(url: String, cacheDir: String, startSec: Double = -1.0, endSec: Double = -1.0): String {
+        check(loaded)
+        return nativeStartMediaGrab(url, cacheDir, startSec, endSec)
+    }
+
+    /** Analyzes a WAV file: duration, suggested cleanest 10-20s span, and 64 waveform peaks. */
+    fun analyzeWavJson(wavPath: String): String {
+        check(loaded)
+        return nativeAnalyzeWav(wavPath)
+    }
+
+    /** Trims [sourceWav] to [startSec]..[endSec] at 24 kHz mono and registers it as a voice clone. */
+    fun trimAndRegisterVoice(
+        sourceWav: String,
+        voicesDir: String,
+        name: String,
+        startSec: Double,
+        endSec: Double,
+        transcript: String,
+    ): String {
+        check(loaded)
+        return nativeTrimAndRegisterVoice(sourceWav, voicesDir, name, startSec, endSec, transcript)
+    }
+
+    /** Cancels an active download job. */
+    fun cancelDownload(jobId: String): Boolean {
+        check(loaded)
+        return nativeCancelDownload(jobId)
+    }
+
+    @JvmStatic
+    private external fun nativeDownloadCatalog(modelsDir: String): String
+
+    @JvmStatic
+    private external fun nativeDownloadsSnapshot(): String
+
+    @JvmStatic
+    private external fun nativeStartGgufDownload(
+        url: String,
+        destDir: String,
+        fileName: String,
+        expectedSha256: String,
+    ): String
+
+    @JvmStatic
+    private external fun nativeStartMediaGrab(
+        url: String,
+        cacheDir: String,
+        startSec: Double,
+        endSec: Double,
+    ): String
+
+    @JvmStatic
+    private external fun nativeAnalyzeWav(wavPath: String): String
+
+    @JvmStatic
+    private external fun nativeTrimAndRegisterVoice(
+        sourceWav: String,
+        voicesDir: String,
+        name: String,
+        startSec: Double,
+        endSec: Double,
+        transcript: String,
+    ): String
+
+    @JvmStatic
+    private external fun nativeCancelDownload(jobId: String): Boolean
+
+    @JvmStatic
+    private external fun nativeHardwareInfo(): String
+
+    @JvmStatic
+    private external fun nativeTtsStatus(modelsDir: String, voicesDir: String): String
+
+    @JvmStatic
+    private external fun nativeConfigureCustomTts(
+        handle: Long,
+        enabled: Boolean,
+        modelsDir: String,
+        voicesDir: String,
+    )
+
+    @JvmStatic
+    private external fun nativeSetPcmSink(handle: Long, sink: PcmSink?)
+
+    @JvmStatic
+    private external fun nativeTtsLastError(handle: Long): String
+
+    @JvmStatic
+    private external fun nativeTtsProgress(handle: Long): String
+
+    @JvmStatic
+    private external fun nativeRegisterVoice(
+        voicesDir: String,
+        name: String,
+        wavPath: String,
+        transcript: String,
+    ): String
+
+    @JvmStatic
+    private external fun nativeDeleteVoice(voicesDir: String, name: String)
 
     @JvmStatic
     private external fun nativeDownloadUpdate(dir: String): String
@@ -140,6 +298,22 @@ object NativeCore {
         fun setSpeaker(speaker: Speaker?) {
             nativeSetSpeaker(live(), speaker)
         }
+
+        /** Attaches the PCM playback sink for in-process Qwen3 TTS (`null` detaches it). */
+        fun setPcmSink(sink: PcmSink?) {
+            nativeSetPcmSink(live(), sink)
+        }
+
+        /** Switches narration between Android system TTS and in-process Qwen3 TTS. */
+        fun configureCustomTts(enabled: Boolean, modelsDir: String, voicesDir: String) {
+            nativeConfigureCustomTts(live(), enabled, modelsDir, voicesDir)
+        }
+
+        /** Last custom TTS error message, or empty string if none. */
+        fun ttsLastError(): String = nativeTtsLastError(live())
+
+        /** Live custom TTS generation progress telemetry as JSON. */
+        fun ttsProgressJson(): String = nativeTtsProgress(live())
 
         @Synchronized
         override fun close() {

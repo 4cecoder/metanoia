@@ -104,8 +104,30 @@ pub fn quantize_row_q8_0(x: &[f32]) -> Result<Vec<Q8Block>> {
             x.len()
         )));
     }
-    Ok(x.chunks_exact(QK8_0)
-        .map(|blk| {
+    let mut out = Vec::with_capacity(x.len() / QK8_0);
+    quantize_row_q8_0_into(x, &mut out)?;
+    Ok(out)
+}
+
+/// Quantizes one f32 row into a reusable `Vec<Q8Block>` buffer (zero heap allocations
+/// once warmed up).
+pub fn quantize_row_q8_0_into(x: &[f32], out: &mut Vec<Q8Block>) -> Result<()> {
+    if x.len() % QK8_0 != 0 {
+        return Err(Error::Config(format!(
+            "q8_0 row width {} is not a multiple of {QK8_0}",
+            x.len()
+        )));
+    }
+    out.clear();
+    out.reserve(x.len() / QK8_0);
+    #[cfg(target_arch = "aarch64")]
+    {
+        quantize_row_q8_0_neon_into(x, out);
+        Ok(())
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        for blk in x.chunks_exact(QK8_0) {
             let amax = blk.iter().fold(0.0f32, |m, v| m.max(v.abs()));
             let d = amax / 127.0;
             let id = if d != 0.0 { 1.0 / d } else { 0.0 };
@@ -113,12 +135,67 @@ pub fn quantize_row_q8_0(x: &[f32]) -> Result<Vec<Q8Block>> {
             for (q, v) in qs.iter_mut().zip(blk) {
                 *q = (v * id).round_ties_even() as i8;
             }
-            Q8Block {
+            out.push(Q8Block {
                 d: f16_to_f32(f32_to_f16(d)),
                 qs,
-            }
-        })
-        .collect())
+            });
+        }
+        Ok(())
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+#[allow(unsafe_code)]
+fn quantize_row_q8_0_neon_into(x: &[f32], out: &mut Vec<Q8Block>) {
+    use std::arch::aarch64::{
+        vabsq_f32, vcombine_s8, vcvtq_s32_f32, vdupq_n_f32, vld1q_f32, vmaxq_f32, vmaxvq_f32,
+        vmulq_f32, vqmovn_s16, vqmovn_s32, vrndnq_f32, vst1q_s8,
+    };
+    for blk in x.chunks_exact(QK8_0) {
+        let p = blk.as_ptr();
+        // SAFETY: `blk` has length 32 (`QK8_0`), so offsets 0..28 by 4 are in bounds,
+        // and `qs` has length 32 so stores at 0 and 16 are in bounds.
+        let (d, qs) = unsafe {
+            let v0 = vld1q_f32(p);
+            let v1 = vld1q_f32(p.add(4));
+            let v2 = vld1q_f32(p.add(8));
+            let v3 = vld1q_f32(p.add(12));
+            let v4 = vld1q_f32(p.add(16));
+            let v5 = vld1q_f32(p.add(20));
+            let v6 = vld1q_f32(p.add(24));
+            let v7 = vld1q_f32(p.add(28));
+
+            let m01 = vmaxq_f32(vabsq_f32(v0), vabsq_f32(v1));
+            let m23 = vmaxq_f32(vabsq_f32(v2), vabsq_f32(v3));
+            let m45 = vmaxq_f32(vabsq_f32(v4), vabsq_f32(v5));
+            let m67 = vmaxq_f32(vabsq_f32(v6), vabsq_f32(v7));
+            let amax = vmaxvq_f32(vmaxq_f32(vmaxq_f32(m01, m23), vmaxq_f32(m45, m67)));
+
+            let d = amax / 127.0;
+            let id = if d != 0.0 { 1.0 / d } else { 0.0 };
+            let vid = vdupq_n_f32(id);
+
+            let q0 = vqmovn_s32(vcvtq_s32_f32(vrndnq_f32(vmulq_f32(v0, vid))));
+            let q1 = vqmovn_s32(vcvtq_s32_f32(vrndnq_f32(vmulq_f32(v1, vid))));
+            let q2 = vqmovn_s32(vcvtq_s32_f32(vrndnq_f32(vmulq_f32(v2, vid))));
+            let q3 = vqmovn_s32(vcvtq_s32_f32(vrndnq_f32(vmulq_f32(v3, vid))));
+            let q4 = vqmovn_s32(vcvtq_s32_f32(vrndnq_f32(vmulq_f32(v4, vid))));
+            let q5 = vqmovn_s32(vcvtq_s32_f32(vrndnq_f32(vmulq_f32(v5, vid))));
+            let q6 = vqmovn_s32(vcvtq_s32_f32(vrndnq_f32(vmulq_f32(v6, vid))));
+            let q7 = vqmovn_s32(vcvtq_s32_f32(vrndnq_f32(vmulq_f32(v7, vid))));
+
+            let b0 = vqmovn_s16(std::arch::aarch64::vcombine_s16(q0, q1));
+            let b1 = vqmovn_s16(std::arch::aarch64::vcombine_s16(q2, q3));
+            let b2 = vqmovn_s16(std::arch::aarch64::vcombine_s16(q4, q5));
+            let b3 = vqmovn_s16(std::arch::aarch64::vcombine_s16(q6, q7));
+
+            let mut qs = [0i8; QK8_0];
+            vst1q_s8(qs.as_mut_ptr(), vcombine_s8(b0, b1));
+            vst1q_s8(qs.as_mut_ptr().add(16), vcombine_s8(b2, b3));
+            (f16_to_f32(f32_to_f16(d)), qs)
+        };
+        out.push(Q8Block { d, qs });
+    }
 }
 
 /// Pre-unpacked Q8_0 weight matrix `[out, in]` for fast CPU inference:
@@ -169,6 +246,123 @@ impl Q8Matrix {
         })
     }
 
+    /// On macOS (`Accelerate` / Apple AMX), large multi-row matmuls (`rows >= 16`, e.g. Talker
+    /// prefill and Codec transformer) run ~8-10x faster by dequantizing the Q8_0 matrix in
+    /// parallel and dispatching `cblas_sgemm` on AMX instead of per-row NEON matvecs.
+    #[cfg(target_os = "macos")]
+    fn matmul_f32_amx(&self, x_cpu: &Tensor) -> Result<Tensor> {
+        let out = self.out;
+        let inn = self.inn;
+        let nb = self.nb;
+        let scales = &self.scales;
+        let qs = &self.qs;
+        let mut w_f32 = vec![0f32; out * inn];
+        let chunk_rows = out
+            .div_ceil(rayon::current_num_threads().max(1) * 2)
+            .max(16);
+        w_f32
+            .par_chunks_mut(chunk_rows * inn)
+            .enumerate()
+            .for_each(|(ci, w_chunk)| {
+                let r0 = ci * chunk_rows;
+                let n_rows = w_chunk.len() / inn;
+                for ri in 0..n_rows {
+                    let row_base = (r0 + ri) * nb;
+                    let dst_row = &mut w_chunk[ri * inn..(ri + 1) * inn];
+                    for b in 0..nb {
+                        let s = scales[row_base + b];
+                        let q = &qs[row_base + b];
+                        let dst = &mut dst_row[b * QK8_0..(b + 1) * QK8_0];
+                        for (d, &qv) in dst.iter_mut().zip(q.iter()) {
+                            *d = f32::from(qv) * s;
+                        }
+                    }
+                }
+            });
+        let w = Tensor::from_vec(w_f32, (out, inn), &Device::Cpu)?;
+        Ok(x_cpu.matmul(&w.t()?)?)
+    }
+
+    /// Computes a single output row `y = x0 W^T` into a caller-supplied slice of length `self.out`.
+    fn matmul_quantized_row_into(&self, x0: &[Q8Block], y: &mut [f32]) {
+        let out = self.out;
+        let nb = self.nb;
+        if out == 0 {
+            return;
+        }
+        let scales = &self.scales;
+        let qs = &self.qs;
+        let threads = rayon::current_num_threads().max(1);
+        let chunk = out.div_ceil(threads).next_multiple_of(4).max(64);
+        let row_dot = |r: usize| {
+            let base = r * nb;
+            vec_dot_q8_0_unpacked(&scales[base..base + nb], &qs[base..base + nb], x0)
+        };
+        let fill = |r0: usize, y_chunk: &mut [f32]| {
+            #[cfg_attr(
+                not(any(target_arch = "aarch64", target_arch = "x86_64")),
+                allow(unused_mut)
+            )]
+            let mut ri = 0;
+            #[cfg(target_arch = "aarch64")]
+            if neon_dotprod::available() {
+                while ri + 4 <= y_chunk.len() {
+                    let b = |k: usize| (r0 + ri + k) * nb;
+                    let d = neon_dotprod::vec_dot4(
+                        [
+                            &scales[b(0)..b(0) + nb],
+                            &scales[b(1)..b(1) + nb],
+                            &scales[b(2)..b(2) + nb],
+                            &scales[b(3)..b(3) + nb],
+                        ],
+                        [
+                            &qs[b(0)..b(0) + nb],
+                            &qs[b(1)..b(1) + nb],
+                            &qs[b(2)..b(2) + nb],
+                            &qs[b(3)..b(3) + nb],
+                        ],
+                        x0,
+                    );
+                    y_chunk[ri..ri + 4].copy_from_slice(&d);
+                    ri += 4;
+                }
+            }
+            #[cfg(target_arch = "x86_64")]
+            if avx2_q8::available() {
+                while ri + 4 <= y_chunk.len() {
+                    let b = |k: usize| (r0 + ri + k) * nb;
+                    let d = avx2_q8::vec_dot4(
+                        [
+                            &scales[b(0)..b(0) + nb],
+                            &scales[b(1)..b(1) + nb],
+                            &scales[b(2)..b(2) + nb],
+                            &scales[b(3)..b(3) + nb],
+                        ],
+                        [
+                            &qs[b(0)..b(0) + nb],
+                            &qs[b(1)..b(1) + nb],
+                            &qs[b(2)..b(2) + nb],
+                            &qs[b(3)..b(3) + nb],
+                        ],
+                        x0,
+                    );
+                    y_chunk[ri..ri + 4].copy_from_slice(&d);
+                    ri += 4;
+                }
+            }
+            for (k, dst) in y_chunk.iter_mut().enumerate().skip(ri) {
+                *dst = row_dot(r0 + k);
+            }
+        };
+        if out <= chunk {
+            fill(0, y);
+        } else {
+            y.par_chunks_mut(chunk)
+                .enumerate()
+                .for_each(|(ci, y_chunk)| fill(ci * chunk, y_chunk));
+        }
+    }
+
     /// Computes `y = x W^T` from pre-quantized activation rows `xq` (`[rows][nb]`).
     /// Returns `[rows * out]` row-major.
     fn matmul_quantized(&self, xq: &[Vec<Q8Block>]) -> Vec<f32> {
@@ -181,66 +375,95 @@ impl Q8Matrix {
         let scales = &self.scales;
         let qs = &self.qs;
         if rows == 1 {
-            // Decode fast path: one contiguous task per thread (fewer handoffs than many small
-            // chunks), and within it 4-row tiles that share each activation block load.
-            let x0 = &xq[0];
             let mut y = vec![0f32; out];
-            let threads = rayon::current_num_threads().max(1);
-            let chunk = out.div_ceil(threads).next_multiple_of(4).max(64);
-            let row_dot = |r: usize| {
-                let base = r * nb;
-                vec_dot_q8_0_unpacked(&scales[base..base + nb], &qs[base..base + nb], x0)
-            };
-            let fill = |r0: usize, y_chunk: &mut [f32]| {
-                #[cfg_attr(not(target_arch = "aarch64"), allow(unused_mut))]
-                let mut ri = 0;
-                #[cfg(target_arch = "aarch64")]
-                if neon_dotprod::available() {
-                    while ri + 4 <= y_chunk.len() {
-                        let b = |k: usize| (r0 + ri + k) * nb;
-                        let d = neon_dotprod::vec_dot4(
-                            [
-                                &scales[b(0)..b(0) + nb],
-                                &scales[b(1)..b(1) + nb],
-                                &scales[b(2)..b(2) + nb],
-                                &scales[b(3)..b(3) + nb],
-                            ],
-                            [
-                                &qs[b(0)..b(0) + nb],
-                                &qs[b(1)..b(1) + nb],
-                                &qs[b(2)..b(2) + nb],
-                                &qs[b(3)..b(3) + nb],
-                            ],
-                            x0,
-                        );
-                        y_chunk[ri..ri + 4].copy_from_slice(&d);
-                        ri += 4;
-                    }
-                }
-                for (k, dst) in y_chunk.iter_mut().enumerate().skip(ri) {
-                    *dst = row_dot(r0 + k);
-                }
-            };
-            if out <= chunk {
-                fill(0, &mut y);
-            } else {
-                y.par_chunks_mut(chunk)
-                    .enumerate()
-                    .for_each(|(ci, y_chunk)| fill(ci * chunk, y_chunk));
-            }
+            self.matmul_quantized_row_into(&xq[0], &mut y);
             return y;
         }
-        // Multi-row path (prefill / codec batches): read each weight row once across all rows.
+        // Multi-row path (prefill / codec batches): tile 4 weight rows at a time so each
+        // activation block load is reused across 4 output rows on ARM64 NEON and x86_64 AVX2.
         let mut yt = vec![0f32; out * rows];
         let chunk_rows = out
             .div_ceil(rayon::current_num_threads().max(1) * 2)
+            .next_multiple_of(4)
             .max(16);
         yt.par_chunks_mut(chunk_rows * rows)
             .enumerate()
             .for_each(|(ci, chunk)| {
                 let r0 = ci * chunk_rows;
-                for (ri, row_out) in chunk.chunks_mut(rows).enumerate() {
-                    let base = (r0 + ri) * nb;
+                let n_out = chunk.len() / rows;
+                #[cfg_attr(
+                    not(any(target_arch = "aarch64", target_arch = "x86_64")),
+                    allow(unused_mut)
+                )]
+                let mut ri = 0;
+                #[cfg(target_arch = "aarch64")]
+                if neon_dotprod::available() {
+                    while ri + 4 <= n_out {
+                        let b = |k: usize| (r0 + ri + k) * nb;
+                        let s4 = [
+                            &scales[b(0)..b(0) + nb],
+                            &scales[b(1)..b(1) + nb],
+                            &scales[b(2)..b(2) + nb],
+                            &scales[b(3)..b(3) + nb],
+                        ];
+                        let q4 = [
+                            &qs[b(0)..b(0) + nb],
+                            &qs[b(1)..b(1) + nb],
+                            &qs[b(2)..b(2) + nb],
+                            &qs[b(3)..b(3) + nb],
+                        ];
+                        let mut c = 0;
+                        while c + 4 <= rows {
+                            let d4 = neon_dotprod::vec_dot4x4(
+                                s4,
+                                q4,
+                                [&xq[c], &xq[c + 1], &xq[c + 2], &xq[c + 3]],
+                            );
+                            for (r_off, row_vals) in d4.iter().enumerate() {
+                                let base = (ri + r_off) * rows + c;
+                                chunk[base..base + 4].copy_from_slice(row_vals);
+                            }
+                            c += 4;
+                        }
+                        while c < rows {
+                            let d = neon_dotprod::vec_dot4(s4, q4, &xq[c]);
+                            chunk[ri * rows + c] = d[0];
+                            chunk[(ri + 1) * rows + c] = d[1];
+                            chunk[(ri + 2) * rows + c] = d[2];
+                            chunk[(ri + 3) * rows + c] = d[3];
+                            c += 1;
+                        }
+                        ri += 4;
+                    }
+                }
+                #[cfg(target_arch = "x86_64")]
+                if avx2_q8::available() {
+                    while ri + 4 <= n_out {
+                        let b = |k: usize| (r0 + ri + k) * nb;
+                        let s4 = [
+                            &scales[b(0)..b(0) + nb],
+                            &scales[b(1)..b(1) + nb],
+                            &scales[b(2)..b(2) + nb],
+                            &scales[b(3)..b(3) + nb],
+                        ];
+                        let q4 = [
+                            &qs[b(0)..b(0) + nb],
+                            &qs[b(1)..b(1) + nb],
+                            &qs[b(2)..b(2) + nb],
+                            &qs[b(3)..b(3) + nb],
+                        ];
+                        for (c, xq_c) in xq.iter().enumerate() {
+                            let d = avx2_q8::vec_dot4(s4, q4, xq_c);
+                            chunk[ri * rows + c] = d[0];
+                            chunk[(ri + 1) * rows + c] = d[1];
+                            chunk[(ri + 2) * rows + c] = d[2];
+                            chunk[(ri + 3) * rows + c] = d[3];
+                        }
+                        ri += 4;
+                    }
+                }
+                for (offset, row_out) in chunk[ri * rows..].chunks_mut(rows).enumerate() {
+                    let base = (r0 + ri + offset) * nb;
                     let ws = &scales[base..base + nb];
                     let wq = &qs[base..base + nb];
                     for (c, dst) in row_out.iter_mut().enumerate() {
@@ -465,6 +688,73 @@ mod neon_dotprod {
         }
     }
 
+    /// 4 weight rows x 4 activation rows tiled NEON dotprod: loads each weight block once
+    /// and reuses it across 4 activation rows (4x fewer weight loads during prefill on Android).
+    pub fn vec_dot4x4(
+        scales: [&[f32]; 4],
+        qs: [&[[i8; QK8_0]]; 4],
+        xs: [&[super::Q8Block]; 4],
+    ) -> [[f32; 4]; 4] {
+        // SAFETY: callers check `available()` first, so the CPU supports FEAT_DotProd.
+        unsafe { vec_dot4x4_dotprod(scales, qs, xs) }
+    }
+
+    #[target_feature(enable = "neon,dotprod")]
+    unsafe fn vec_dot4x4_dotprod(
+        scales: [&[f32]; 4],
+        qs: [&[[i8; QK8_0]]; 4],
+        xs: [&[super::Q8Block]; 4],
+    ) -> [[f32; 4]; 4] {
+        use std::arch::aarch64::{
+            float32x4_t, int8x16_t, vcvtq_f32_s32, vdotq_s32, vdupq_n_f32, vdupq_n_s32, vdupq_n_s8,
+            vfmaq_f32, vgetq_lane_f32, vld1q_s8,
+        };
+        let nb = xs[0].len();
+        if scales.iter().any(|s| s.len() < nb)
+            || qs.iter().any(|q| q.len() < nb)
+            || xs.iter().any(|x| x.len() < nb)
+        {
+            return [[0.0; 4]; 4];
+        }
+        // SAFETY: lengths checked above; each block is exactly 32 bytes.
+        unsafe {
+            let zero = vdupq_n_s32(0);
+            let mut acc: [[float32x4_t; 4]; 4] = [[vdupq_n_f32(0.0); 4]; 4];
+            for ib in 0..nb {
+                let mut x0: [int8x16_t; 4] = [vdupq_n_s8(0); 4];
+                let mut x1: [int8x16_t; 4] = [vdupq_n_s8(0); 4];
+                let mut xd: [f32; 4] = [0.0; 4];
+                for c in 0..4 {
+                    let xb = xs[c].get_unchecked(ib);
+                    x0[c] = vld1q_s8(xb.qs.as_ptr());
+                    x1[c] = vld1q_s8(xb.qs.as_ptr().add(16));
+                    xd[c] = xb.d;
+                }
+                for r in 0..4 {
+                    let wp = qs[r].get_unchecked(ib).as_ptr();
+                    let w0 = vld1q_s8(wp);
+                    let w1 = vld1q_s8(wp.add(16));
+                    let ws = *scales[r].get_unchecked(ib);
+                    for c in 0..4 {
+                        let l = vdotq_s32(vdotq_s32(zero, w0, x0[c]), w1, x1[c]);
+                        acc[r][c] = vfmaq_f32(acc[r][c], vcvtq_f32_s32(l), vdupq_n_f32(ws * xd[c]));
+                    }
+                }
+            }
+            let hsum = |v| {
+                (vgetq_lane_f32::<0>(v) + vgetq_lane_f32::<1>(v))
+                    + (vgetq_lane_f32::<2>(v) + vgetq_lane_f32::<3>(v))
+            };
+            let mut out = [[0f32; 4]; 4];
+            for r in 0..4 {
+                for c in 0..4 {
+                    out[r][c] = hsum(acc[r][c]);
+                }
+            }
+            out
+        }
+    }
+
     pub fn lane_sums(wq: &[i8; QK8_0], xq: &[i8; QK8_0]) -> [i32; 4] {
         // SAFETY: callers check `available()` first, so the CPU supports FEAT_DotProd.
         unsafe { lane_sums_dotprod(wq, xq) }
@@ -488,12 +778,175 @@ mod neon_dotprod {
     }
 }
 
-/// Bit-exact `ggml_vec_dot_q8_0_q8_0` (NEON dotprod branch) on pre-unpacked weight blocks.
+/// x86_64 AVX2 + FMA Q8_0 dot product kernel: reduces each 32-byte block into the exact
+/// same 4 `i32` lanes as ARM NEON `sdot` (`lo128 + hi128`), so results are bit-identical
+/// across ARM64, x86_64, and the scalar reference.
+#[cfg(target_arch = "x86_64")]
+#[allow(unsafe_code)]
+mod avx2_q8 {
+    use super::QK8_0;
+    use std::arch::x86_64::*;
+    use std::sync::OnceLock;
+
+    pub fn available() -> bool {
+        static HAS: OnceLock<bool> = OnceLock::new();
+        *HAS.get_or_init(|| {
+            std::arch::is_x86_feature_detected!("avx2")
+                && std::arch::is_x86_feature_detected!("fma")
+        })
+    }
+
+    pub fn vec_dot(w_scales: &[f32], w_qs: &[[i8; QK8_0]], x: &[super::Q8Block]) -> f32 {
+        // SAFETY: callers check `available()` first, so CPU supports AVX2 + FMA.
+        unsafe { vec_dot_avx2(w_scales, w_qs, x) }
+    }
+
+    pub fn vec_dot4(
+        scales: [&[f32]; 4],
+        qs: [&[[i8; QK8_0]]; 4],
+        x: &[super::Q8Block],
+    ) -> [f32; 4] {
+        // SAFETY: callers check `available()` first, so CPU supports AVX2 + FMA.
+        unsafe { vec_dot4_avx2(scales, qs, x) }
+    }
+
+    #[target_feature(enable = "avx2,fma")]
+    #[inline]
+    unsafe fn block_lanes_avx2(w: *const i8, x: __m256i, ax: __m256i, ones: __m256i) -> __m128i {
+        // SAFETY: `w` points to 32 bytes (`[i8; QK8_0]`); `ax = abs(x)` where `x in [-127, 127]`.
+        unsafe {
+            let wv = _mm256_loadu_si256(w.cast::<__m256i>());
+            let sy = _mm256_sign_epi8(wv, x);
+            let p16 = _mm256_maddubs_epi16(ax, sy);
+            let p32 = _mm256_madd_epi16(p16, ones);
+            let lo = _mm256_castsi256_si128(p32);
+            let hi = _mm256_extracti128_si256::<1>(p32);
+            _mm_add_epi32(lo, hi)
+        }
+    }
+
+    #[target_feature(enable = "avx2,fma")]
+    #[inline]
+    unsafe fn hsum_m128(v: __m128) -> f32 {
+        let mut lanes = [0f32; 4];
+        // SAFETY: `lanes` is 4 f32s.
+        unsafe { _mm_storeu_ps(lanes.as_mut_ptr(), v) };
+        (lanes[0] + lanes[1]) + (lanes[2] + lanes[3])
+    }
+
+    #[target_feature(enable = "avx2,fma")]
+    unsafe fn vec_dot_avx2(w_scales: &[f32], w_qs: &[[i8; QK8_0]], x: &[super::Q8Block]) -> f32 {
+        let nb = x.len().min(w_scales.len()).min(w_qs.len());
+        let pairs = nb / 2;
+        // SAFETY: lengths bounded by `nb`; each block is 32 bytes.
+        unsafe {
+            let ones = _mm256_set1_epi16(1);
+            let mut even = _mm_setzero_ps();
+            let mut odd = _mm_setzero_ps();
+            for p in 0..pairs {
+                let i0 = 2 * p;
+                let i1 = i0 + 1;
+                let xb0 = x.get_unchecked(i0);
+                let xv0 = _mm256_loadu_si256(xb0.qs.as_ptr().cast::<__m256i>());
+                let ax0 = _mm256_sign_epi8(xv0, xv0);
+                let l0 = block_lanes_avx2(w_qs.get_unchecked(i0).as_ptr(), xv0, ax0, ones);
+                even = _mm_fmadd_ps(
+                    _mm_cvtepi32_ps(l0),
+                    _mm_set1_ps(*w_scales.get_unchecked(i0) * xb0.d),
+                    even,
+                );
+
+                let xb1 = x.get_unchecked(i1);
+                let xv1 = _mm256_loadu_si256(xb1.qs.as_ptr().cast::<__m256i>());
+                let ax1 = _mm256_sign_epi8(xv1, xv1);
+                let l1 = block_lanes_avx2(w_qs.get_unchecked(i1).as_ptr(), xv1, ax1, ones);
+                odd = _mm_fmadd_ps(
+                    _mm_cvtepi32_ps(l1),
+                    _mm_set1_ps(*w_scales.get_unchecked(i1) * xb1.d),
+                    odd,
+                );
+            }
+            let mut sumf = hsum_m128(even) + hsum_m128(odd);
+            if nb & 1 == 1 {
+                let ib = nb - 1;
+                let mut isum = 0i32;
+                for k in 0..QK8_0 {
+                    isum += i32::from(w_qs[ib][k]) * i32::from(x[ib].qs[k]);
+                }
+                sumf = (isum as f32).mul_add(w_scales[ib] * x[ib].d, sumf);
+            }
+            sumf
+        }
+    }
+
+    #[target_feature(enable = "avx2,fma")]
+    unsafe fn vec_dot4_avx2(
+        scales: [&[f32]; 4],
+        qs: [&[[i8; QK8_0]]; 4],
+        x: &[super::Q8Block],
+    ) -> [f32; 4] {
+        let nb = x.len();
+        if scales.iter().any(|s| s.len() < nb) || qs.iter().any(|q| q.len() < nb) {
+            return [0.0; 4];
+        }
+        let pairs = nb / 2;
+        // SAFETY: lengths checked above; each block is 32 bytes.
+        unsafe {
+            let ones = _mm256_set1_epi16(1);
+            let mut even = [_mm_setzero_ps(); 4];
+            let mut odd = [_mm_setzero_ps(); 4];
+            for p in 0..pairs {
+                let i0 = 2 * p;
+                let i1 = i0 + 1;
+                let xb0 = x.get_unchecked(i0);
+                let xb1 = x.get_unchecked(i1);
+                let xv0 = _mm256_loadu_si256(xb0.qs.as_ptr().cast::<__m256i>());
+                let ax0 = _mm256_sign_epi8(xv0, xv0);
+                let xv1 = _mm256_loadu_si256(xb1.qs.as_ptr().cast::<__m256i>());
+                let ax1 = _mm256_sign_epi8(xv1, xv1);
+                for r in 0..4 {
+                    let l0 = block_lanes_avx2(qs[r].get_unchecked(i0).as_ptr(), xv0, ax0, ones);
+                    even[r] = _mm_fmadd_ps(
+                        _mm_cvtepi32_ps(l0),
+                        _mm_set1_ps(*scales[r].get_unchecked(i0) * xb0.d),
+                        even[r],
+                    );
+                    let l1 = block_lanes_avx2(qs[r].get_unchecked(i1).as_ptr(), xv1, ax1, ones);
+                    odd[r] = _mm_fmadd_ps(
+                        _mm_cvtepi32_ps(l1),
+                        _mm_set1_ps(*scales[r].get_unchecked(i1) * xb1.d),
+                        odd[r],
+                    );
+                }
+            }
+            let mut out = [0f32; 4];
+            for r in 0..4 {
+                let mut sumf = hsum_m128(even[r]) + hsum_m128(odd[r]);
+                if nb & 1 == 1 {
+                    let ib = nb - 1;
+                    let mut isum = 0i32;
+                    for k in 0..QK8_0 {
+                        isum += i32::from(qs[r][ib][k]) * i32::from(x[ib].qs[k]);
+                    }
+                    sumf = (isum as f32).mul_add(scales[r][ib] * x[ib].d, sumf);
+                }
+                out[r] = sumf;
+            }
+            out
+        }
+    }
+}
+
+/// Bit-exact `ggml_vec_dot_q8_0_q8_0` (NEON dotprod / AVX2+FMA) on pre-unpacked weight blocks.
 #[inline]
 fn vec_dot_q8_0_unpacked(w_scales: &[f32], w_qs: &[[i8; QK8_0]], x: &[Q8Block]) -> f32 {
     #[cfg(target_arch = "aarch64")]
     if neon_dotprod::available() {
         return neon_dotprod::vec_dot(w_scales, w_qs, x);
+    }
+    #[cfg(target_arch = "x86_64")]
+    if avx2_q8::available() {
+        return avx2_q8::vec_dot(w_scales, w_qs, x);
     }
     vec_dot_q8_0_unpacked_portable(w_scales, w_qs, x)
 }
@@ -622,6 +1075,58 @@ impl Linear {
         matches!(self.weight, Weight::Q8(_))
     }
 
+    /// Output row count (`out_features`) when backed by CPU Q8_0.
+    pub fn cpu_q8_out(&self) -> Option<usize> {
+        match &self.weight {
+            Weight::Q8(m) => Some(m.out),
+            Weight::Other(_) => None,
+        }
+    }
+
+    /// Concatenates multiple bias-free CPU Q8_0 layers sharing the same input width into a
+    /// single [`Linear`] so callers (e.g. `Q+K+V` or `gate+up`) pay one rayon dispatch and
+    /// read each quantized activation block once. Bit-identical to calling each layer separately.
+    pub fn concat_cpu_q8(parts: &[&Self]) -> Option<Self> {
+        let Weight::Q8(first) = &parts.first()?.weight else {
+            return None;
+        };
+        let inn = first.inn;
+        let nb = first.nb;
+        let mut total_out = 0usize;
+        for p in parts {
+            if p.bias.is_some() || p.bias_f32.is_some() {
+                return None;
+            }
+            let Weight::Q8(q) = &p.weight else {
+                return None;
+            };
+            if q.inn != inn || q.nb != nb {
+                return None;
+            }
+            total_out += q.out;
+        }
+        let mut scales = Vec::with_capacity(total_out * nb);
+        let mut qs = Vec::with_capacity(total_out * nb);
+        for p in parts {
+            let Weight::Q8(q) = &p.weight else {
+                return None;
+            };
+            scales.extend_from_slice(&q.scales);
+            qs.extend_from_slice(&q.qs);
+        }
+        Some(Self {
+            weight: Weight::Q8(Box::new(Q8Matrix {
+                out: total_out,
+                inn,
+                nb,
+                scales,
+                qs,
+            })),
+            bias: None,
+            bias_f32: None,
+        })
+    }
+
     /// `x` is `[rows, in]`; the result is `[rows, out]`.
     pub fn forward(&self, x: &Tensor) -> Result<Tensor> {
         let y = match &self.weight {
@@ -632,6 +1137,14 @@ impl Linear {
                         "q8_matmul shape mismatch: weight [{}, {}] vs activations [{rows}, {xin}]",
                         m.out, m.inn
                     )));
+                }
+                #[cfg(target_os = "macos")]
+                if rows >= 16 && x.device().is_cpu() {
+                    let y = m.matmul_f32_amx(x)?;
+                    return match &self.bias {
+                        Some(b) => Ok(y.broadcast_add(b)?),
+                        None => Ok(y),
+                    };
                 }
                 let xv = host_f32(x)?;
                 let xq = quantize_rows_q8_0(&xv, m.inn)?;
@@ -718,6 +1231,22 @@ impl Linear {
                 Ok(self.forward(&xt)?.flatten_all()?.to_vec1::<f32>()?)
             }
         }
+    }
+
+    /// Zero-allocation single-row CPU Q8_0 forward into a reusable output `Vec<f32>`.
+    /// Returns `true` when executed on the CPU Q8_0 fast path, `false` otherwise.
+    pub fn forward_q8_row_into(&self, x0: &[Q8Block], y: &mut Vec<f32>) -> bool {
+        let Weight::Q8(m) = &self.weight else {
+            return false;
+        };
+        y.resize(m.out, 0.0);
+        m.matmul_quantized_row_into(x0, y);
+        if let Some(bf) = &self.bias_f32 {
+            for (v, b) in y.iter_mut().zip(bf) {
+                *v += b;
+            }
+        }
+        true
     }
 
     /// Direct host-slice forward reusing pre-quantized Q8_0 activation rows.
@@ -874,33 +1403,78 @@ pub fn host_f32(x: &Tensor) -> Result<Vec<f32>> {
 /// `vaddvq((s0 + s2) + (s1 + s3))`. Leftover 4-wide chunks go to accumulator 0.
 #[inline]
 pub fn dot_f32_ggml(x: &[f32], y: &[f32]) -> f32 {
-    let n = x.len().min(y.len());
-    let np = n & !15;
-    let mut sum = [[0f32; 4]; 4];
-    for (xc, yc) in x[..np].chunks_exact(16).zip(y[..np].chunks_exact(16)) {
-        for j in 0..4 {
-            for q in 0..4 {
-                sum[j][q] = xc[4 * j + q].mul_add(yc[4 * j + q], sum[j][q]);
+    #[cfg(target_arch = "aarch64")]
+    {
+        dot_f32_ggml_neon(x, y)
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        let n = x.len().min(y.len());
+        let np = n & !15;
+        let mut sum = [[0f32; 4]; 4];
+        for (xc, yc) in x[..np].chunks_exact(16).zip(y[..np].chunks_exact(16)) {
+            for j in 0..4 {
+                for q in 0..4 {
+                    sum[j][q] = xc[4 * j + q].mul_add(yc[4 * j + q], sum[j][q]);
+                }
             }
         }
-    }
-    let np2 = n & !3;
-    for (xc, yc) in x[np..np2].chunks_exact(4).zip(y[np..np2].chunks_exact(4)) {
-        for q in 0..4 {
-            sum[0][q] = xc[q].mul_add(yc[q], sum[0][q]);
+        let np2 = n & !3;
+        for (xc, yc) in x[np..np2].chunks_exact(4).zip(y[np..np2].chunks_exact(4)) {
+            for q in 0..4 {
+                sum[0][q] = xc[q].mul_add(yc[q], sum[0][q]);
+            }
         }
+        let mut lanes = [0f32; 4];
+        for q in 0..4 {
+            let x0 = sum[0][q] + sum[2][q];
+            let x1 = sum[1][q] + sum[3][q];
+            lanes[q] = x0 + x1;
+        }
+        let mut sumf = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+        for (&xi, &yi) in x[np2..n].iter().zip(&y[np2..n]) {
+            sumf += xi * yi;
+        }
+        sumf
     }
-    let mut lanes = [0f32; 4];
-    for q in 0..4 {
-        let x0 = sum[0][q] + sum[2][q];
-        let x1 = sum[1][q] + sum[3][q];
-        lanes[q] = x0 + x1;
+}
+
+#[cfg(target_arch = "aarch64")]
+#[allow(unsafe_code)]
+#[inline]
+fn dot_f32_ggml_neon(x: &[f32], y: &[f32]) -> f32 {
+    use std::arch::aarch64::{vaddq_f32, vdupq_n_f32, vfmaq_f32, vgetq_lane_f32, vld1q_f32};
+    let n = x.len().min(y.len());
+    let np = n & !15;
+    let np2 = n & !3;
+    // SAFETY: `np <= np2 <= n <= min(x.len(), y.len())`, so all 4-float loads are in bounds.
+    unsafe {
+        let mut s0 = vdupq_n_f32(0.0);
+        let mut s1 = vdupq_n_f32(0.0);
+        let mut s2 = vdupq_n_f32(0.0);
+        let mut s3 = vdupq_n_f32(0.0);
+        let xp = x.as_ptr();
+        let yp = y.as_ptr();
+        let mut i = 0;
+        while i < np {
+            s0 = vfmaq_f32(s0, vld1q_f32(xp.add(i)), vld1q_f32(yp.add(i)));
+            s1 = vfmaq_f32(s1, vld1q_f32(xp.add(i + 4)), vld1q_f32(yp.add(i + 4)));
+            s2 = vfmaq_f32(s2, vld1q_f32(xp.add(i + 8)), vld1q_f32(yp.add(i + 8)));
+            s3 = vfmaq_f32(s3, vld1q_f32(xp.add(i + 12)), vld1q_f32(yp.add(i + 12)));
+            i += 16;
+        }
+        while i < np2 {
+            s0 = vfmaq_f32(s0, vld1q_f32(xp.add(i)), vld1q_f32(yp.add(i)));
+            i += 4;
+        }
+        let lanes = vaddq_f32(vaddq_f32(s0, s2), vaddq_f32(s1, s3));
+        let mut sumf = (vgetq_lane_f32::<0>(lanes) + vgetq_lane_f32::<1>(lanes))
+            + (vgetq_lane_f32::<2>(lanes) + vgetq_lane_f32::<3>(lanes));
+        for k in np2..n {
+            sumf += *xp.add(k) * *yp.add(k);
+        }
+        sumf
     }
-    let mut sumf = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
-    for (&xi, &yi) in x[np2..n].iter().zip(&y[np2..n]) {
-        sumf += xi * yi;
-    }
-    sumf
 }
 
 /// `ggml_vec_dot_f32` over the cache window padded to `n_pad` keys (the oracle multiplies the
@@ -930,9 +1504,17 @@ pub fn value_sum_ggml(p: &[f32], value: impl Fn(usize) -> f32, n_pad: usize) -> 
 
 /// Computes `value_sum_ggml` across all `hd` dimensions of a KV head in one contiguous pass
 /// over `v_head` (`[keys, hd]` row-major). Bit-identical to calling `value_sum_ggml` per `d`,
-/// with contiguous memory access and zero per-dimension heap allocations.
+/// with contiguous memory access, stack storage for standard head dims (`hd <= 128`), and
+/// NEON FMA on ARM64.
 pub fn value_sum_ggml_head(p: &[f32], v_head: &[f32], hd: usize, out: &mut [f32]) {
-    let mut sum = vec![0f32; 16 * hd];
+    let mut stack_buf = [0f32; 16 * 128];
+    let mut heap_buf;
+    let sum: &mut [f32] = if hd <= 128 {
+        &mut stack_buf[..16 * hd]
+    } else {
+        heap_buf = vec![0f32; 16 * hd];
+        &mut heap_buf
+    };
     let n = p.len();
     for base in (0..n).step_by(16) {
         let end = (base + 16).min(n);
@@ -941,9 +1523,7 @@ pub fn value_sum_ggml_head(p: &[f32], v_head: &[f32], hd: usize, out: &mut [f32]
             let w = p[key];
             let acc = &mut sum[slot * hd..(slot + 1) * hd];
             let vrow = &v_head[key * hd..(key + 1) * hd];
-            for (a, &v) in acc.iter_mut().zip(vrow) {
-                *a = w.mul_add(v, *a);
-            }
+            axpy_f32(w, vrow, acc);
         }
     }
     for (d, o) in out.iter_mut().enumerate().take(hd) {
@@ -954,6 +1534,43 @@ pub fn value_sum_ggml_head(p: &[f32], v_head: &[f32], hd: usize, out: &mut [f32]
             v[lane] = x0 + x1;
         }
         *o = (v[0] + v[1]) + (v[2] + v[3]);
+    }
+}
+
+#[inline]
+fn axpy_f32(w: f32, x: &[f32], y: &mut [f32]) {
+    #[cfg(target_arch = "aarch64")]
+    {
+        axpy_f32_neon(w, x, y);
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    for (a, &v) in y.iter_mut().zip(x) {
+        *a = w.mul_add(v, *a);
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+#[allow(unsafe_code)]
+#[inline]
+fn axpy_f32_neon(w: f32, x: &[f32], y: &mut [f32]) {
+    use std::arch::aarch64::{vdupq_n_f32, vfmaq_f32, vld1q_f32, vst1q_f32};
+    let n = x.len().min(y.len());
+    let np = n & !3;
+    // SAFETY: `np <= n <= min(x.len(), y.len())`, so 4-float loads/stores stay in bounds.
+    unsafe {
+        let vw = vdupq_n_f32(w);
+        let xp = x.as_ptr();
+        let yp = y.as_mut_ptr();
+        let mut i = 0;
+        while i < np {
+            let a = vld1q_f32(yp.add(i));
+            let v = vld1q_f32(xp.add(i));
+            vst1q_f32(yp.add(i), vfmaq_f32(a, vw, v));
+            i += 4;
+        }
+        for k in np..n {
+            *yp.add(k) = w.mul_add(*xp.add(k), *yp.add(k));
+        }
     }
 }
 

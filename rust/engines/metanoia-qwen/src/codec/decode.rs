@@ -436,49 +436,58 @@ impl ConvF16 {
         dims_check(x.len(), t, self.ic)?;
         let (ic, k, d) = (self.ic, self.k, self.dilation);
         let pad = (k - 1) * d;
-        let xr = round_f16_vec(x);
+        // Only pay for software f16 activation rounding on the bit-exact parity path.
+        let xr_owned;
+        let xr: &[f32] = if self.w_flat.is_some() {
+            xr_owned = round_f16_vec(x);
+            &xr_owned
+        } else {
+            x
+        };
         let mut out = Vec::with_capacity(t * self.oc);
         // The bit-exact path depends on the whole product's row count: one chunk.
         let chunk = if self.w_flat.is_some() { t } else { ROW_CHUNK };
         for n0 in (0..t).step_by(chunk) {
             let n1 = (n0 + chunk).min(t);
             let rows = n1 - n0;
-            let col = if self.w_flat.is_some() {
-                let mut col = vec![0f32; rows * k * ic];
-                col.par_chunks_mut(k * ic).enumerate().for_each(|(r, row)| {
-                    let n = n0 + r;
-                    for j in 0..k {
-                        let src = n + j * d;
-                        if src >= pad {
-                            let s = src - pad;
-                            for i in 0..ic {
-                                row[i * k + j] = xr[s * ic + i];
+            let mut y = match &self.w_flat {
+                Some(wf) => {
+                    let mut col = vec![0f32; rows * k * ic];
+                    col.par_chunks_mut(k * ic).enumerate().for_each(|(r, row)| {
+                        let n = n0 + r;
+                        for j in 0..k {
+                            let src = n + j * d;
+                            if src >= pad {
+                                let s = src - pad;
+                                for i in 0..ic {
+                                    row[i * k + j] = xr[s * ic + i];
+                                }
                             }
                         }
-                    }
-                });
-                col
-            } else if k == 1 {
-                xr[n0 * ic..n1 * ic].to_vec()
-            } else {
-                let mut col = vec![0f32; rows * k * ic];
-                col.par_chunks_mut(k * ic).enumerate().for_each(|(r, row)| {
-                    let n = n0 + r;
-                    for j in 0..k {
-                        let src = n + j * d;
-                        if src >= pad {
-                            let s = src - pad;
-                            row[j * ic..(j + 1) * ic].copy_from_slice(&xr[s * ic..(s + 1) * ic]);
+                    });
+                    matmul_f16_nt(&col, rows, k * ic, wf, self.oc)
+                }
+                None if k == 1 => matmul_nt_slice(&xr[n0 * ic..n1 * ic], rows, ic, &self.w)?,
+                None => {
+                    let mut col = vec![0f32; rows * k * ic];
+                    col.par_chunks_mut(k * ic).enumerate().for_each(|(r, row)| {
+                        let n = n0 + r;
+                        for j in 0..k {
+                            let src = n + j * d;
+                            if src >= pad {
+                                let s = src - pad;
+                                row[j * ic..(j + 1) * ic]
+                                    .copy_from_slice(&xr[s * ic..(s + 1) * ic]);
+                            }
                         }
-                    }
-                });
-                col
-            };
-            let mut y = match &self.w_flat {
-                Some(wf) => matmul_f16_nt(&col, rows, k * ic, wf, self.oc),
-                None => matmul_nt(col, rows, k * ic, &self.w)?,
+                    });
+                    matmul_nt(col, rows, k * ic, &self.w)?
+                }
             };
             add_bias_par(&mut y, self.oc, &self.bias);
+            if n0 == 0 && n1 == t {
+                return Ok(y);
+            }
             out.extend_from_slice(&y);
         }
         Ok(out)
@@ -554,7 +563,7 @@ impl TConv {
             let n1 = (n0 + frames).min(t);
             let col = match &self.w_flat {
                 Some(wf) => matmul_f32_nt(&x[n0 * ic..n1 * ic], n1 - n0, ic, wf, k * oc),
-                None => matmul_nt(x[n0 * ic..n1 * ic].to_vec(), n1 - n0, ic, &self.w)?,
+                None => matmul_nt_slice(&x[n0 * ic..n1 * ic], n1 - n0, ic, &self.w)?,
             };
             let r0 = n0 * stride;
             let r1 = keep.min((n1 - 1) * stride + k);
@@ -582,17 +591,82 @@ impl TConv {
     }
 }
 
-/// SnakeBeta in place, parallel over rows.
+/// SnakeBeta in place, parallel over rows. Uses 4-wide NEON vectorized `sin` on ARM64
+/// (eliminating tens of millions of scalar `libm::sinf` calls per clip).
 fn snake_inplace(x: &mut [f32], c: usize, p: &SnakeParams) {
     let rows = (8192 / c).max(1);
     x.par_chunks_mut(c * rows).for_each(|blk| {
         for row in blk.chunks_exact_mut(c) {
-            for (v, (ai, bi)) in row.iter_mut().zip(p.a.iter().zip(&p.inv_b)) {
-                let s = (ai * *v).sin();
-                *v += s * s * bi;
-            }
+            snake_row(row, &p.a, &p.inv_b);
         }
     });
+}
+
+#[inline]
+fn snake_row(row: &mut [f32], a: &[f32], inv_b: &[f32]) {
+    #[cfg(target_arch = "aarch64")]
+    {
+        snake_row_neon(row, a, inv_b);
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    for (v, (ai, bi)) in row.iter_mut().zip(a.iter().zip(inv_b)) {
+        let s = (ai * *v).sin();
+        *v += s * s * bi;
+    }
+}
+
+/// 4-wide ARM64 NEON SnakeBeta: `v += sin^2(a * v) * inv_b`.
+/// Range-reduces `u = a * v` by `pi` (`k = vrndnq_f32(u / pi)`, `r = u - k * pi`,
+/// `sin(u)^2 = sin(r)^2` so sign of `k` cancels out completely!), then evaluates
+/// the degree-9 Taylor/minimax polynomial on `[-pi/2, pi/2]` (max abs error < 2e-7).
+#[cfg(target_arch = "aarch64")]
+#[allow(unsafe_code)]
+#[inline]
+fn snake_row_neon(row: &mut [f32], a: &[f32], inv_b: &[f32]) {
+    use std::arch::aarch64::{vdupq_n_f32, vfmaq_f32, vld1q_f32, vmulq_f32, vrndnq_f32, vst1q_f32};
+    let n = row.len().min(a.len()).min(inv_b.len());
+    let np = n & !3;
+    // SAFETY: `np <= n <= min(row.len(), a.len(), inv_b.len())`, so 4-float loads/stores are in bounds.
+    unsafe {
+        let inv_pi = vdupq_n_f32(std::f32::consts::FRAC_1_PI);
+        // Cody-Waite split of -pi into high + low parts for accurate range reduction.
+        let neg_pi_hi = vdupq_n_f32(-3.141_601_6_f32);
+        let neg_pi_lo = vdupq_n_f32(8.908_91e-6_f32);
+        let c1 = vdupq_n_f32(1.0_f32);
+        let c3 = vdupq_n_f32(-0.166_666_67_f32);
+        let c5 = vdupq_n_f32(0.008_333_334_f32);
+        let c7 = vdupq_n_f32(-0.000_198_412_7_f32);
+        let c9 = vdupq_n_f32(2.755_732e-6_f32);
+
+        let rp = row.as_mut_ptr();
+        let ap = a.as_ptr();
+        let bp = inv_b.as_ptr();
+        let mut i = 0;
+        while i < np {
+            let v = vld1q_f32(rp.add(i));
+            let va = vld1q_f32(ap.add(i));
+            let vb = vld1q_f32(bp.add(i));
+            let u = vmulq_f32(va, v);
+            let k = vrndnq_f32(vmulq_f32(u, inv_pi));
+            let r = vfmaq_f32(vfmaq_f32(u, k, neg_pi_hi), k, neg_pi_lo);
+            let r2 = vmulq_f32(r, r);
+            // Horner: sin(r) = r * (1 + r2 * (c3 + r2 * (c5 + r2 * (c7 + r2 * c9))))
+            let p = vfmaq_f32(c7, r2, c9);
+            let p = vfmaq_f32(c5, r2, p);
+            let p = vfmaq_f32(c3, r2, p);
+            let p = vfmaq_f32(c1, r2, p);
+            let s = vmulq_f32(r, p);
+            let s2 = vmulq_f32(s, s);
+            let y = vfmaq_f32(v, s2, vb);
+            vst1q_f32(rp.add(i), y);
+            i += 4;
+        }
+        for k in np..n {
+            let v = *rp.add(k);
+            let s = (*ap.add(k) * v).sin();
+            *rp.add(k) = v + s * s * *bp.add(k);
+        }
+    }
 }
 
 /// Folded SnakeBeta parameters, computed once at load time.

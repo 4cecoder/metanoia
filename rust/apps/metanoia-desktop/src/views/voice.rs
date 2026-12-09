@@ -380,6 +380,7 @@ fn clone_voice_button(ui: &mut Ui, capture: &mut VoiceCaptureState, voices: &Voi
         );
     });
     check_voices_section(ui, capture, voices, &ctx);
+    model_download_section(ui, &ctx);
 }
 
 /// "Check voices": verifies every registered clone (reference clip + stored transcript) with
@@ -442,5 +443,183 @@ fn check_voices_section(
                 super::set_label(&hl, Role::ListItem, h);
             }
         }
+    }
+}
+
+#[derive(Default)]
+struct DesktopModelDl {
+    active_name: Option<String>,
+    done: u64,
+    total: u64,
+    error: Option<String>,
+    finished_msg: Option<String>,
+}
+
+fn desktop_model_dl() -> &'static std::sync::Mutex<DesktopModelDl> {
+    static DL: std::sync::OnceLock<std::sync::Mutex<DesktopModelDl>> = std::sync::OnceLock::new();
+    DL.get_or_init(|| std::sync::Mutex::new(DesktopModelDl::default()))
+}
+
+fn default_qwen_model_dir() -> std::path::PathBuf {
+    if let Ok(d) = std::env::var("METANOIA_MODEL_DIR") {
+        return std::path::PathBuf::from(d);
+    }
+    let home = std::env::var("HOME").unwrap_or_default();
+    std::path::PathBuf::from(home).join("Library/Application Support/Metanoia/models/qwen3")
+}
+
+fn start_desktop_model_download(file: metanoia_media::ModelFile, ctx: egui::Context) {
+    if let Ok(mut st) = desktop_model_dl().lock() {
+        if st.active_name.is_some() {
+            return;
+        }
+        st.active_name = Some(file.name.to_owned());
+        st.done = 0;
+        st.total = file.size;
+        st.error = None;
+        st.finished_msg = None;
+    }
+    std::thread::spawn(move || {
+        let dir = default_qwen_model_dir();
+        let res: Result<std::path::PathBuf, String> =
+            match metanoia_media::ReqwestHttpClient::new(60) {
+                Ok(http) => {
+                    metanoia_media::ensure_model_file(&http, &dir, &file, &mut |done, total| {
+                        if let Ok(mut st) = desktop_model_dl().lock() {
+                            st.done = done;
+                            st.total = total;
+                        }
+                        ctx.request_repaint();
+                    })
+                    .map_err(|e| e.to_string())
+                }
+                Err(e) => Err(e.to_string()),
+            };
+        if let Ok(mut st) = desktop_model_dl().lock() {
+            st.active_name = None;
+            match res {
+                Ok(_) => st.finished_msg = Some(format!("Installed {}", file.name)),
+                Err(e) => st.error = Some(format!("{}: {e}", file.name)),
+            }
+        }
+        ctx.request_repaint();
+    });
+}
+
+/// Self-contained Desktop GGUF Model Manager (Fast Q4_K_M + Studio Q8_0) with resumable
+/// HTTP Range + SHA-256 verification.
+fn model_download_section(ui: &mut Ui, ctx: &egui::Context) {
+    let p = current_palette(ui.ctx());
+    let dir = default_qwen_model_dir();
+    metanoia_media::start_lan_cache_server(dir.clone());
+    let (active_name, done, total, error, finished_msg) = desktop_model_dl()
+        .lock()
+        .map(|s| {
+            (
+                s.active_name.clone(),
+                s.done,
+                s.total,
+                s.error.clone(),
+                s.finished_msg.clone(),
+            )
+        })
+        .unwrap_or_default();
+
+    ui.add_space(space::MD);
+    section_header(ui, "Voice Engine Models (GGUF)");
+    ui.add_space(space::XS);
+    ui.label(
+        RichText::new("Download Fast (Q4_K_M) for lower RAM & speed, or Studio (Q8_0) for peak fidelity. Resumable & SHA-256 verified.")
+            .size(size::SM)
+            .color(p.fg_muted),
+    );
+    ui.add_space(space::XS);
+
+    let items = [
+        (
+            "Fast Talker 0.6B (Q4_K_M · 629 MB)",
+            metanoia_media::QWEN3_TALKER_Q4_K_M,
+        ),
+        (
+            "Studio Talker 0.6B (Q8_0 · 993 MB)",
+            metanoia_media::QWEN3_TALKER_Q8_0,
+        ),
+        (
+            "Compact 12 Hz Codec (Q4_K_M · 255 MB)",
+            metanoia_media::QWEN3_CODEC_Q4_K_M,
+        ),
+        (
+            "Studio 12 Hz Codec (Q8_0 · 291 MB)",
+            metanoia_media::QWEN3_CODEC_Q8_0,
+        ),
+    ];
+
+    for (label, spec) in items {
+        let present = metanoia_media::model_is_present(&dir, &spec);
+        let is_this = active_name.as_deref() == Some(spec.name);
+        ui.horizontal(|ui| {
+            let status_color = if present { p.accent_teal } else { p.fg_primary };
+            let tag = if present {
+                "Installed"
+            } else {
+                "Not installed"
+            };
+            ui.label(RichText::new(label).size(size::SM).color(status_color));
+            ui.label(
+                RichText::new(format!("· {tag}"))
+                    .size(size::SM)
+                    .color(p.fg_muted),
+            );
+            if present {
+                ui.add_enabled_ui(active_name.is_none(), |ui| {
+                    let del = pill_button(ui, "Delete", false);
+                    super::set_label(&del, Role::Button, &format!("Delete {label}"));
+                    if del.clicked() {
+                        let _ = std::fs::remove_file(dir.join(spec.name));
+                        let _ = std::fs::remove_file(dir.join(format!("{}.part", spec.name)));
+                        if let Ok(mut st) = desktop_model_dl().lock() {
+                            st.finished_msg = Some(format!("Deleted {} (freed space)", spec.name));
+                            st.error = None;
+                        }
+                    }
+                });
+            } else {
+                ui.add_enabled_ui(active_name.is_none(), |ui| {
+                    let btn = pill_button(
+                        ui,
+                        if is_this {
+                            "Downloading..."
+                        } else {
+                            "Download"
+                        },
+                        false,
+                    );
+                    super::set_label(&btn, Role::Button, &format!("Download {label}"));
+                    if btn.clicked() {
+                        start_desktop_model_download(spec, ctx.clone());
+                    }
+                });
+            }
+        });
+    }
+
+    if let Some(name) = active_name {
+        let frac = if total > 0 {
+            (done as f32 / total as f32).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let mb_done = done as f64 / 1_048_576.0;
+        let mb_total = total as f64 / 1_048_576.0;
+        ui.add(
+            egui::ProgressBar::new(frac).text(format!("{name}: {mb_done:.1} / {mb_total:.1} MB")),
+        );
+        ctx.request_repaint_after(std::time::Duration::from_millis(250));
+    }
+    if let Some(msg) = finished_msg {
+        toast(ui, &msg, false);
+    }
+    if let Some(err) = error {
+        toast(ui, &err, true);
     }
 }

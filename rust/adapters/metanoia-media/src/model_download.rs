@@ -20,6 +20,46 @@ pub struct ModelFile {
     pub size: u64,
 }
 
+/// Fast Q4_K_M Qwen3-TTS 0.6B talker (629 MB; recommended for Android & lower-RAM laptops).
+pub const QWEN3_TALKER_Q4_K_M: ModelFile = ModelFile {
+    name: "qwen-talker-0.6b-base-Q4_K_M.gguf",
+    url: "https://huggingface.co/Serveurperso/Qwen3-TTS-GGUF/resolve/main/qwen-talker-0.6b-base-Q4_K_M.gguf",
+    sha256: "4b468ec7b1f62b90ef4ca316c0aa57deadfd54b2cf9651703ea753cedaf04226",
+    size: 628_905_056,
+};
+
+/// Studio Q8_0 Qwen3-TTS 0.6B talker (993 MB; maximum fidelity for desktop / flagship phones).
+pub const QWEN3_TALKER_Q8_0: ModelFile = ModelFile {
+    name: "qwen-talker-0.6b-base-Q8_0.gguf",
+    url: "https://huggingface.co/Serveurperso/Qwen3-TTS-GGUF/resolve/main/qwen-talker-0.6b-base-Q8_0.gguf",
+    sha256: "d54dbaf10591421fa764ed630d764efa717ae40cd959bd48c66d4eb1af226426",
+    size: 992_615_488,
+};
+
+/// Compact Q4_K_M Qwen3-TTS 12 Hz codec tokenizer (255 MB).
+pub const QWEN3_CODEC_Q4_K_M: ModelFile = ModelFile {
+    name: "qwen-tokenizer-12hz-Q4_K_M.gguf",
+    url: "https://huggingface.co/Serveurperso/Qwen3-TTS-GGUF/resolve/main/qwen-tokenizer-12hz-Q4_K_M.gguf",
+    sha256: "cf3788b4d50aaa665fb6e57c170396aae03a3555fea52d2b5d0cda902d658039",
+    size: 254_974_752,
+};
+
+/// Studio Q8_0 Qwen3-TTS 12 Hz codec tokenizer (291 MB).
+pub const QWEN3_CODEC_Q8_0: ModelFile = ModelFile {
+    name: "qwen-tokenizer-12hz-Q8_0.gguf",
+    url: "https://huggingface.co/Serveurperso/Qwen3-TTS-GGUF/resolve/main/qwen-tokenizer-12hz-Q8_0.gguf",
+    sha256: "1883beeed99348fc35e23dd225e9082f93f6f8c109330a33d935baa8acdbfd94",
+    size: 291_150_624,
+};
+
+/// All supported Qwen3-TTS GGUF files (fast Q4_K_M + studio Q8_0).
+pub const QWEN3_MODELS: &[ModelFile] = &[
+    QWEN3_TALKER_Q4_K_M,
+    QWEN3_TALKER_Q8_0,
+    QWEN3_CODEC_Q4_K_M,
+    QWEN3_CODEC_Q8_0,
+];
+
 /// Download failures.
 #[derive(Debug, thiserror::Error)]
 pub enum ModelDownloadError {
@@ -86,11 +126,23 @@ pub fn ensure_model_file<H: HttpClient>(
         have = 0;
     }
     let mut out = OpenOptions::new().create(true).append(true).open(&part)?;
+    // Steam-style LAN cache: probe local Wi-Fi peers first; fall back to internet URL seamlessly.
+    let mut lan_url = crate::lan_cache::discover_lan_peer_url(file.name, 300);
     progress(have, file.size);
     while have < file.size {
         let end = (have + CHUNK - 1).min(file.size - 1);
         let headers = [("Range".to_string(), format!("bytes={have}-{end}"))];
-        let body = fetch(http, file.url, &headers)?;
+        let body = if let Some(ref peer) = lan_url {
+            match fetch(http, peer, &headers) {
+                Ok(b) => b,
+                Err(_) => {
+                    lan_url = None;
+                    fetch(http, file.url, &headers)?
+                }
+            }
+        } else {
+            fetch(http, file.url, &headers)?
+        };
         if body.is_empty() {
             return Err(ModelDownloadError::Network(format!(
                 "{}: empty response at byte {have}",

@@ -259,3 +259,377 @@ pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeSetSpeak
         handles::set_speaker(&CORES, handle, speaker)
     });
 }
+
+/// The latest release's Android packs (`main.*.obb`, `patch.*.obb`) as JSON. Throws on a
+/// network failure. Blocking.
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeLatestPacks(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    guarded(&mut env, std::ptr::null_mut(), |env| {
+        let json = crate::update::latest_packs_json().map_err(JniError::Runtime)?;
+        new_jstring(env, &json)
+    })
+}
+
+/// Downloads and verifies the latest release's pack `name` into `dir` (the app's OBB
+/// directory). Returns the pack path; throws on any failure. Blocking.
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeDownloadPack(
+    mut env: JNIEnv,
+    _class: JClass,
+    name: JString,
+    dir: JString,
+) -> jstring {
+    guarded(&mut env, std::ptr::null_mut(), |env| {
+        let name = read_string(env, &name)?;
+        let dir = PathBuf::from(read_string(env, &dir)?);
+        let path = crate::update::download_pack(&name, &dir).map_err(JniError::Runtime)?;
+        new_jstring(env, &path)
+    })
+}
+
+/// Java `PcmSink` object behind [`crate::qwen_tts::PcmSink`]. Streams 24 kHz mono i16 PCM
+/// from the in-process Rust Qwen3 engine to Android's `AudioTrack`.
+struct JavaPcmSink {
+    vm: jni::JavaVM,
+    target: GlobalRef,
+}
+
+impl JavaPcmSink {
+    fn call_void(&self, name: &str) {
+        if let Ok(mut env) = self.vm.attach_current_thread() {
+            let _ = env.with_local_frame(8, |env| -> jni::errors::Result<()> {
+                let _ = env.call_method(self.target.as_obj(), name, "()V", &[]);
+                if env.exception_check().unwrap_or(false) {
+                    let _ = env.exception_clear();
+                }
+                Ok(())
+            });
+        }
+    }
+}
+
+impl crate::qwen_tts::PcmSink for JavaPcmSink {
+    fn open(&self, sample_rate: u32) {
+        if let Ok(mut env) = self.vm.attach_current_thread() {
+            let _ = env.with_local_frame(8, |env| -> jni::errors::Result<()> {
+                let _ = env.call_method(
+                    self.target.as_obj(),
+                    "open",
+                    "(I)V",
+                    &[jni::objects::JValue::Int(sample_rate as i32)],
+                );
+                if env.exception_check().unwrap_or(false) {
+                    let _ = env.exception_clear();
+                }
+                Ok(())
+            });
+        }
+    }
+
+    fn write(&self, samples: &[i16]) {
+        if samples.is_empty() {
+            return;
+        }
+        if let Ok(mut env) = self.vm.attach_current_thread() {
+            // CRITICAL: `with_local_frame` pops the `ShortArray` local ref after every chunk,
+            // preventing ART's JNI local reference table overflow mid-verse after a few verses!
+            let _ = env.with_local_frame(8, |env| -> jni::errors::Result<()> {
+                if let Ok(arr) = env.new_short_array(samples.len() as i32) {
+                    if env.set_short_array_region(&arr, 0, samples).is_ok() {
+                        let obj = JObject::from(arr);
+                        let _ = env.call_method(
+                            self.target.as_obj(),
+                            "write",
+                            "([S)V",
+                            &[jni::objects::JValue::Object(&obj)],
+                        );
+                    }
+                }
+                if env.exception_check().unwrap_or(false) {
+                    let _ = env.exception_clear();
+                }
+                Ok(())
+            });
+        }
+    }
+
+    fn drain(&self) {
+        self.call_void("drain");
+    }
+
+    fn pause(&self) {
+        self.call_void("pause");
+    }
+
+    fn resume(&self) {
+        self.call_void("resume");
+    }
+
+    fn stop(&self) {
+        self.call_void("stop");
+    }
+}
+
+/// Hardware & Tensor G4 profile (SoC, P-core mask, NEON dotprod/i8mm, TPU note) as JSON.
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeHardwareInfo(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    guarded(&mut env, std::ptr::null_mut(), |env| {
+        new_jstring(env, &crate::qwen_tts::hardware_info_json())
+    })
+}
+
+/// Model availability and installed custom Qwen3 voices as JSON.
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeTtsStatus(
+    mut env: JNIEnv,
+    _class: JClass,
+    models_dir: JString,
+    voices_dir: JString,
+) -> jstring {
+    guarded(&mut env, std::ptr::null_mut(), |env| {
+        let models = PathBuf::from(read_string(env, &models_dir)?);
+        let voices = PathBuf::from(read_string(env, &voices_dir)?);
+        new_jstring(env, &crate::qwen_tts::status_json(&models, &voices))
+    })
+}
+
+/// Switches narration between Android system TTS and in-process Qwen3 TTS.
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeConfigureCustomTts(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    enabled: jboolean,
+    models_dir: JString,
+    voices_dir: JString,
+) {
+    guarded(&mut env, (), |env| {
+        let models = PathBuf::from(read_string(env, &models_dir)?);
+        let voices = PathBuf::from(read_string(env, &voices_dir)?);
+        handles::configure_custom_tts(&CORES, handle, enabled == JNI_TRUE, models, voices)
+    });
+}
+
+/// Attaches the Kotlin `PcmSink` (`open(Int)`, `write(ShortArray)`, `pause()`, `resume()`,
+/// `stop()`) for in-process Qwen3 TTS playback. A null object detaches it.
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeSetPcmSink(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    sink: JObject,
+) {
+    guarded(&mut env, (), |env| {
+        let sink: Option<std::sync::Arc<dyn crate::qwen_tts::PcmSink>> = if sink.is_null() {
+            None
+        } else {
+            Some(std::sync::Arc::new(JavaPcmSink {
+                vm: env.get_java_vm()?,
+                target: env.new_global_ref(&sink)?,
+            }))
+        };
+        handles::set_pcm_sink(&CORES, handle, sink)
+    });
+}
+
+/// Last custom TTS error message for `handle` (empty string if none).
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeTtsLastError(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jstring {
+    guarded(&mut env, std::ptr::null_mut(), |env| {
+        let err = handles::tts_last_error(&CORES, handle)?;
+        new_jstring(env, &err)
+    })
+}
+
+/// Live custom TTS generation progress telemetry as JSON.
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeTtsProgress(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) -> jstring {
+    guarded(&mut env, std::ptr::null_mut(), |env| {
+        let json = handles::tts_progress_json(&CORES, handle)?;
+        new_jstring(env, &json)
+    })
+}
+
+/// Validates and registers a custom voice clone WAV into `voices_dir/voices.json`.
+/// Returns the normalized voice name; throws on invalid WAV or I/O error.
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeRegisterVoice(
+    mut env: JNIEnv,
+    _class: JClass,
+    voices_dir: JString,
+    name: JString,
+    wav_path: JString,
+    transcript: JString,
+) -> jstring {
+    guarded(&mut env, std::ptr::null_mut(), |env| {
+        let voices = PathBuf::from(read_string(env, &voices_dir)?);
+        let name = read_string(env, &name)?;
+        let wav = PathBuf::from(read_string(env, &wav_path)?);
+        let text = read_string(env, &transcript)?;
+        let opt = (!text.trim().is_empty()).then_some(text.as_str());
+        let saved = crate::qwen_tts::register_voice(&voices, &name, &wav, opt)
+            .map_err(JniError::Runtime)?;
+        new_jstring(env, &saved)
+    })
+}
+
+/// Deletes a custom voice clone from `voices_dir/voices.json` and removes its WAV/prep files.
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeDeleteVoice(
+    mut env: JNIEnv,
+    _class: JClass,
+    voices_dir: JString,
+    name: JString,
+) {
+    guarded(&mut env, (), |env| {
+        let voices = PathBuf::from(read_string(env, &voices_dir)?);
+        let name = read_string(env, &name)?;
+        crate::qwen_tts::delete_voice(&voices, &name).map_err(JniError::Runtime)
+    });
+}
+
+/// Catalog of known GGUF models and their installed/partial byte status in `models_dir`.
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeDownloadCatalog(
+    mut env: JNIEnv,
+    _class: JClass,
+    models_dir: JString,
+) -> jstring {
+    guarded(&mut env, std::ptr::null_mut(), |env| {
+        let dir = PathBuf::from(read_string(env, &models_dir)?);
+        new_jstring(env, &crate::downloads::catalog_json(&dir))
+    })
+}
+
+/// Snapshot of all active and completed download jobs (GGUF + mediagrab) as JSON.
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeDownloadsSnapshot(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    guarded(&mut env, std::ptr::null_mut(), |env| {
+        new_jstring(env, &crate::downloads::DOWNLOADS.snapshot_json())
+    })
+}
+
+/// Starts a resumable GGUF download job into `dest_dir/file_name` with optional SHA-256.
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeStartGgufDownload(
+    mut env: JNIEnv,
+    _class: JClass,
+    url: JString,
+    dest_dir: JString,
+    file_name: JString,
+    expected_sha256: JString,
+) -> jstring {
+    guarded(&mut env, std::ptr::null_mut(), |env| {
+        let url = read_string(env, &url)?;
+        let dir = PathBuf::from(read_string(env, &dest_dir)?);
+        let name = read_string(env, &file_name)?;
+        let sha = read_string(env, &expected_sha256)?;
+        let sha_opt = (!sha.trim().is_empty()).then_some(sha);
+        let id = crate::downloads::DOWNLOADS
+            .start_gguf(url, dir, name, sha_opt)
+            .map_err(JniError::Runtime)?;
+        new_jstring(env, &id)
+    })
+}
+
+/// Starts a pure-Rust `mediagrab` (yt-dlp port) audio extraction job.
+/// Pass negative `start_sec` / `end_sec` to omit bounds.
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeStartMediaGrab(
+    mut env: JNIEnv,
+    _class: JClass,
+    url: JString,
+    cache_dir: JString,
+    start_sec: f64,
+    end_sec: f64,
+) -> jstring {
+    guarded(&mut env, std::ptr::null_mut(), |env| {
+        let url = read_string(env, &url)?;
+        let cache = PathBuf::from(read_string(env, &cache_dir)?);
+        let start = (start_sec >= 0.0 && start_sec.is_finite()).then_some(start_sec);
+        let end = (end_sec > 0.0 && end_sec.is_finite()).then_some(end_sec);
+        let id = crate::downloads::DOWNLOADS
+            .start_media_grab(url, cache, start, end)
+            .map_err(JniError::Runtime)?;
+        new_jstring(env, &id)
+    })
+}
+
+/// Analyzes a local or grabbed WAV clip: returns duration, suggested cleanest clip, and 64 peaks.
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeAnalyzeWav(
+    mut env: JNIEnv,
+    _class: JClass,
+    wav_path: JString,
+) -> jstring {
+    guarded(&mut env, std::ptr::null_mut(), |env| {
+        let path = PathBuf::from(read_string(env, &wav_path)?);
+        let json = crate::downloads::analyze_wav_json(&path).map_err(JniError::Runtime)?;
+        new_jstring(env, &json)
+    })
+}
+
+/// Trims `source_wav` to `[start_sec, end_sec]` at 24 kHz mono and registers it as a voice clone.
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeTrimAndRegisterVoice(
+    mut env: JNIEnv,
+    _class: JClass,
+    source_wav: JString,
+    voices_dir: JString,
+    name: JString,
+    start_sec: f64,
+    end_sec: f64,
+    transcript: JString,
+) -> jstring {
+    guarded(&mut env, std::ptr::null_mut(), |env| {
+        let src = PathBuf::from(read_string(env, &source_wav)?);
+        let voices = PathBuf::from(read_string(env, &voices_dir)?);
+        let name = read_string(env, &name)?;
+        let text = read_string(env, &transcript)?;
+        let opt = (!text.trim().is_empty()).then_some(text.as_str());
+        let saved = crate::downloads::trim_and_register_voice(
+            &src,
+            &voices,
+            &name,
+            start_sec as f32,
+            end_sec as f32,
+            opt,
+        )
+        .map_err(JniError::Runtime)?;
+        new_jstring(env, &saved)
+    })
+}
+
+/// Cancels an active download job by `job_id`.
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeCancelDownload(
+    mut env: JNIEnv,
+    _class: JClass,
+    job_id: JString,
+) -> jboolean {
+    guarded(&mut env, JNI_FALSE, |env| {
+        let id = read_string(env, &job_id)?;
+        Ok(if crate::downloads::DOWNLOADS.cancel(&id) {
+            JNI_TRUE
+        } else {
+            JNI_FALSE
+        })
+    })
+}

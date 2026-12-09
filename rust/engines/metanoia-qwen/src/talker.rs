@@ -69,19 +69,44 @@ pub fn language_id(gguf: &GgufFile, name: &str) -> Result<Option<u32>> {
         .ok_or_else(|| Error::Config(format!("unknown language '{name}'")))
 }
 
+#[derive(Debug)]
+enum QkvProj {
+    Fused {
+        qkv: Linear,
+        qo: usize,
+        ko: usize,
+        vo: usize,
+    },
+    Split {
+        q: Linear,
+        k: Linear,
+        v: Linear,
+    },
+}
+
+#[derive(Debug)]
+enum GateUpProj {
+    Fused {
+        gate_up: Linear,
+        go: usize,
+        uo: usize,
+    },
+    Split {
+        gate: Linear,
+        up: Linear,
+    },
+}
+
 /// Per-layer weights (`talker.blk.{l}.*`).
 #[derive(Debug)]
 pub struct TalkerLayer {
     input_norm: Vec<f32>,
     post_attn_norm: Vec<f32>,
-    q: Linear,
-    k: Linear,
-    v: Linear,
+    qkv: QkvProj,
     o: Linear,
     q_norm: Vec<f32>,
     k_norm: Vec<f32>,
-    gate: Linear,
-    up: Linear,
+    gate_up: GateUpProj,
     down: Linear,
 }
 
@@ -133,17 +158,33 @@ impl TalkerWeights {
         let mut layers = Vec::with_capacity(cfg.num_hidden_layers as usize);
         for l in 0..cfg.num_hidden_layers {
             let p = |s: &str| format!("talker.blk.{l}.{s}");
+            let q = load_linear(gguf, &p("attn_q.weight"), None, device)?;
+            let k = load_linear(gguf, &p("attn_k.weight"), None, device)?;
+            let v = load_linear(gguf, &p("attn_v.weight"), None, device)?;
+            let qkv = match (q.cpu_q8_out(), k.cpu_q8_out(), v.cpu_q8_out()) {
+                (Some(qo), Some(ko), Some(vo)) => match Linear::concat_cpu_q8(&[&q, &k, &v]) {
+                    Some(qkv) => QkvProj::Fused { qkv, qo, ko, vo },
+                    None => QkvProj::Split { q, k, v },
+                },
+                _ => QkvProj::Split { q, k, v },
+            };
+            let gate = load_linear(gguf, &p("ffn_gate.weight"), None, device)?;
+            let up = load_linear(gguf, &p("ffn_up.weight"), None, device)?;
+            let gate_up = match (gate.cpu_q8_out(), up.cpu_q8_out()) {
+                (Some(go), Some(uo)) => match Linear::concat_cpu_q8(&[&gate, &up]) {
+                    Some(gate_up) => GateUpProj::Fused { gate_up, go, uo },
+                    None => GateUpProj::Split { gate, up },
+                },
+                _ => GateUpProj::Split { gate, up },
+            };
             layers.push(TalkerLayer {
                 input_norm: host_f32(&load_dense(gguf, &p("attn_norm.weight"), device)?)?,
                 post_attn_norm: host_f32(&load_dense(gguf, &p("ffn_norm.weight"), device)?)?,
-                q: load_linear(gguf, &p("attn_q.weight"), None, device)?,
-                k: load_linear(gguf, &p("attn_k.weight"), None, device)?,
-                v: load_linear(gguf, &p("attn_v.weight"), None, device)?,
+                qkv,
                 o: load_linear(gguf, &p("attn_output.weight"), None, device)?,
                 q_norm: host_f32(&load_dense(gguf, &p("attn_q_norm.weight"), device)?)?,
                 k_norm: host_f32(&load_dense(gguf, &p("attn_k_norm.weight"), device)?)?,
-                gate: load_linear(gguf, &p("ffn_gate.weight"), None, device)?,
-                up: load_linear(gguf, &p("ffn_up.weight"), None, device)?,
+                gate_up,
                 down: load_linear(gguf, &p("ffn_down.weight"), None, device)?,
             });
         }
@@ -422,6 +463,21 @@ impl Talker {
         self.forward(embeds, &positions, cache)
     }
 
+    /// Prefill suffix `embeds` (`[T, hidden]`) starting at KV position `start`, reusing
+    /// positions `0..start` already populated in `cache` from an identical prefix.
+    pub fn prefill_from(
+        &mut self,
+        embeds: &Tensor,
+        start: usize,
+        cache: &mut KvCache,
+    ) -> Result<ForwardOutput> {
+        let t = embeds.dim(0)?;
+        let positions: Vec<Position> = (start..start + t)
+            .map(|p| [p as u32, p as u32, p as u32])
+            .collect();
+        self.forward(embeds, &positions, cache)
+    }
+
     /// One decode step on `embed` (`[1, hidden]`) at the cache's current length.
     pub fn decode_step(&mut self, embed: &Tensor, cache: &mut KvCache) -> Result<ForwardOutput> {
         let p = cache.len() as u32;
@@ -546,20 +602,27 @@ fn layer_forward(
 
     let h = rms_norm_with_gain(x, &layer.input_norm, eps)?;
     push_stage(&mut stages, &h)?;
-    let (q, k, v) = if layer.q.is_cpu_q8() && layer.k.is_cpu_q8() && layer.v.is_cpu_q8() {
-        let hv = host_f32(&h)?;
-        let hq = quantize_rows_q8_0(&hv, layer.input_norm.len())?;
-        (
-            layer.q.forward_q8(&hq, &h)?,
-            layer.k.forward_q8(&hq, &h)?,
-            layer.v.forward_q8(&hq, &h)?,
-        )
-    } else {
-        (
-            layer.q.forward(&h)?,
-            layer.k.forward(&h)?,
-            layer.v.forward(&h)?,
-        )
+    let (q, k, v) = match &layer.qkv {
+        QkvProj::Fused { qkv, qo, ko, vo } => {
+            let all = qkv.forward(&h)?;
+            let q = all.narrow(1, 0, *qo)?.contiguous()?;
+            let k = all.narrow(1, *qo, *ko)?.contiguous()?;
+            let v = all.narrow(1, *qo + *ko, *vo)?.contiguous()?;
+            (q, k, v)
+        }
+        QkvProj::Split { q, k, v } => {
+            if q.is_cpu_q8() && k.is_cpu_q8() && v.is_cpu_q8() {
+                let hv = host_f32(&h)?;
+                let hq = quantize_rows_q8_0(&hv, layer.input_norm.len())?;
+                (
+                    q.forward_q8(&hq, &h)?,
+                    k.forward_q8(&hq, &h)?,
+                    v.forward_q8(&hq, &h)?,
+                )
+            } else {
+                (q.forward(&h)?, k.forward(&h)?, v.forward(&h)?)
+            }
+        }
     };
     push_stage(&mut stages, &q)?;
     push_stage(&mut stages, &k)?;
@@ -612,15 +675,22 @@ fn layer_forward(
 
     let h2 = rms_norm_with_gain(&x, &layer.post_attn_norm, eps)?;
     push_stage(&mut stages, &h2)?;
-    let (gate, up) = if layer.gate.is_cpu_q8() && layer.up.is_cpu_q8() {
-        let h2v = host_f32(&h2)?;
-        let h2q = quantize_rows_q8_0(&h2v, layer.post_attn_norm.len())?;
-        (
-            layer.gate.forward_q8(&h2q, &h2)?,
-            layer.up.forward_q8(&h2q, &h2)?,
-        )
-    } else {
-        (layer.gate.forward(&h2)?, layer.up.forward(&h2)?)
+    let (gate, up) = match &layer.gate_up {
+        GateUpProj::Fused { gate_up, go, uo } => {
+            let all = gate_up.forward(&h2)?;
+            let gate = all.narrow(1, 0, *go)?.contiguous()?;
+            let up = all.narrow(1, *go, *uo)?.contiguous()?;
+            (gate, up)
+        }
+        GateUpProj::Split { gate, up } => {
+            if gate.is_cpu_q8() && up.is_cpu_q8() {
+                let h2v = host_f32(&h2)?;
+                let h2q = quantize_rows_q8_0(&h2v, layer.post_attn_norm.len())?;
+                (gate.forward_q8(&h2q, &h2)?, up.forward_q8(&h2q, &h2)?)
+            } else {
+                (gate.forward(&h2)?, up.forward(&h2)?)
+            }
+        }
     };
     push_stage(&mut stages, &gate)?;
     push_stage(&mut stages, &up)?;

@@ -106,10 +106,13 @@ fn build_prompt(state: &State, kind: LlmKind) -> Result<(&'static str, String), 
     }
 }
 
-/// Starts an update check at most once a day. `current` is the running app version.
+/// Aggressive auto-update cadence shared by desktop and Android: check at most every 5 minutes.
+const UPDATE_CHECK_INTERVAL_MS: i64 = 5 * 60 * 1000;
+
+/// Starts an update check at most once per [`UPDATE_CHECK_INTERVAL_MS`]. `current` is the running app version.
 pub(crate) fn check_for_update(state: &State, now_ms: i64, current: String) -> Vec<Effect> {
     let last = state.settings.last_update_check_millis;
-    if last != 0 && now_ms.saturating_sub(last) < DAY_MS {
+    if last != 0 && now_ms.saturating_sub(last) < UPDATE_CHECK_INTERVAL_MS {
         return vec![];
     }
     vec![Effect::CheckUpdate {

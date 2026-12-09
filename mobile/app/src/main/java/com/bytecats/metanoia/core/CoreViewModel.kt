@@ -55,6 +55,24 @@ class CoreViewModel(private val core: NativeCore.CoreHandle) : AutoCloseable {
     /** Attaches the narration engine (see [Speaker]); `null` detaches it. */
     fun attachSpeaker(speaker: Speaker?) = post { core.setSpeaker(speaker) }
 
+    /** Attaches the PCM sink for in-process Qwen3 TTS; `null` detaches it. */
+    fun attachPcmSink(sink: PcmSink?) = post { core.setPcmSink(sink) }
+
+    /** Switches narration between system TTS and custom in-process Qwen3 TTS. */
+    fun configureCustomTts(enabled: Boolean, modelsDir: String, voicesDir: String) = post {
+        core.configureCustomTts(enabled, modelsDir, voicesDir)
+    }
+
+    /** Reads the last custom TTS error from the native core (if any). */
+    fun checkTtsError(onResult: (String) -> Unit) = post {
+        onResult(core.ttsLastError())
+    }
+
+    /** Reads live custom TTS generation progress JSON from the native core. */
+    fun pollTtsProgress(onResult: (String) -> Unit) = post {
+        onResult(core.ttsProgressJson())
+    }
+
     /** Stops the core. Later calls are ignored. Safe to call from any thread. */
     override fun close() {
         if (!closed.compareAndSet(false, true)) return

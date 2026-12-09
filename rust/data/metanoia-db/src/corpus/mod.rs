@@ -544,6 +544,24 @@ impl Corpus {
             return Ok(Vec::new());
         }
         let targets = self.aliases_for(witnesses)?;
+
+        // 1. Explicit regex search: `/pattern/` or `re:pattern` (matches raw + diacritic-folded text).
+        if let Some(pattern) = extract_regex_pattern(q) {
+            return self.search_regex(pattern, &targets, limit);
+        }
+
+        // 2. Explicit fuzzy search (`~query`), quoted exact phrase (`"..."`), or negation (`-word`).
+        if let Some(fuzzy_q) = q.strip_prefix('~').map(str::trim).filter(|s| !s.is_empty()) {
+            return self.search_fuzzy(fuzzy_q, &targets, limit);
+        }
+        if q.contains('"')
+            || q.split_whitespace()
+                .any(|t| t.starts_with('-') && t.len() > 2)
+        {
+            return self.search_fuzzy(q, &targets, limit);
+        }
+
+        // 3. Direct Scripture reference (e.g. `John 3:16`, `Song of Solomon 4`).
         if let Some((raw_book, chapter, verse)) = crate::parse_reference(q) {
             if let Some(work) = self.resolve_work(raw_book)? {
                 let mut hits = Vec::new();
@@ -614,7 +632,112 @@ impl Corpus {
                 }
             }
         }
+        if hits.is_empty() {
+            return self.search_fuzzy(q, &targets, limit);
+        }
         Ok(hits)
+    }
+
+    /// Regex search across witnesses. Matches against both original text and diacritic-folded
+    /// text (`fold_greek`) so patterns work identically on polytonic Greek, monotonic Greek,
+    /// and English without typing accents.
+    fn search_regex(
+        &self,
+        pattern: &str,
+        targets: &[(String, String)],
+        limit: usize,
+    ) -> Result<Vec<CorpusHit>, CorpusError> {
+        let Ok(re) = regex::RegexBuilder::new(pattern)
+            .case_insensitive(true)
+            .size_limit(2 * 1024 * 1024)
+            .build()
+        else {
+            return Ok(Vec::new());
+        };
+        let mut hits = Vec::new();
+        for (id, alias) in targets {
+            if hits.len() >= limit {
+                break;
+            }
+            let mut stmt = self.conn.prepare(&format!(
+                "SELECT work, chapter, verse, text FROM {alias}.texts ORDER BY unit_id"
+            ))?;
+            let rows = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    u32::try_from(r.get::<_, i64>(1)?).unwrap_or(0),
+                    u32::try_from(r.get::<_, i64>(2)?).unwrap_or(0),
+                    r.get::<_, String>(3)?,
+                ))
+            })?;
+            for row in rows {
+                let (work, chapter, verse, text) = row?;
+                if re.is_match(&text) || re.is_match(&fold_greek(&text)) {
+                    hits.push(CorpusHit {
+                        witness: id.clone(),
+                        work,
+                        chapter,
+                        verse,
+                        text,
+                    });
+                    if hits.len() >= limit {
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(hits)
+    }
+
+    /// Cross-language advanced & fuzzy search:
+    /// - Diacritic-insensitive across polytonic/monotonic Greek and English
+    /// - Typo-tolerant via stack-allocated bounded Levenshtein (zero per-word heap allocs)
+    /// - Latin-to-Greek transliteration aware (`logos` finds `λόγος`)
+    /// - Supports quoted exact phrases (`"in the beginning"`), exclusions (`-world`),
+    ///   and proximity bonus when query terms appear close together.
+    fn search_fuzzy(
+        &self,
+        query: &str,
+        targets: &[(String, String)],
+        limit: usize,
+    ) -> Result<Vec<CorpusHit>, CorpusError> {
+        let parsed = parse_advanced_query(query);
+        if parsed.include.is_empty() && parsed.phrases.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut scored: Vec<(u32, CorpusHit)> = Vec::new();
+        for (id, alias) in targets {
+            let mut stmt = self.conn.prepare(&format!(
+                "SELECT work, chapter, verse, text FROM {alias}.texts ORDER BY unit_id"
+            ))?;
+            let rows = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    u32::try_from(r.get::<_, i64>(1)?).unwrap_or(0),
+                    u32::try_from(r.get::<_, i64>(2)?).unwrap_or(0),
+                    r.get::<_, String>(3)?,
+                ))
+            })?;
+            for row in rows {
+                let (work, chapter, verse, text) = row?;
+                if let Some(score) = score_advanced_verse(&text, &parsed) {
+                    scored.push((
+                        score,
+                        CorpusHit {
+                            witness: id.clone(),
+                            work,
+                            chapter,
+                            verse,
+                            text,
+                        },
+                    ));
+                }
+            }
+        }
+        scored.sort_by_key(|a| std::cmp::Reverse(a.0));
+        scored.truncate(limit);
+        Ok(scored.into_iter().map(|(_, hit)| hit).collect())
     }
 
     fn index_covers(&self, witness: &str) -> Result<bool, CorpusError> {
@@ -629,18 +752,37 @@ impl Corpus {
         Ok(hit.is_some())
     }
 
-    /// Canonical work id for a book name as typed (`"1 john"`, `"Song of Solomon"`,
-    /// `"SongofSolomon"`), ignoring case and spaces.
+    /// Canonical work id for a book name or shorthand (`"jn"`, `"1cor"`, `"1 john"`,
+    /// `"Song of Solomon"`, `"ps"`, `"sir"`), ignoring case, dots, and spaces.
     pub fn resolve_work(&self, raw: &str) -> Result<Option<String>, CorpusError> {
         let want = normalize_name(raw);
+        let mapped = expand_book_shorthand(&want).map(normalize_name);
         let mut stmt = self.conn.prepare("SELECT id, title FROM main.works")?;
         let rows = stmt
             .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(rows
-            .into_iter()
-            .find(|(id, title)| normalize_name(id) == want || normalize_name(title) == want)
-            .map(|(id, _)| id))
+        // 1. Exact match on raw or expanded shorthand.
+        if let Some((id, _)) = rows.iter().find(|(id, title)| {
+            let nid = normalize_name(id);
+            let ntitle = normalize_name(title);
+            nid == want
+                || ntitle == want
+                || mapped.as_deref().is_some_and(|m| nid == m || ntitle == m)
+        }) {
+            return Ok(Some(id.clone()));
+        }
+        // 2. Unambiguous prefix match (e.g. `genesis`, `revel`, `exod`) for >= 3 chars.
+        if want.chars().count() >= 3 {
+            let mut prefix_hits = rows.iter().filter(|(id, title)| {
+                normalize_name(id).starts_with(&want) || normalize_name(title).starts_with(&want)
+            });
+            if let Some((first, _)) = prefix_hits.next() {
+                if prefix_hits.next().is_none() {
+                    return Ok(Some(first.clone()));
+                }
+            }
+        }
+        Ok(None)
     }
 
     /// Canonical key for a witness's native reference such as `"Psalms 23:1"`.
@@ -759,9 +901,91 @@ fn key_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<CanonicalKey> {
 
 fn normalize_name(name: &str) -> String {
     name.chars()
-        .filter(|c| !c.is_whitespace())
+        .filter(|c| !c.is_whitespace() && *c != '.')
         .flat_map(char::to_lowercase)
         .collect()
+}
+
+/// Maps common Bible shorthand abbreviations (OT, Deuterocanon/LXX, NT) to canonical titles.
+fn expand_book_shorthand(norm: &str) -> Option<&'static str> {
+    Some(match norm {
+        "gen" | "gn" | "ge" => "Genesis",
+        "ex" | "exo" | "exod" => "Exodus",
+        "lev" | "lv" | "le" => "Leviticus",
+        "num" | "nm" | "nu" => "Numbers",
+        "deut" | "dt" | "deu" => "Deuteronomy",
+        "josh" | "jos" | "jsh" => "Joshua",
+        "judg" | "jdg" | "jg" => "Judges",
+        "ru" | "rth" | "rut" => "Ruth",
+        "1sam" | "1sm" | "1sa" => "1 Samuel",
+        "2sam" | "2sm" | "2sa" => "2 Samuel",
+        "1kgs" | "1ki" | "1kg" | "1k" => "1 Kings",
+        "2kgs" | "2ki" | "2kg" | "2k" => "2 Kings",
+        "1chr" | "1ch" | "1chron" => "1 Chronicles",
+        "2chr" | "2ch" | "2chron" => "2 Chronicles",
+        "ezr" => "Ezra",
+        "neh" | "ne" => "Nehemiah",
+        "tob" | "tb" => "Tobit",
+        "jdt" | "jdth" | "judith" => "Judith",
+        "est" | "esth" => "Esther",
+        "1macc" | "1mac" | "1mc" => "1 Maccabees",
+        "2macc" | "2mac" | "2mc" => "2 Maccabees",
+        "3macc" | "3mac" | "3mc" => "3 Maccabees",
+        "4macc" | "4mac" | "4mc" => "4 Maccabees",
+        "jb" => "Job",
+        "ps" | "psa" | "pss" | "psalm" => "Psalms",
+        "prov" | "prv" | "pr" | "pro" => "Proverbs",
+        "eccl" | "ecc" | "ec" | "qoh" => "Ecclesiastes",
+        "song" | "sos" | "sg" | "cant" | "ss" => "Song of Solomon",
+        "wis" | "ws" | "wisd" => "Wisdom of Solomon",
+        "sir" | "ecclus" | "sirach" => "Sirach",
+        "isa" | "is" => "Isaiah",
+        "jer" | "jr" | "je" => "Jeremiah",
+        "lam" | "lm" | "la" => "Lamentations",
+        "bar" => "Baruch",
+        "ezek" | "ezk" | "ez" => "Ezekiel",
+        "dan" | "dn" | "da" => "Daniel",
+        "hos" | "ho" => "Hosea",
+        "jl" | "joe" => "Joel",
+        "am" | "amo" => "Amos",
+        "ob" | "obad" => "Obadiah",
+        "jon" | "jnh" => "Jonah",
+        "mic" | "mi" => "Micah",
+        "nah" | "na" => "Nahum",
+        "hab" | "hb" => "Habakkuk",
+        "zeph" | "zep" | "zp" => "Zephaniah",
+        "hag" | "hg" => "Haggai",
+        "zech" | "zec" | "zc" => "Zechariah",
+        "mal" | "ml" => "Malachi",
+        "mt" | "matt" | "mat" => "Matthew",
+        "mk" | "mrk" | "mar" => "Mark",
+        "lk" | "luk" | "lu" => "Luke",
+        "jn" | "jhn" | "joh" => "John",
+        "ac" | "act" => "Acts",
+        "rom" | "rm" | "ro" => "Romans",
+        "1cor" | "1co" => "1 Corinthians",
+        "2cor" | "2co" => "2 Corinthians",
+        "gal" | "ga" => "Galatians",
+        "eph" | "ep" => "Ephesians",
+        "phil" | "php" | "pp" => "Philippians",
+        "col" => "Colossians",
+        "1thess" | "1thes" | "1th" => "1 Thessalonians",
+        "2thess" | "2thes" | "2th" => "2 Thessalonians",
+        "1tim" | "1ti" | "1tm" => "1 Timothy",
+        "2tim" | "2ti" | "2tm" => "2 Timothy",
+        "tit" | "ti" => "Titus",
+        "phlm" | "phm" | "pm" => "Philemon",
+        "heb" | "he" => "Hebrews",
+        "jas" | "jm" | "jam" => "James",
+        "1pet" | "1pe" | "1pt" => "1 Peter",
+        "2pet" | "2pe" | "2pt" => "2 Peter",
+        "1jn" | "1jo" | "1jhn" => "1 John",
+        "2jn" | "2jo" | "2jhn" => "2 John",
+        "3jn" | "3jo" | "3jhn" => "3 John",
+        "jud" | "jde" => "Jude",
+        "rev" | "rv" | "re" | "apoc" => "Revelation",
+        _ => return None,
+    })
 }
 
 fn escape_like(s: &str) -> String {
@@ -773,4 +997,336 @@ fn escape_like(s: &str) -> String {
         out.push(c);
     }
     out
+}
+
+/// Extracts a regex pattern from `/pattern/`, `/pattern/i`, or `re:pattern`.
+fn extract_regex_pattern(q: &str) -> Option<&str> {
+    if let Some(rest) = q.strip_prefix("re:") {
+        let p = rest.trim();
+        return (!p.is_empty()).then_some(p);
+    }
+    if let Some(rest) = q.strip_prefix('/') {
+        let inner = rest.strip_suffix("/i").or_else(|| rest.strip_suffix('/'))?;
+        let p = inner.trim();
+        return (!p.is_empty()).then_some(p);
+    }
+    None
+}
+
+/// Transliterates ASCII Latin input into monotonic Greek (for cross-language fuzzy queries
+/// like `logos` -> `λογοσ`, `theos` -> `θεοσ`, `agape` -> `αγαπη`, `metanoia` -> `μετανοια`).
+fn transliterate_latin_to_greek(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = String::with_capacity(s.len() * 2);
+    let mut i = 0;
+    while i < bytes.len() {
+        let rem = &s[i..];
+        if rem.starts_with("th") {
+            out.push('θ');
+            i += 2;
+        } else if rem.starts_with("ph") {
+            out.push('φ');
+            i += 2;
+        } else if rem.starts_with("ch") || rem.starts_with("kh") {
+            out.push('χ');
+            i += 2;
+        } else if rem.starts_with("ps") {
+            out.push('ψ');
+            i += 2;
+        } else {
+            let mapped = match bytes[i] {
+                b'a' => Some('α'),
+                b'b' => Some('β'),
+                b'g' => Some('γ'),
+                b'd' => Some('δ'),
+                b'e' => Some('ε'),
+                b'z' => Some('ζ'),
+                b'i' => Some('ι'),
+                b'k' | b'c' => Some('κ'),
+                b'l' => Some('λ'),
+                b'm' => Some('μ'),
+                b'n' => Some('ν'),
+                b'x' => Some('ξ'),
+                b'o' => Some('ο'),
+                b'p' => Some('π'),
+                b'r' => Some('ρ'),
+                b's' => Some('σ'),
+                b't' => Some('τ'),
+                b'u' | b'y' => Some('υ'),
+                b'f' => Some('φ'),
+                b'w' => Some('ω'),
+                b'h' => Some('η'),
+                _ => None,
+            };
+            if let Some(ch) = mapped {
+                out.push(ch);
+            }
+            i += 1;
+        }
+    }
+    out
+}
+
+struct QueryVariant {
+    text: String,
+    chars: Vec<char>,
+    mask: u64,
+    max_dist: usize,
+}
+
+struct ParsedQuery {
+    include: Vec<Vec<QueryVariant>>,
+    exclude: Vec<String>,
+    phrases: Vec<String>,
+}
+
+fn char_bitmask(chars: &[char]) -> u64 {
+    let mut m = 0u64;
+    for &c in chars {
+        m |= 1u64 << ((c as u32) & 63);
+    }
+    m
+}
+
+fn make_variants(tok: &str) -> Vec<QueryVariant> {
+    let mut raw = vec![tok.to_owned()];
+    if tok.chars().all(|c| c.is_ascii_alphabetic()) {
+        let grk = transliterate_latin_to_greek(tok);
+        if grk.chars().count() >= 2 {
+            raw.push(grk);
+        }
+    }
+    raw.into_iter()
+        .map(|text| {
+            let chars: Vec<char> = text.chars().collect();
+            let max_dist = match chars.len() {
+                0..=3 => 0,
+                4..=6 => 1,
+                _ => 2,
+            };
+            let mask = char_bitmask(&chars);
+            QueryVariant {
+                text,
+                chars,
+                mask,
+                max_dist,
+            }
+        })
+        .collect()
+}
+
+/// Parses quoted phrases (`"in the beginning"`), negated terms (`-world`), and fuzzy tokens.
+fn parse_advanced_query(query: &str) -> ParsedQuery {
+    let mut phrases = Vec::new();
+    let mut remainder = String::with_capacity(query.len());
+    let mut in_quote = false;
+    let mut current_phrase = String::new();
+    for ch in query.chars() {
+        if ch == '"' {
+            if in_quote {
+                let f = fold_greek(current_phrase.trim());
+                if f.chars().count() >= 2 {
+                    phrases.push(f);
+                }
+                current_phrase.clear();
+            }
+            in_quote = !in_quote;
+        } else if in_quote {
+            current_phrase.push(ch);
+        } else {
+            remainder.push(ch);
+        }
+    }
+    if !current_phrase.is_empty() {
+        remainder.push_str(&current_phrase);
+    }
+
+    let mut include = Vec::new();
+    let mut exclude = Vec::new();
+    for part in remainder.split_whitespace() {
+        if let Some(neg) = part.strip_prefix('-') {
+            let f = fold_greek(neg);
+            let clean: String = f.chars().filter(|c| c.is_alphanumeric()).collect();
+            if clean.chars().count() >= 2 {
+                exclude.push(clean);
+            }
+            continue;
+        }
+        let f = fold_greek(part);
+        for tok in f.split(|c: char| !c.is_alphanumeric()) {
+            if tok.chars().count() >= 2 {
+                include.push(make_variants(tok));
+            }
+        }
+    }
+    ParsedQuery {
+        include,
+        exclude,
+        phrases,
+    }
+}
+
+/// Scores a verse against a parsed advanced query:
+/// - Rejects any verse containing an excluded term (`-word`) or missing a quoted phrase.
+/// - Matches every included token via exact, prefix, or zero-alloc bounded Levenshtein.
+/// - Awards a proximity bonus when matched tokens appear close together in the verse.
+fn score_advanced_verse(verse_text: &str, parsed: &ParsedQuery) -> Option<u32> {
+    let folded_verse = fold_greek(verse_text);
+    for phrase in &parsed.phrases {
+        if !folded_verse.contains(phrase.as_str()) {
+            return None;
+        }
+    }
+    let words: Vec<&str> = folded_verse
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    if words.is_empty() {
+        return None;
+    }
+    for ex in &parsed.exclude {
+        if words.iter().any(|&w| w == ex || w.starts_with(ex.as_str())) {
+            return None;
+        }
+    }
+
+    let mut total_score = (parsed.phrases.len() as u32) * 120;
+    let mut match_positions = Vec::with_capacity(parsed.include.len());
+    let mut w_buf = ['\0'; 64];
+
+    for variants in &parsed.include {
+        let mut best_score = 0u32;
+        let mut best_pos = 0usize;
+        for q in variants {
+            let q_len = q.chars.len();
+            for (pos, &word) in words.iter().enumerate() {
+                if word == q.text {
+                    best_score = 100;
+                    best_pos = pos;
+                    break;
+                }
+                if word.starts_with(q.text.as_str()) {
+                    if 85 > best_score {
+                        best_score = 85;
+                        best_pos = pos;
+                    }
+                    continue;
+                }
+                if q.max_dist > 0 {
+                    let mut w_len = 0usize;
+                    let mut w_mask = 0u64;
+                    for c in word.chars() {
+                        if w_len < w_buf.len() {
+                            w_buf[w_len] = c;
+                            w_mask |= 1u64 << ((c as u32) & 63);
+                            w_len += 1;
+                        } else {
+                            w_len = usize::MAX;
+                            break;
+                        }
+                    }
+                    if w_len == usize::MAX || w_len.abs_diff(q_len) > q.max_dist {
+                        continue;
+                    }
+                    if (q.mask & !w_mask).count_ones() as usize > q.max_dist {
+                        continue;
+                    }
+                    if let Some(d) =
+                        bounded_levenshtein_stack(&q.chars, &w_buf[..w_len], q.max_dist)
+                    {
+                        let s = match d {
+                            0 => 100,
+                            1 => 70,
+                            _ => 50,
+                        };
+                        if s > best_score {
+                            best_score = s;
+                            best_pos = pos;
+                        }
+                    }
+                }
+            }
+            if best_score == 100 {
+                break;
+            }
+        }
+        if best_score == 0 {
+            return None;
+        }
+        total_score += best_score;
+        match_positions.push(best_pos);
+    }
+
+    if match_positions.len() >= 2 {
+        let min_p = match_positions.iter().copied().min().unwrap_or(0);
+        let max_p = match_positions.iter().copied().max().unwrap_or(0);
+        let span = max_p.saturating_sub(min_p);
+        if span <= 6 {
+            total_score += (7 - span as u32) * 5;
+        }
+    }
+
+    Some(total_score)
+}
+
+/// Zero-allocation stack-buffered bounded Levenshtein distance (for words up to 63 chars).
+fn bounded_levenshtein_stack(a: &[char], b: &[char], max_dist: usize) -> Option<usize> {
+    let m = a.len();
+    let n = b.len();
+    if m.abs_diff(n) > max_dist || n >= 64 {
+        return None;
+    }
+    let mut prev = [0usize; 64];
+    let mut curr = [0usize; 64];
+    for (j, slot) in prev.iter_mut().enumerate().take(n + 1) {
+        *slot = j;
+    }
+    for (i, &ac) in a.iter().enumerate() {
+        curr[0] = i + 1;
+        let mut row_min = curr[0];
+        for (j, &bc) in b.iter().enumerate() {
+            let cost = usize::from(ac != bc);
+            let v = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
+            curr[j + 1] = v;
+            row_min = row_min.min(v);
+        }
+        if row_min > max_dist {
+            return None;
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    let d = prev[n];
+    (d <= max_dist).then_some(d)
+}
+
+#[cfg(test)]
+mod search_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn extracts_regex_patterns() {
+        assert_eq!(extract_regex_pattern("/λογ.*θεο/"), Some("λογ.*θεο"));
+        assert_eq!(extract_regex_pattern("/word/i"), Some("word"));
+        assert_eq!(
+            extract_regex_pattern("re:\\bbeginning\\b"),
+            Some("\\bbeginning\\b")
+        );
+        assert_eq!(extract_regex_pattern("John 3:16"), None);
+    }
+
+    #[test]
+    fn fuzzy_matches_typos_phrases_exclusions_and_cross_language_greek() {
+        let greek = "Ἐν ἀρχῇ ἦν ὁ λόγος, καὶ ὁ λόγος ἦν πρὸς τὸν θεόν.";
+        let english = "In the beginning was the Word, and the Word was with God.";
+
+        assert!(score_advanced_verse(english, &parse_advanced_query("beggining")).is_some());
+        assert!(score_advanced_verse(greek, &parse_advanced_query("logos")).is_some());
+        assert!(score_advanced_verse(greek, &parse_advanced_query("\"εν αρχη\"")).is_some());
+        assert!(
+            score_advanced_verse(english, &parse_advanced_query("\"in the beginning\"")).is_some()
+        );
+        assert!(score_advanced_verse(english, &parse_advanced_query("word -god")).is_none());
+        assert!(score_advanced_verse(english, &parse_advanced_query("word -world")).is_some());
+    }
 }

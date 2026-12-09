@@ -52,6 +52,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -66,6 +72,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -111,6 +118,93 @@ private sealed interface Row {
 }
 
 internal fun samePlace(a: Passage, b: Passage) = a.book == b.book && a.chapter == b.chapter
+
+/** Logos-style multi-session Bible reading tab strip: hop between passages and open new tabs. */
+@Composable
+private fun ReadingSessionsBar(
+    core: CoreViewModel,
+    current: Passage,
+    titles: Map<String, String>,
+    onNewSessionPick: () -> Unit,
+) {
+    val sessions = remember { mutableStateListOf(current) }
+    var activeIdx by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(current.version, current.book, current.chapter) {
+        if (activeIdx in sessions.indices) {
+            sessions[activeIdx] = current
+        }
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        sessions.forEachIndexed { idx, p ->
+            val selected = idx == activeIdx
+            val label = "${titles[p.book] ?: p.book} ${p.chapter}"
+            FilterChip(
+                selected = selected,
+                onClick = {
+                    activeIdx = idx
+                    if (!samePlace(p, current) || p.version != current.version) {
+                        core.dispatch(CoreAction.navigate(p))
+                    }
+                },
+                label = {
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                trailingIcon = if (sessions.size > 1) {
+                    {
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = "Close tab",
+                            modifier = Modifier
+                                .size(14.dp)
+                                .clickable {
+                                    sessions.removeAt(idx)
+                                    activeIdx = activeIdx.coerceAtMost(sessions.lastIndex)
+                                    val target = sessions[activeIdx]
+                                    if (!samePlace(target, current) || target.version != current.version) {
+                                        core.dispatch(CoreAction.navigate(target))
+                                    }
+                                },
+                        )
+                    }
+                } else {
+                    null
+                },
+            )
+        }
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier.clickable {
+                sessions.add(current)
+                activeIdx = sessions.lastIndex
+                onNewSessionPick()
+            },
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = "New reading session", modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(2.dp))
+                Text("Tab", style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+}
 
 internal fun witnessLabel(id: String): String = when (id) {
     Witnesses.GREEK_BIBLE -> "Greek"
@@ -174,6 +268,12 @@ fun ReadScreen(core: CoreViewModel, state: CoreState, books: List<BookEntry>, ti
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             TopBar(core, state, titles, onPick = { picking = true })
+            ReadingSessionsBar(
+                core = core,
+                current = state.passage,
+                titles = titles,
+                onNewSessionPick = { picking = true },
+            )
             LazyColumn(
                 state = list,
                 modifier = Modifier.fillMaxSize(),
@@ -370,40 +470,105 @@ private fun TopBar(core: CoreViewModel, state: CoreState, titles: Map<String, St
     }
 }
 
-/** Shown while narrating: where it is, pause/resume, stop. */
+/** Shown while narrating: rich live generation stage, voice, RTF/buffer telemetry, pause/resume, stop. */
 @Composable
 private fun NowPlaying(core: CoreViewModel, state: CoreState, titles: Map<String, String>) {
     val tts = state.tts
+    val customMode = !state.settings.useNativeTts
+    var prog by remember { mutableStateOf(com.bytecats.metanoia.core.TtsProgress()) }
+
+    LaunchedEffect(tts.status, customMode) {
+        if (tts.status == TtsStatus.IDLE || !customMode) {
+            prog = com.bytecats.metanoia.core.TtsProgress()
+            return@LaunchedEffect
+        }
+        while (true) {
+            core.pollTtsProgress { json ->
+                runCatching { com.bytecats.metanoia.core.TtsProgress.fromJson(json) }
+                    .onSuccess { prog = it }
+            }
+            kotlinx.coroutines.delay(200)
+        }
+    }
+
     Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.BottomCenter) {
         AnimatedVisibility(tts.status != TtsStatus.IDLE, enter = fadeIn(), exit = fadeOut()) {
-            Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 8.dp) {
-                Row(Modifier.padding(start = 20.dp, end = 6.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            when (tts.status) {
-                                TtsStatus.SYNTHESIZING -> "Starting…"
-                                TtsStatus.PAUSED -> "Paused"
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shadowElevation = 8.dp,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    Row(
+                        Modifier.padding(start = 18.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            val stageLabel = when {
+                                tts.status == TtsStatus.PAUSED -> "Paused"
+                                customMode && prog.stage.isNotBlank() && prog.stage != "Idle" -> {
+                                    val voiceTag = prog.voice.ifBlank { state.settings.selectedVoice }
+                                    val countTag = if (prog.verseTotal > 1) " · ${prog.verseIndex}/${prog.verseTotal}" else ""
+                                    "${prog.stage} · $voiceTag$countTag"
+                                }
+                                tts.status == TtsStatus.SYNTHESIZING -> "Starting…"
                                 else -> "Reading"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Text(
-                            ref(titles, state.passage.book, state.passage.chapter, tts.currentVerse),
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                            }
+                            Text(
+                                stageLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                ref(titles, state.passage.book, state.passage.chapter, tts.currentVerse),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            if (customMode && prog.detail.isNotBlank()) {
+                                Text(
+                                    prog.detail,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        IconButton(onClick = {
+                            core.dispatch(if (tts.status == TtsStatus.PAUSED) CoreAction.ttsPlay() else CoreAction.ttsPause())
+                        }) {
+                            Icon(
+                                if (tts.status == TtsStatus.PAUSED) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                                contentDescription = if (tts.status == TtsStatus.PAUSED) "Resume" else "Pause",
+                            )
+                        }
+                        IconButton(onClick = { core.dispatch(CoreAction.ttsStop()) }) {
+                            Icon(Icons.Filled.Stop, contentDescription = "Stop narration")
+                        }
                     }
-                    IconButton(onClick = {
-                        core.dispatch(if (tts.status == TtsStatus.PAUSED) CoreAction.ttsPlay() else CoreAction.ttsPause())
-                    }) {
-                        Icon(
-                            if (tts.status == TtsStatus.PAUSED) Icons.Filled.PlayArrow else Icons.Filled.Pause,
-                            contentDescription = if (tts.status == TtsStatus.PAUSED) "Resume" else "Pause",
-                        )
-                    }
-                    IconButton(onClick = { core.dispatch(CoreAction.ttsStop()) }) {
-                        Icon(Icons.Filled.Stop, contentDescription = "Stop narration")
+                    if (customMode && tts.status != TtsStatus.PAUSED) {
+                        when {
+                            prog.stage == "Buffering audio" -> {
+                                androidx.compose.material3.LinearProgressIndicator(
+                                    progress = { (prog.audioSecs / 2.0f).coerceIn(0.05f, 1f) },
+                                    modifier = Modifier.fillMaxWidth().height(3.dp),
+                                )
+                            }
+                            prog.stage == "Loading Qwen3 models" || prog.stage == "Generating voice" || prog.stage == "Starting" || prog.stage == "Finishing audio" -> {
+                                androidx.compose.material3.LinearProgressIndicator(
+                                    modifier = Modifier.fillMaxWidth().height(3.dp),
+                                )
+                            }
+                            prog.verseTotal > 1 -> {
+                                androidx.compose.material3.LinearProgressIndicator(
+                                    progress = { (prog.verseIndex.toFloat() / prog.verseTotal.toFloat()).coerceIn(0f, 1f) },
+                                    modifier = Modifier.fillMaxWidth().height(3.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }

@@ -71,6 +71,7 @@ class ReaderActivity : ComponentActivity() {
     private var books by mutableStateOf<List<BookEntry>>(emptyList())
     private var failure by mutableStateOf<String?>(null)
     private var speaker by mutableStateOf<PlatformSpeaker?>(null)
+    private var pcmPlayer by mutableStateOf<PcmAudioPlayer?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Switches from the splash theme to Theme.Metanoia (no action bar). Without it the
@@ -105,6 +106,14 @@ class ReaderActivity : ComponentActivity() {
                 }
                 val core = CoreViewModel(handle)
                 speaker = PlatformSpeaker(applicationContext, { core.dispatch(it) }, { core.state.value.settings }).also { core.attachSpeaker(it) }
+                pcmPlayer = PcmAudioPlayer().also { core.attachPcmSink(it) }
+                val modelsDir = resolveModelsDir(applicationContext, start.settings.customModelDir)
+                val voicesDir = File(filesDir, "voices").apply { mkdirs() }
+                core.configureCustomTts(
+                    enabled = !start.settings.useNativeTts,
+                    modelsDir = modelsDir.absolutePath,
+                    voicesDir = voicesDir.absolutePath,
+                )
                 core.dispatch(CoreAction.navigate(startPassage(start, books)))
                 intent?.dataString?.let { core.dispatch(CoreAction.openLink(it)) }
                 core.dispatch(CoreAction.checkForUpdate(System.currentTimeMillis(), com.bytecats.metanoia.BuildConfig.VERSION_NAME))
@@ -113,6 +122,16 @@ class ReaderActivity : ComponentActivity() {
                 failure = t.message ?: t.javaClass.simpleName
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        vm?.dispatch(
+            CoreAction.checkForUpdate(
+                System.currentTimeMillis(),
+                com.bytecats.metanoia.BuildConfig.VERSION_NAME,
+            ),
+        )
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -125,10 +144,18 @@ class ReaderActivity : ComponentActivity() {
 
     override fun onDestroy() {
         vm?.attachSpeaker(null)
+        vm?.attachPcmSink(null)
         speaker?.shutdown()
+        pcmPlayer?.shutdown()
         vm?.close()
         super.onDestroy()
     }
+}
+
+/** Resolves the Qwen3 GGUF models directory (custom override or app-private `files/models`). */
+internal fun resolveModelsDir(context: android.content.Context, customDir: String): File {
+    val trimmed = customDir.trim()
+    return if (trimmed.isNotEmpty()) File(trimmed) else File(context.filesDir, "models").apply { mkdirs() }
 }
 
 /** The restored session passage when its book ships, else the first book. */
@@ -163,8 +190,18 @@ private fun AppShell(core: CoreViewModel, state: CoreState, books: List<BookEntr
     var page by rememberSaveable { mutableStateOf(Page.READ) }
     val snackbar = remember { SnackbarHostState() }
     val titles = remember(books) { books.associate { it.id to it.title } }
+    val appCtx = androidx.compose.ui.platform.LocalContext.current.applicationContext
     LaunchedEffect(core) { core.errors.collect { snackbar.showSnackbar(it) } }
     LaunchedEffect(state.userError) { state.userError?.let { snackbar.showSnackbar(it) } }
+    LaunchedEffect(state.settings.useNativeTts, state.settings.customModelDir) {
+        val modelsDir = resolveModelsDir(appCtx, state.settings.customModelDir)
+        val voicesDir = File(appCtx.filesDir, "voices").apply { mkdirs() }
+        core.configureCustomTts(
+            enabled = !state.settings.useNativeTts,
+            modelsDir = modelsDir.absolutePath,
+            voicesDir = voicesDir.absolutePath,
+        )
+    }
     BackHandler(enabled = page != Page.READ) { page = Page.READ }
 
     val openInReader: (String) -> Unit = { action ->
@@ -173,6 +210,7 @@ private fun AppShell(core: CoreViewModel, state: CoreState, books: List<BookEntr
     }
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
+        topBar = { AutoUpdateBanner(core, state) },
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 0.dp) {
                 Page.entries.forEach { p ->

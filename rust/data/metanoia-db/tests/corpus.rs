@@ -205,3 +205,50 @@ fn greek_bible_composite_resolves_per_book_with_documented_fallback() {
         .collect();
     assert_eq!(names, vec!["Genesis", "Psalms", "Tobit", "John", "Acts"]);
 }
+
+#[test]
+fn search_supports_cross_language_regex_and_fuzzy_regression() {
+    let (_d, c) = corpus();
+
+    // 1. Regex without Greek accents matches polytonic Greek text.
+    let rx_grk = c.search("/λογ.*θεο/", &[RP], 20).unwrap();
+    assert!(!rx_grk.is_empty(), "expected /λογ.*θεο/ to match RP Greek");
+
+    // 2. Regex on English witness.
+    let rx_en = c.search("/\\bworld\\b/i", &[WEB], 20).unwrap();
+    assert!(!rx_en.is_empty(), "expected /\\bworld\\b/i to match WEB");
+
+    // 3. Invalid regex returns empty without crashing or erroring.
+    let rx_bad = c.search("/[unclosed/", &[WEB, RP], 20).unwrap();
+    assert!(rx_bad.is_empty());
+
+    // 4. Explicit fuzzy search with Latin transliteration finds Greek λόγος.
+    let fz_grk = c.search("~logos", &[RP], 20).unwrap();
+    assert!(!fz_grk.is_empty(), "expected ~logos to match Greek λόγος");
+
+    // 5. Explicit fuzzy search tolerates English typos (e.g. "beggining" -> "beginning").
+    let fz_en = c.search("~beggining", &[WEB], 20).unwrap();
+    assert!(
+        !fz_en.is_empty(),
+        "expected ~beggining to fuzzy-match beginning"
+    );
+
+    // 6. Automatic fuzzy fallback when exact FTS has 0 hits.
+    let auto_fz = c.search("beggining", &[WEB], 20).unwrap();
+    assert!(
+        !auto_fz.is_empty(),
+        "expected auto-fuzzy fallback for beggining"
+    );
+
+    // 7. Shorthand Bible references (space-separated, dot-separated, ranges, abbreviations).
+    for shorthand in ["jn 3 16", "Jn. 3:16", "jn 3.16", "jn 3:16-18", "jhn3:16"] {
+        let hits = c.search(shorthand, &[WEB], 10).unwrap();
+        assert!(
+            hits.iter()
+                .any(|h| h.work == "John" && h.chapter == 3 && h.verse == 16),
+            "expected shorthand '{shorthand}' to resolve to John 3:16, got {hits:?}"
+        );
+    }
+    let ps = c.search("ps 22 1", &[LXXE], 10).unwrap();
+    assert!(!ps.is_empty(), "expected 'ps 22 1' to resolve in LXXE");
+}

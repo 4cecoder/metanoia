@@ -120,6 +120,38 @@ pub fn set_speaker(
     table.with(id, |core| core.set_speaker(speaker))
 }
 
+/// Attaches the PCM sink for in-process Qwen3 TTS (`None` detaches it).
+pub fn set_pcm_sink(
+    table: &HandleTable<CoreThread>,
+    id: i64,
+    sink: Option<Arc<dyn crate::qwen_tts::PcmSink>>,
+) -> Result<(), JniError> {
+    table.with(id, |core| core.set_pcm_sink(sink))
+}
+
+/// Configures in-process Qwen3 TTS for the given core handle.
+pub fn configure_custom_tts(
+    table: &HandleTable<CoreThread>,
+    id: i64,
+    enabled: bool,
+    models_dir: std::path::PathBuf,
+    voices_dir: std::path::PathBuf,
+) -> Result<(), JniError> {
+    table.with(id, |core| {
+        core.configure_custom_tts(enabled, models_dir, voices_dir)
+    })
+}
+
+/// Returns the last custom TTS error message (or empty string if none).
+pub fn tts_last_error(table: &HandleTable<CoreThread>, id: i64) -> Result<String, JniError> {
+    table.with(id, |core| core.tts_last_error().unwrap_or_default())
+}
+
+/// Returns live custom TTS generation telemetry as JSON.
+pub fn tts_progress_json(table: &HandleTable<CoreThread>, id: i64) -> Result<String, JniError> {
+    table.with(id, |core| core.tts_progress_json())
+}
+
 /// Stops the core thread and drops its runtime. The wake callback is replaced first,
 /// so its Java reference is released and no further callbacks reach the Kotlin side.
 pub fn close(table: &HandleTable<CoreThread>, id: i64) -> Result<(), JniError> {

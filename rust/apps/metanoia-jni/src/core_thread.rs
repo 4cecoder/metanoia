@@ -98,6 +98,32 @@ impl CoreThread {
     pub fn set_speaker(&self, speaker: Option<std::sync::Arc<dyn crate::speech::Speaker>>) {
         self.speech.set_speaker(speaker);
     }
+
+    /// Attaches (or detaches) the Kotlin `AudioTrack` PCM sink for in-process Qwen3 TTS.
+    pub fn set_pcm_sink(&self, sink: Option<std::sync::Arc<dyn crate::qwen_tts::PcmSink>>) {
+        self.speech.set_pcm_sink(sink);
+    }
+
+    /// Switches narration between Android system TTS and in-process Qwen3 TTS.
+    pub fn configure_custom_tts(
+        &self,
+        enabled: bool,
+        models_dir: std::path::PathBuf,
+        voices_dir: std::path::PathBuf,
+    ) {
+        self.speech
+            .configure_custom_tts(enabled, models_dir, voices_dir);
+    }
+
+    /// Last custom TTS error, if any.
+    pub fn tts_last_error(&self) -> Option<String> {
+        self.speech.last_error()
+    }
+
+    /// Live custom TTS generation telemetry as JSON.
+    pub fn tts_progress_json(&self) -> String {
+        self.speech.progress_json()
+    }
 }
 
 impl Drop for CoreThread {

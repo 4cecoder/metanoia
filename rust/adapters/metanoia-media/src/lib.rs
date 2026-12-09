@@ -6,6 +6,7 @@
 //! - Clean [`MediaError`] mapping with stable error codes and retryability flags
 
 pub mod clip;
+pub mod lan_cache;
 pub mod model_download;
 
 use std::path::{Path, PathBuf};
@@ -13,16 +14,18 @@ use std::path::{Path, PathBuf};
 pub use clip::{
     media_kind_from_extension, read_clip_samples, suggest_clip, trim_and_write_wav, waveform_peaks,
 };
+pub use lan_cache::{discover_lan_peer_url, start_lan_cache_server};
 pub use mediagrab::audio::{
     decode_and_clip, resample_mono, trim_samples, AudioClip, ClipRange, TARGET_SAMPLE_RATE,
 };
-pub use mediagrab::download::HttpClient;
 #[cfg(feature = "net")]
 pub use mediagrab::download::ReqwestHttpClient;
+pub use mediagrab::download::{HttpClient, HttpResponse};
 pub use mediagrab::url::MediaKind;
 pub use mediagrab::GrabRequest;
 pub use model_download::{
     ensure_model_file, is_present as model_is_present, model_path, ModelDownloadError, ModelFile,
+    QWEN3_CODEC_Q4_K_M, QWEN3_CODEC_Q8_0, QWEN3_MODELS, QWEN3_TALKER_Q4_K_M, QWEN3_TALKER_Q8_0,
 };
 
 use mediagrab::error::GrabError;
@@ -243,7 +246,7 @@ impl HttpClient for OfflineHttp {
         &self,
         url: &str,
         _headers: &[(String, String)],
-    ) -> mediagrab::error::Result<mediagrab::download::HttpResponse> {
+    ) -> mediagrab::error::Result<HttpResponse> {
         Err(GrabError::Network(format!(
             "offline client cannot fetch {url}"
         )))

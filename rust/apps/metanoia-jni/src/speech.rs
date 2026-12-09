@@ -1,12 +1,15 @@
-//! Narration on Android: the runtime's `AudioSink` hands verses to the platform speech
-//! engine through a Kotlin `Speaker`. Rust still owns what is read, in which order, and
-//! the play/pause/stop state; Kotlin reports progress back as `tts_verse_started` /
-//! `tts_finished` actions.
+//! Narration on Android: the runtime's `AudioSink` routes verses either to the in-process
+//! pure-Rust Qwen3 engine (`QwenSynth`, streaming 24 kHz PCM to Kotlin `AudioTrack`) or to
+//! Android's built-in speech engine through a Kotlin `Speaker`. Rust still owns what is read,
+//! in which order, and the play/pause/stop state.
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use metanoia_runtime::{AudioSink, Emitter};
 use metanoia_state::{Action, Verse};
+
+use crate::qwen_tts::{PcmSink, QwenSynth};
 
 /// Platform calls: `speak(json)` with `{"voice":..,"verses":[{"number":n,"text":..}]}`,
 /// then `stop`, `pause`, `resume`.
@@ -17,11 +20,13 @@ pub trait Speaker: Send + Sync {
     fn resume(&self);
 }
 
-/// The sink installed in the Android runtime. Without a speaker (not yet attached) a
-/// request finishes at once, so the state never sticks in "synthesizing".
+/// The sink installed in the Android runtime. Supports both Android's built-in `Speaker`
+/// and in-process Qwen3 custom TTS (`QwenSynth`). Without an active backend, a request
+/// finishes at once so state never sticks in "synthesizing".
 #[derive(Default)]
 pub struct PlatformSpeech {
     speaker: Mutex<Option<Arc<dyn Speaker>>>,
+    qwen: QwenSynth,
 }
 
 impl std::fmt::Debug for PlatformSpeech {
@@ -29,6 +34,7 @@ impl std::fmt::Debug for PlatformSpeech {
         let attached = self.speaker.lock().map(|s| s.is_some()).unwrap_or(false);
         f.debug_struct("PlatformSpeech")
             .field("attached", &attached)
+            .field("custom_tts", &self.qwen.is_enabled())
             .finish()
     }
 }
@@ -38,6 +44,22 @@ impl PlatformSpeech {
         if let Ok(mut slot) = self.speaker.lock() {
             *slot = speaker;
         }
+    }
+
+    pub fn set_pcm_sink(&self, sink: Option<Arc<dyn PcmSink>>) {
+        self.qwen.set_pcm_sink(sink);
+    }
+
+    pub fn configure_custom_tts(&self, enabled: bool, models_dir: PathBuf, voices_dir: PathBuf) {
+        self.qwen.configure(enabled, models_dir, voices_dir);
+    }
+
+    pub fn last_error(&self) -> Option<String> {
+        self.qwen.last_error()
+    }
+
+    pub fn progress_json(&self) -> String {
+        self.qwen.progress_json()
     }
 
     fn current(&self) -> Option<Arc<dyn Speaker>> {
@@ -59,6 +81,14 @@ pub fn speak_json(verses: &[Verse], voice: &str) -> String {
 
 impl AudioSink for PlatformSpeech {
     fn synthesize(&self, verses: Vec<Verse>, voice: String, emit: Emitter) {
+        if self.qwen.is_enabled() {
+            if let Some(s) = self.current() {
+                s.stop();
+            }
+            self.qwen.synthesize(verses, voice, emit);
+            return;
+        }
+        self.qwen.stop();
         match self.current() {
             Some(speaker) if !verses.is_empty() => speaker.speak(&speak_json(&verses, &voice)),
             _ => emit(Action::TtsFinished),
@@ -66,19 +96,24 @@ impl AudioSink for PlatformSpeech {
     }
 
     fn stop(&self) {
+        self.qwen.stop();
         if let Some(s) = self.current() {
             s.stop();
         }
     }
 
     fn pause(&self) {
-        if let Some(s) = self.current() {
+        if self.qwen.is_enabled() {
+            self.qwen.pause();
+        } else if let Some(s) = self.current() {
             s.pause();
         }
     }
 
     fn resume(&self) {
-        if let Some(s) = self.current() {
+        if self.qwen.is_enabled() {
+            self.qwen.resume();
+        } else if let Some(s) = self.current() {
             s.resume();
         }
     }
