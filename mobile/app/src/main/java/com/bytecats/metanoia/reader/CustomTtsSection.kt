@@ -2,6 +2,8 @@ package com.bytecats.metanoia.reader
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -285,26 +287,40 @@ private fun friendlyVoiceName(raw: String): String = when (raw.lowercase()) {
 }
 
 @Composable
-private fun VoiceAvatar(name: String) {
+internal fun VoiceAvatar(name: String, voicesDir: File? = null, sizeDp: Int = 44) {
     val ctx = LocalContext.current
+    val customBitmap = remember(name, voicesDir) {
+        val dir = voicesDir ?: File(ctx.filesDir, "voices")
+        val f = VoiceAvatarStudio.avatarFile(dir, name)
+        if (f.isFile) runCatching { BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() }.getOrNull() else null
+    }
     val key = "voice_${name.lowercase().replace(Regex("[^a-z0-9_]"), "")}"
     val resId = remember(key) {
         ctx.resources.getIdentifier(key, "drawable", ctx.packageName)
     }
-    if (resId != 0) {
+    if (customBitmap != null) {
+        Image(
+            bitmap = customBitmap,
+            contentDescription = "$name avatar",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(sizeDp.dp)
+                .clip(CircleShape),
+        )
+    } else if (resId != 0) {
         Image(
             painter = painterResource(resId),
             contentDescription = "$name avatar",
             contentScale = ContentScale.Crop,
             modifier = Modifier
-                .size(44.dp)
+                .size(sizeDp.dp)
                 .clip(CircleShape),
         )
     } else {
         Surface(
             shape = CircleShape,
             color = MaterialTheme.colorScheme.primaryContainer,
-            modifier = Modifier.size(44.dp),
+            modifier = Modifier.size(sizeDp.dp),
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Text(

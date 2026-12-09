@@ -500,6 +500,14 @@ pub fn catalog_json(models_dir: &Path) -> String {
             "dfc530298b6fbed1a97c6472c575b026453706e2a204c7f7038f2c9d208b0759",
             2_480_452u64,
         ),
+        (
+            "chibi_avatar_sdxs",
+            "Chibi Avatar Gen · 256px Fast 1-Step UNet (Optional, 330 MB)",
+            "sdxs-512-0.9-unet-q4.gguf",
+            "https://huggingface.co/IDKiro/sdxs-512-0.9/resolve/main/unet/diffusion_pytorch_model.safetensors",
+            "",
+            346_030_080u64,
+        ),
     ];
 
     let entries: Vec<ModelPreset> = presets

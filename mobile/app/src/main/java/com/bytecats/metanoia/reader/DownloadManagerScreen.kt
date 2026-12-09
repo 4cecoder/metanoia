@@ -159,6 +159,8 @@ fun DownloadManagerPage(
             modelsDir = modelsDir,
             voicesDir = voicesDir,
             mediaCacheDir = mediaCacheDir,
+            chibiModelReady = presets.any { it.id == "chibi_avatar_sdxs" && it.installed },
+            onOpenModels = { page = 1 },
             step = studioStep,
             onStepChange = { studioStep = it },
             analysis = studioAnalysis,
@@ -195,6 +197,8 @@ private fun VoiceCloneStudioWizard(
     modelsDir: File,
     voicesDir: File,
     mediaCacheDir: File,
+    chibiModelReady: Boolean,
+    onOpenModels: () -> Unit,
     step: Int,
     onStepChange: (Int) -> Unit,
     analysis: WavAnalysis?,
@@ -233,8 +237,21 @@ private fun VoiceCloneStudioWizard(
     var voiceName by rememberSaveable { mutableStateOf("") }
     var transcript by rememberSaveable { mutableStateOf("") }
     var transcribing by remember { mutableStateOf(false) }
+    var avatarTick by remember { mutableIntStateOf(0) }
     var saving by remember { mutableStateOf(false) }
     var savedBanner by remember { mutableStateOf<String?>(null) }
+
+    val photoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null || voiceName.isBlank()) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    VoiceAvatarStudio.savePhotoBadge(context, uri, voicesDir, voiceName)
+                }
+            }.onSuccess { avatarTick++ }
+                .onFailure { error = it.message ?: "Could not save avatar photo" }
+        }
+    }
     var previewJob by remember { mutableStateOf<Job?>(null) }
     var previewPlayhead by remember { mutableStateOf<Float?>(null) }
     var loopPreview by rememberSaveable { mutableStateOf(true) }
@@ -695,6 +712,63 @@ private fun VoiceCloneStudioWizard(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    // 256x256 Narrator Avatar Studio bar (Photo crop / Gold Crest / AI Chibi Gen -> Model Manager)
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        androidx.compose.runtime.key(avatarTick, voiceName) {
+                            VoiceAvatar(voiceName.ifBlank { "M" }, voicesDir = voicesDir, sizeDp = 52)
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Narrator Avatar (256x256 PNG)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FilterChip(
+                                    selected = false,
+                                    enabled = voiceName.isNotBlank(),
+                                    onClick = { photoLauncher.launch(arrayOf("image/*")) },
+                                    label = { Text("Photo", style = MaterialTheme.typography.labelSmall) },
+                                )
+                                FilterChip(
+                                    selected = false,
+                                    enabled = voiceName.isNotBlank(),
+                                    onClick = {
+                                        scope.launch {
+                                            runCatching {
+                                                withContext(Dispatchers.IO) {
+                                                    VoiceAvatarStudio.saveCrestBadge(voicesDir, voiceName)
+                                                }
+                                            }.onSuccess { avatarTick++ }
+                                        }
+                                    },
+                                    label = { Text("Crest", style = MaterialTheme.typography.labelSmall) },
+                                )
+                                FilterChip(
+                                    selected = chibiModelReady,
+                                    onClick = {
+                                        if (!chibiModelReady) {
+                                            onOpenModels()
+                                        } else if (voiceName.isNotBlank()) {
+                                            scope.launch {
+                                                runCatching {
+                                                    withContext(Dispatchers.IO) {
+                                                        VoiceAvatarStudio.saveCrestBadge(voicesDir, voiceName)
+                                                    }
+                                                }.onSuccess { avatarTick++ }
+                                            }
+                                        }
+                                    },
+                                    label = {
+                                        Text(
+                                            if (chibiModelReady) "AI Chibi" else "Get AI Chibi",
+                                            style = MaterialTheme.typography.labelSmall,
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                    }
                     Button(
                         enabled = !transcribing && a != null,
                         onClick = {
