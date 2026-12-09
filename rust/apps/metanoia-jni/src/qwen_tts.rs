@@ -101,12 +101,8 @@ pub fn inspect_status(models_dir: &Path, voices_dir: &Path) -> TtsStatus {
         .unwrap_or(CODEC_GGUF)
         .to_owned();
 
-    let mut voices = vec![VoiceEntry {
-        name: "default".to_owned(),
-        clone: false,
-        has_transcript: false,
-        prep_cached: true,
-    }];
+    // Only expose real cloned voices (never Qwen3's generic built-in default narrator).
+    let mut voices = Vec::new();
 
     for (name, entry) in read_stored_voices(voices_dir) {
         let wav_path = voices_dir.join(&entry.audio);
@@ -976,16 +972,15 @@ mod tests {
 
         let status = inspect_status(&models, &voices);
         assert!(!status.ready);
-        assert_eq!(status.voices.len(), 2);
-        assert_eq!(status.voices[0].name, "default");
-        assert_eq!(status.voices[1].name, "fr_seraphim");
-        assert!(status.voices[1].clone);
-        assert!(status.voices[1].has_transcript);
-        assert!(!status.voices[1].prep_cached);
+        assert_eq!(status.voices.len(), 1);
+        assert_eq!(status.voices[0].name, "fr_seraphim");
+        assert!(status.voices[0].clone);
+        assert!(status.voices[0].has_transcript);
+        assert!(!status.voices[0].prep_cached);
 
         delete_voice(&voices, "fr_seraphim").unwrap();
         let after = inspect_status(&models, &voices);
-        assert_eq!(after.voices.len(), 1);
+        assert!(after.voices.is_empty());
     }
 
     #[test]

@@ -29,250 +29,334 @@ pub fn content(
         return;
     }
     let p = current_palette(ui.ctx());
+    let subpage_id = ui.make_persistent_id("metanoia.voice.subpage");
+    let mut subpage: u8 = ui.data(|d| d.get_temp::<u8>(subpage_id).unwrap_or(0));
+
+    // Top compartmentalized 4-page hub bar + quick Clone Studio launcher.
+    ui.horizontal(|ui| {
+        for (idx, label) in [
+            (0u8, "Narrate"),
+            (1u8, "Narrators"),
+            (2u8, "Voice Studio"),
+            (3u8, "Models & LAN"),
+        ] {
+            let btn = pill_button(ui, label, subpage == idx);
+            record(&btn, Role::Tab, label, None);
+            if btn.clicked() {
+                subpage = idx;
+            }
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let open = pill_button(ui, "Clone a voice", true);
+            record(&open, Role::Button, "Clone a voice", None);
+            if open.clicked() {
+                capture.open_wizard();
+            }
+        });
+    });
+    ui.data_mut(|d| d.insert_temp(subpage_id, subpage));
+    ui.add_space(space::SM);
+
     ScrollArea::vertical()
         .id_salt("metanoia.voice.scroll")
         .auto_shrink([false, false])
-        .show(ui, |ui| {
-            section_header(ui, "Voice Narration");
-            ui.add_space(space::SM);
-            clone_voice_button(ui, capture, voices);
-            ui.add_space(space::SM);
+        .show(ui, |ui| match subpage {
+            0 => {
+                // Page 0: Focused Narration Controls + Delivery + Quick Voice Lab
+                egui::Frame::group(ui.style())
+                    .inner_margin(egui::Margin::same(12))
+                    .corner_radius(egui::CornerRadius::same(12))
+                    .show(ui, |ui| {
+                        section_header(ui, "Voice Narration");
+                        ui.add_space(space::XS);
 
-            // Playback status summary.
-            let status_text = match (state.tts.status, state.tts.current_verse) {
-                (TtsStatus::Idle, _) => "Ready".to_string(),
-                (TtsStatus::Synthesizing, Some(v)) => format!("Synthesizing verse {v}..."),
-                (TtsStatus::Synthesizing, None) => "Synthesizing...".to_string(),
-                (TtsStatus::Playing, Some(v)) => format!("Playing verse {v}"),
-                (TtsStatus::Playing, None) => "Playing".to_string(),
-                (TtsStatus::Paused, Some(v)) => format!("Paused at verse {v}"),
-                (TtsStatus::Paused, None) => "Paused".to_string(),
-            };
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(passage_title(&state.passage))
-                        .size(size::MD)
-                        .strong()
-                        .color(p.fg_primary),
-                );
-                ui.label(
-                    RichText::new(format!("· {status_text}"))
-                        .size(size::MD)
-                        .color(if state.tts.status == TtsStatus::Playing {
-                            p.accent
-                        } else {
-                            p.fg_muted
-                        }),
-                );
-            });
-            ui.label(
-                RichText::new(format!(
-                    "Active voice: {}",
-                    voices.label_for(&state.settings.selected_voice)
-                ))
-                .size(size::SM)
-                .color(p.fg_muted),
-            );
-            ui.add_space(space::MD);
-
-            // Transport controls: Play / Pause / Stop.
-            ui.horizontal(|ui| {
-                let is_playing = state.tts.status == TtsStatus::Playing;
-                let is_paused = state.tts.status == TtsStatus::Paused;
-                let is_busy = state.tts.status == TtsStatus::Synthesizing;
-
-                let play_label = if is_paused { "Resume" } else { "Play" };
-                let play = pill_button(ui, play_label, is_playing || is_busy);
-                record(&play, Role::Button, "Play narration", None);
-                if play.clicked() {
-                    actions.push(Action::TtsPlay);
-                }
-
-                let pause = pill_button(ui, "Pause", is_paused);
-                record(&pause, Role::Button, "Pause narration", None);
-                if pause.clicked() {
-                    actions.push(Action::TtsPause);
-                }
-
-                let stop = pill_button(ui, "Stop", false);
-                record(&stop, Role::Button, "Stop narration", None);
-                if stop.clicked() {
-                    actions.push(Action::TtsStop);
-                }
-
-                let test = pill_button(ui, "Test voice", false);
-                record(&test, Role::Button, "Test voice", None);
-                if test.clicked() {
-                    actions.push(Action::TtsTestVoice);
-                }
-            });
-
-            // Verse actions act on the lowest selected verse of the loaded chapter.
-            let selected = state.selection.iter().next().copied();
-            ui.horizontal(|ui| {
-                ui.add_enabled_ui(selected.is_some(), |ui| {
-                    let from = pill_button(ui, "Play from verse", false);
-                    record(&from, Role::Button, "Play from verse", None);
-                    if from.clicked() {
-                        if let Some(verse) = selected {
-                            actions.push(Action::TtsPlayFrom { verse });
-                        }
-                    }
-
-                    let speak = pill_button(ui, "Speak verse", false);
-                    record(&speak, Role::Button, "Speak verse", None);
-                    if speak.clicked() {
-                        if let Some(number) = selected {
-                            actions.push(Action::TtsSpeakVerse { number });
-                        }
-                    }
-
-                    let rerender = pill_button(ui, "Re-render verse", false);
-                    record(&rerender, Role::Button, "Re-render verse", None);
-                    if rerender.clicked() {
-                        if let Some(number) = selected {
-                            actions.push(Action::TtsRerenderVerse { number });
-                        }
-                    }
-                });
-            });
-
-            if let Some(err) = audio_sink.and_then(DesktopAudioSink::last_error) {
-                ui.add_space(space::SM);
-                toast(ui, &err, true);
-            }
-
-            ui.add_space(space::MD);
-
-            // Speech speed.
-            let mut speed = state.settings.speech_speed;
-            ui.horizontal(|ui| {
-                let lbl = ui.label(RichText::new("Speech speed").color(p.fg_muted));
-                let slider = ui.add(
-                    Slider::new(&mut speed, 0.5..=2.0)
-                        .step_by(0.05)
-                        .suffix("x")
-                        .show_value(false),
-                );
-                let slider = slider.labelled_by(lbl.id);
-                super::set_label(&slider, Role::Slider, "Speech speed");
-                ui.label(RichText::new(format!("{speed:.2}x")).color(p.fg_muted));
-                if slider.changed() {
-                    actions.push(Action::UpdateSettings {
-                        patch: SettingsPatch {
-                            speech_speed: Some(speed),
-                            ..SettingsPatch::default()
-                        },
-                    });
-                }
-            });
-
-            // Speech pitch (applied by the audio sink; varispeed, so duration changes too).
-            let mut pitch = state.settings.speech_pitch;
-            ui.horizontal(|ui| {
-                let lbl = ui.label(RichText::new("Speech pitch").color(p.fg_muted));
-                let slider = ui.add(
-                    Slider::new(&mut pitch, 0.5..=2.0)
-                        .step_by(0.05)
-                        .suffix("x")
-                        .show_value(false),
-                );
-                let slider = slider.labelled_by(lbl.id);
-                super::set_label(&slider, Role::Slider, "Speech pitch");
-                ui.label(RichText::new(format!("{pitch:.2}x")).color(p.fg_muted));
-                if slider.changed() {
-                    actions.push(Action::UpdateSettings {
-                        patch: SettingsPatch {
-                            speech_pitch: Some(pitch),
-                            ..SettingsPatch::default()
-                        },
-                    });
-                }
-            });
-
-            let mut auto_scroll = state.settings.auto_scroll_during_tts;
-            let auto_label = "Auto-scroll during narration";
-            let auto = ui.checkbox(&mut auto_scroll, auto_label);
-            super::set_label(&auto, Role::CheckBox, auto_label);
-            if auto.changed() {
-                actions.push(Action::UpdateSettings {
-                    patch: SettingsPatch {
-                        auto_scroll_during_tts: Some(auto_scroll),
-                        ..SettingsPatch::default()
-                    },
-                });
-            }
-
-            let mut speak_defs = state.settings.speak_definitions_on_tap;
-            let defs_label = "Speak definitions on tap";
-            let defs = ui.checkbox(&mut speak_defs, defs_label);
-            super::set_label(&defs, Role::CheckBox, defs_label);
-            if defs.changed() {
-                actions.push(Action::UpdateSettings {
-                    patch: SettingsPatch {
-                        speak_definitions_on_tap: Some(speak_defs),
-                        ..SettingsPatch::default()
-                    },
-                });
-            }
-
-            ui.add_space(space::MD);
-
-            // Narrator library.
-            section_header(ui, "Narrator Library");
-            ui.add_space(space::XS);
-            let active_id = state.settings.selected_voice.to_ascii_lowercase();
-            ui.horizontal_wrapped(|ui| {
-                for entry in voices.narrators() {
-                    let selected = active_id == entry.id;
-                    let btn = pill_button(ui, &entry.label, selected);
-                    record(&btn, Role::Button, &entry.label, None);
-                    if btn.clicked() {
-                        actions.push(Action::UpdateSettings {
-                            patch: SettingsPatch {
-                                selected_voice: Some(entry.id.clone()),
-                                ..SettingsPatch::default()
-                            },
+                        let status_text = match (state.tts.status, state.tts.current_verse) {
+                            (TtsStatus::Idle, _) => "Ready".to_string(),
+                            (TtsStatus::Synthesizing, Some(v)) => format!("Synthesizing verse {v}..."),
+                            (TtsStatus::Synthesizing, None) => "Synthesizing...".to_string(),
+                            (TtsStatus::Playing, Some(v)) => format!("Playing verse {v}"),
+                            (TtsStatus::Playing, None) => "Playing".to_string(),
+                            (TtsStatus::Paused, Some(v)) => format!("Paused at verse {v}"),
+                            (TtsStatus::Paused, None) => "Paused".to_string(),
+                        };
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(passage_title(&state.passage))
+                                    .size(size::MD)
+                                    .strong()
+                                    .color(p.fg_primary),
+                            );
+                            ui.label(
+                                RichText::new(format!("· {status_text}"))
+                                    .size(size::MD)
+                                    .color(if state.tts.status == TtsStatus::Playing {
+                                        p.accent
+                                    } else {
+                                        p.fg_muted
+                                    }),
+                            );
                         });
-                    }
-                }
-            });
+                        ui.label(
+                            RichText::new(format!(
+                                "Active voice: {}",
+                                voices.label_for(&state.settings.selected_voice)
+                            ))
+                            .size(size::SM)
+                            .color(p.fg_muted),
+                        );
+                        ui.add_space(space::SM);
 
-            ui.add_space(space::MD);
+                        // Transport controls: Play / Pause / Stop / Test voice.
+                        ui.horizontal(|ui| {
+                            let is_playing = state.tts.status == TtsStatus::Playing;
+                            let is_paused = state.tts.status == TtsStatus::Paused;
+                            let is_busy = state.tts.status == TtsStatus::Synthesizing;
 
-            // Voice clones.
-            section_header(ui, "Voice Clones");
-            ui.add_space(space::XS);
-            let clones = voices.clones();
-            if clones.is_empty() {
-                ui.label(
-                    RichText::new("No cloned voices yet.")
-                        .size(size::SM)
-                        .color(p.fg_muted),
-                );
-            } else {
-                ui.horizontal_wrapped(|ui| {
-                    for entry in clones {
-                        let selected = active_id == entry.id;
-                        let btn = pill_button(ui, &entry.label, selected);
-                        record(&btn, Role::Button, &entry.label, None);
-                        if btn.clicked() {
-                            actions.push(Action::UpdateSettings {
-                                patch: SettingsPatch {
-                                    selected_voice: Some(entry.id.clone()),
-                                    ..SettingsPatch::default()
-                                },
+                            let play_label = if is_paused { "Resume" } else { "Play" };
+                            let play = pill_button(ui, play_label, is_playing || is_busy);
+                            record(&play, Role::Button, "Play narration", None);
+                            if play.clicked() {
+                                actions.push(Action::TtsPlay);
+                            }
+
+                            let pause = pill_button(ui, "Pause", is_paused);
+                            record(&pause, Role::Button, "Pause narration", None);
+                            if pause.clicked() {
+                                actions.push(Action::TtsPause);
+                            }
+
+                            let stop = pill_button(ui, "Stop", false);
+                            record(&stop, Role::Button, "Stop narration", None);
+                            if stop.clicked() {
+                                actions.push(Action::TtsStop);
+                            }
+
+                            let test = pill_button(ui, "Test voice", false);
+                            record(&test, Role::Button, "Test voice", None);
+                            if test.clicked() {
+                                actions.push(Action::TtsTestVoice);
+                            }
+                        });
+
+                        // Verse actions act on the lowest selected verse of the loaded chapter.
+                        let selected = state.selection.iter().next().copied();
+                        ui.add_space(space::XS);
+                        ui.horizontal(|ui| {
+                            ui.add_enabled_ui(selected.is_some(), |ui| {
+                                let from = pill_button(ui, "Play from verse", false);
+                                record(&from, Role::Button, "Play from verse", None);
+                                if from.clicked() {
+                                    if let Some(verse) = selected {
+                                        actions.push(Action::TtsPlayFrom { verse });
+                                    }
+                                }
+
+                                let speak = pill_button(ui, "Speak verse", false);
+                                record(&speak, Role::Button, "Speak verse", None);
+                                if speak.clicked() {
+                                    if let Some(number) = selected {
+                                        actions.push(Action::TtsSpeakVerse { number });
+                                    }
+                                }
+
+                                let rerender = pill_button(ui, "Re-render verse", false);
+                                record(&rerender, Role::Button, "Re-render verse", None);
+                                if rerender.clicked() {
+                                    if let Some(number) = selected {
+                                        actions.push(Action::TtsRerenderVerse { number });
+                                    }
+                                }
+                            });
+                        });
+
+                        if let Some(err) = audio_sink.and_then(DesktopAudioSink::last_error) {
+                            ui.add_space(space::SM);
+                            toast(ui, &err, true);
+                        }
+                    });
+
+                ui.add_space(space::SM);
+
+                // Delivery & Reader Sync card
+                egui::Frame::group(ui.style())
+                    .inner_margin(egui::Margin::same(12))
+                    .corner_radius(egui::CornerRadius::same(12))
+                    .show(ui, |ui| {
+                        section_header(ui, "Delivery & Reader Sync");
+                        ui.add_space(space::XS);
+                        let mut speed = state.settings.speech_speed;
+                        ui.horizontal(|ui| {
+                            let lbl = ui.label(RichText::new("Speech speed").color(p.fg_muted));
+                            let slider = ui.add(
+                                Slider::new(&mut speed, 0.5..=2.0)
+                                    .step_by(0.05)
+                                    .suffix("x")
+                                    .show_value(false),
+                            );
+                            let slider = slider.labelled_by(lbl.id);
+                            super::set_label(&slider, Role::Slider, "Speech speed");
+                            ui.label(RichText::new(format!("{speed:.2}x")).color(p.fg_muted));
+                            if slider.changed() {
+                                actions.push(Action::UpdateSettings {
+                                    patch: SettingsPatch {
+                                        speech_speed: Some(speed),
+                                        ..SettingsPatch::default()
+                                    },
+                                });
+                            }
+                        });
+
+                        let mut pitch = state.settings.speech_pitch;
+                        ui.horizontal(|ui| {
+                            let lbl = ui.label(RichText::new("Speech pitch").color(p.fg_muted));
+                            let slider = ui.add(
+                                Slider::new(&mut pitch, 0.5..=2.0)
+                                    .step_by(0.05)
+                                    .suffix("x")
+                                    .show_value(false),
+                            );
+                            let slider = slider.labelled_by(lbl.id);
+                            super::set_label(&slider, Role::Slider, "Speech pitch");
+                            ui.label(RichText::new(format!("{pitch:.2}x")).color(p.fg_muted));
+                            if slider.changed() {
+                                actions.push(Action::UpdateSettings {
+                                    patch: SettingsPatch {
+                                        speech_pitch: Some(pitch),
+                                        ..SettingsPatch::default()
+                                    },
+                                });
+                            }
+                        });
+
+                        ui.horizontal(|ui| {
+                            let mut auto_scroll = state.settings.auto_scroll_during_tts;
+                            let auto_label = "Auto-scroll during narration";
+                            let auto = ui.checkbox(&mut auto_scroll, auto_label);
+                            super::set_label(&auto, Role::CheckBox, auto_label);
+                            if auto.changed() {
+                                actions.push(Action::UpdateSettings {
+                                    patch: SettingsPatch {
+                                        auto_scroll_during_tts: Some(auto_scroll),
+                                        ..SettingsPatch::default()
+                                    },
+                                });
+                            }
+
+                            let mut speak_defs = state.settings.speak_definitions_on_tap;
+                            let defs_label = "Speak definitions on tap";
+                            let defs = ui.checkbox(&mut speak_defs, defs_label);
+                            super::set_label(&defs, Role::CheckBox, defs_label);
+                            if defs.changed() {
+                                actions.push(Action::UpdateSettings {
+                                    patch: SettingsPatch {
+                                        speak_definitions_on_tap: Some(speak_defs),
+                                        ..SettingsPatch::default()
+                                    },
+                                });
+                            }
+                        });
+                    });
+
+                ui.add_space(space::SM);
+
+                // Quick Voice Lab card (keeps kittest & rapid auditioning right at hand)
+                egui::Frame::group(ui.style())
+                    .inner_margin(egui::Margin::same(12))
+                    .corner_radius(egui::CornerRadius::same(12))
+                    .show(ui, |ui| {
+                        voice_lab_section(ui, state, actions);
+                    });
+            }
+            1 => {
+                // Page 1: Cloned Narrators ONLY (no Qwen3 default narrators) + Whisper verifier
+                let ctx = ui.ctx().clone();
+                egui::Frame::group(ui.style())
+                    .inner_margin(egui::Margin::same(12))
+                    .corner_radius(egui::CornerRadius::same(12))
+                    .show(ui, |ui| {
+                        section_header(ui, "Cloned Narrators");
+                        ui.add_space(space::XS);
+                        let active_id = state.settings.selected_voice.to_ascii_lowercase();
+                        let clones = voices.clones();
+                        if clones.is_empty() {
+                            ui.label(
+                                RichText::new("No cloned voices yet. Open Voice Studio to clone a voice or install the Voice Pack.")
+                                    .size(size::SM)
+                                    .color(p.fg_muted),
+                            );
+                        } else {
+                            ui.horizontal_wrapped(|ui| {
+                                for entry in clones {
+                                    let selected = active_id == entry.id;
+                                    let btn = pill_button(ui, &entry.label, selected);
+                                    record(&btn, Role::Button, &entry.label, None);
+                                    if btn.clicked() {
+                                        actions.push(Action::UpdateSettings {
+                                            patch: SettingsPatch {
+                                                selected_voice: Some(entry.id.clone()),
+                                                ..SettingsPatch::default()
+                                            },
+                                        });
+                                    }
+                                }
                             });
                         }
-                    }
-                });
+                    });
+                ui.add_space(space::SM);
+                egui::Frame::group(ui.style())
+                    .inner_margin(egui::Margin::same(12))
+                    .corner_radius(egui::CornerRadius::same(12))
+                    .show(ui, |ui| {
+                        section_header(ui, "Voice Quality & Transcript Check (Whisper)");
+                        check_voices_section(ui, capture, voices, &ctx);
+                    });
             }
-
-            ui.add_space(space::MD);
-            voice_lab_section(ui, state, actions);
-
-            ui.add_space(space::MD);
-            telemetry_log_section(ui, telemetry);
+            2 => {
+                // Page 2: Guided Voice Clone Studio overview
+                egui::Frame::group(ui.style())
+                    .inner_margin(egui::Margin::same(14))
+                    .corner_radius(egui::CornerRadius::same(12))
+                    .show(ui, |ui| {
+                        section_header(ui, "Voice Clone Studio");
+                        ui.add_space(space::XS);
+                        ui.label(
+                            RichText::new("Create high-fidelity 24 kHz ICL voice clones in 3 guided steps:")
+                                .size(size::MD)
+                                .color(p.fg_primary),
+                        );
+                        ui.add_space(space::XS);
+                        for step_line in [
+                            "1. Source: Paste a YouTube/audio link, record on your mic, or import a WAV.",
+                            "2. Trim & Normalize: Auto-select the cleanest 10-15s clip and boost to studio loudness.",
+                            "3. Verify & Save: Transcribe/check with Whisper and audition immediately.",
+                        ] {
+                            ui.label(RichText::new(step_line).size(size::SM).color(p.fg_muted));
+                        }
+                        ui.add_space(space::SM);
+                        let launch = pill_button(ui, "Launch Voice Clone Wizard", true);
+                        record(&launch, Role::Button, "Launch Voice Clone Wizard", None);
+                        if launch.clicked() {
+                            capture.open_wizard();
+                        }
+                    });
+            }
+            _ => {
+                // Page 3: Models (Fast Q4_K_M + Studio Q8_0 + Delete) + Steam-style LAN cache + Telemetry
+                let ctx = ui.ctx().clone();
+                egui::Frame::group(ui.style())
+                    .inner_margin(egui::Margin::same(12))
+                    .corner_radius(egui::CornerRadius::same(12))
+                    .show(ui, |ui| {
+                        model_download_section(ui, &ctx);
+                    });
+                ui.add_space(space::SM);
+                egui::Frame::group(ui.style())
+                    .inner_margin(egui::Margin::same(12))
+                    .corner_radius(egui::CornerRadius::same(12))
+                    .show(ui, |ui| {
+                        telemetry_log_section(ui, telemetry);
+                    });
+            }
         });
 }
 
@@ -361,26 +445,6 @@ fn telemetry_log_section(ui: &mut Ui, telemetry: Option<&Telemetry>) {
         let row = ui.label(RichText::new(&text).size(size::SM).color(p.fg_muted));
         record(&row, Role::ListItem, &text, None);
     }
-}
-
-/// Entry point to the "Clone a voice" wizard (the wizard itself takes over the tab).
-fn clone_voice_button(ui: &mut Ui, capture: &mut VoiceCaptureState, voices: &VoiceCatalog) {
-    let p = current_palette(ui.ctx());
-    let ctx = ui.ctx().clone();
-    ui.horizontal(|ui| {
-        let open = pill_button(ui, "Clone a voice", true);
-        record(&open, Role::Button, "Clone a voice", None);
-        if open.clicked() {
-            capture.open_wizard();
-        }
-        ui.label(
-            RichText::new("Link, file, or mic. Trim. Save.")
-                .size(size::SM)
-                .color(p.fg_muted),
-        );
-    });
-    check_voices_section(ui, capture, voices, &ctx);
-    model_download_section(ui, &ctx);
 }
 
 /// "Check voices": verifies every registered clone (reference clip + stored transcript) with
