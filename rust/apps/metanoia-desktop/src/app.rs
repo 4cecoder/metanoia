@@ -626,14 +626,14 @@ fn central(
     CentralPanel::default().frame(Frame::NONE).show(ui, |ui| {
         // Every panel sits 8 px inside its edge, so neighbouring panels are 16 px apart.
         let area = ui.max_rect().shrink(space::SM);
-        // Status pill: centred under the card, on the reading column's centre line.
-        let pill_w = area.width().min(440.0);
-        let pill = Rect::from_center_size(
-            egui::pos2(area.center().x, area.max.y - 20.0),
-            egui::vec2(pill_w, 40.0),
+        // Professional full-width studio status bar docked along the bottom edge.
+        let bar_h = 30.0;
+        let bar = Rect::from_min_max(
+            egui::pos2(area.min.x, area.max.y - bar_h),
+            egui::pos2(area.max.x, area.max.y),
         );
-        views::status::show(ui, pill, state, last_error, sink);
-        let rect = Rect::from_min_max(area.min, egui::pos2(area.max.x, area.max.y - 56.0));
+        views::status::show(ui, bar, state, last_error, sink);
+        let rect = Rect::from_min_max(area.min, egui::pos2(area.max.x, area.max.y - bar_h - 10.0));
         glass_panel_at(ui, sink, rect, radius::PANEL, Depth::Z3, |ui| {
             match state.active_tab {
                 Tab::Reader => views::reader::content(ui, state, actions),
