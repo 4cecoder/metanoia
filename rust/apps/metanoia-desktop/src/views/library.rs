@@ -44,6 +44,15 @@ pub fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                             format!("{text}\n{}", b.note.clone().unwrap_or_default()),
                         );
                         set_label(&row, egui::Role::ListItem, &format!("Bookmark {text}"));
+                        super::context_menu::attach_library_item_menu(
+                            &row,
+                            &version,
+                            &b.book,
+                            b.chapter,
+                            b.verse,
+                            b.note.as_deref(),
+                            actions,
+                        );
                         if row.clicked() {
                             open(actions, &version, &b.book, b.chapter, b.verse);
                         }
@@ -59,6 +68,9 @@ pub fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                         let row =
                             ui.selectable_label(false, format!("{text} \u{00b7} {}", h.color));
                         set_label(&row, egui::Role::ListItem, &format!("Highlight {text}"));
+                        super::context_menu::attach_library_item_menu(
+                            &row, &version, &h.book, h.chapter, h.verse, None, actions,
+                        );
                         if row.clicked() {
                             open(actions, &version, &h.book, h.chapter, h.verse);
                         }

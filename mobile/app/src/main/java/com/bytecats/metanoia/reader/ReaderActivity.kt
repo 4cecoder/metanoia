@@ -72,6 +72,7 @@ class ReaderActivity : ComponentActivity() {
     private var failure by mutableStateOf<String?>(null)
     private var speaker by mutableStateOf<PlatformSpeaker?>(null)
     private var pcmPlayer by mutableStateOf<PcmAudioPlayer?>(null)
+    private var shareStatusBanner by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Switches from the splash theme to Theme.Metanoia (no action bar). Without it the
@@ -87,7 +88,7 @@ class ReaderActivity : ComponentActivity() {
                     when {
                         failure != null -> Centered { Text("Could not start: $failure") }
                         core == null || state == null -> Centered { CircularProgressIndicator() }
-                        else -> AppShell(core, state, books, speaker)
+                        else -> AppShell(core, state, books, speaker, shareStatusBanner) { shareStatusBanner = null }
                     }
                 }
             }
@@ -115,7 +116,7 @@ class ReaderActivity : ComponentActivity() {
                     voicesDir = voicesDir.absolutePath,
                 )
                 core.dispatch(CoreAction.navigate(startPassage(start, books)))
-                intent?.dataString?.let { core.dispatch(CoreAction.openLink(it)) }
+                intent?.dataString?.let { handleIncomingUri(it, core) }
                 core.dispatch(CoreAction.checkForUpdate(System.currentTimeMillis(), com.bytecats.metanoia.BuildConfig.VERSION_NAME))
                 vm = core
                 intent?.let { handleBenchIntent(it, core) }
@@ -140,8 +141,36 @@ class ReaderActivity : ComponentActivity() {
         setIntent(intent)
         // Still opening: onCreate reads the new intent once the core is up.
         val core = vm ?: return
-        intent.dataString?.let { core.dispatch(CoreAction.openLink(it)) }
+        intent.dataString?.let { handleIncomingUri(it, core) }
         handleBenchIntent(intent, core)
+    }
+
+    private fun handleIncomingUri(uri: String, core: CoreViewModel) {
+        if (uri.startsWith("metanoia://voice-pull") || uri.startsWith("metanoia://voice-push")) {
+            val voicesDir = File(filesDir, "voices").apply { mkdirs() }
+            val sendVoice = core.state.value.settings.selectedVoice
+            lifecycleScope.launch {
+                val msg = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val raw = NativeCore.voiceShareExecuteLink(voicesDir.absolutePath, uri, sendVoice)
+                        val obj = org.json.JSONObject(raw)
+                        val action = obj.optString("action")
+                        val name = obj.optString("voiceName", "voice")
+                        if (action == "pull") {
+                            core.dispatch(CoreAction.updateSettings("use_native_tts" to false, "selected_voice" to name))
+                            "Installed '$name' over LAN!"
+                        } else {
+                            "Sent '$name' to waiting peer over LAN!"
+                        }
+                    }.getOrElse { err ->
+                        "LAN voice share failed: ${err.message ?: err.javaClass.simpleName}"
+                    }
+                }
+                shareStatusBanner = msg
+            }
+            return
+        }
+        core.dispatch(CoreAction.openLink(uri))
     }
 
     /**
@@ -221,13 +250,26 @@ internal fun Centered(content: @Composable () -> Unit) =
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { content() }
 
 @Composable
-private fun AppShell(core: CoreViewModel, state: CoreState, books: List<BookEntry>, speaker: PlatformSpeaker?) {
+private fun AppShell(
+    core: CoreViewModel,
+    state: CoreState,
+    books: List<BookEntry>,
+    speaker: PlatformSpeaker?,
+    shareBanner: String?,
+    onShareBannerConsumed: () -> Unit,
+) {
     var page by rememberSaveable { mutableStateOf(Page.READ) }
     val snackbar = remember { SnackbarHostState() }
     val titles = remember(books) { books.associate { it.id to it.title } }
     val appCtx = androidx.compose.ui.platform.LocalContext.current.applicationContext
     LaunchedEffect(core) { core.errors.collect { snackbar.showSnackbar(it) } }
     LaunchedEffect(state.userError) { state.userError?.let { snackbar.showSnackbar(it) } }
+    LaunchedEffect(shareBanner) {
+        if (shareBanner != null) {
+            snackbar.showSnackbar(shareBanner)
+            onShareBannerConsumed()
+        }
+    }
     LaunchedEffect(state.settings.useNativeTts, state.settings.customModelDir) {
         val modelsDir = resolveModelsDir(appCtx, state.settings.customModelDir)
         val voicesDir = File(appCtx.filesDir, "voices").apply { mkdirs() }

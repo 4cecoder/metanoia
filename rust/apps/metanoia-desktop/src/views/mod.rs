@@ -7,6 +7,7 @@ use metanoia_ui::{Icon, VerseRowResponse};
 use crate::ui_registry::record;
 
 pub mod avatar;
+pub mod context_menu;
 pub mod inspector;
 pub mod library;
 pub mod notes;
@@ -19,6 +20,7 @@ pub mod status;
 pub mod study;
 pub mod top_bar;
 pub mod voice;
+pub mod voice_share;
 pub mod voice_wizard;
 
 /// Left-rail tabs in rail order: tab, accessible label (also the visible name), icon.

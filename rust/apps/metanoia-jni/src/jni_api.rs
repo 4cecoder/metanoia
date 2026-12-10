@@ -670,3 +670,232 @@ pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeGreekTut
         new_jstring(env, &reply)
     })
 }
+
+// ── Bidirectional LAN + QR Voice Sharing ──────────────────────────────────────────────────────
+
+static VOICE_SHARE_SESSION: std::sync::OnceLock<
+    std::sync::Mutex<Option<metanoia_media::voice_share::VoiceShareSession>>,
+> = std::sync::OnceLock::new();
+
+fn voice_share_slot(
+) -> &'static std::sync::Mutex<Option<metanoia_media::voice_share::VoiceShareSession>> {
+    VOICE_SHARE_SESSION.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+#[derive(serde::Deserialize)]
+struct StoredVoiceJson {
+    audio: Option<String>,
+    text: Option<String>,
+}
+
+fn resolve_android_voice_files(
+    voices_dir: &std::path::Path,
+    voice_name: &str,
+) -> Result<(String, PathBuf, String, Option<PathBuf>), String> {
+    let key = voice_name.trim().to_ascii_lowercase();
+    let slug = metanoia_media::voice_share::slugify_voice_name(&key);
+    let mut wav_path = voices_dir.join(format!("{key}.wav"));
+    let mut transcript = String::new();
+
+    if let Ok(raw) = std::fs::read_to_string(voices_dir.join("voices.json")) {
+        if let Ok(map) =
+            serde_json::from_str::<std::collections::BTreeMap<String, StoredVoiceJson>>(&raw)
+        {
+            if let Some(entry) = map
+                .get(&key)
+                .or_else(|| map.get(&slug))
+                .or_else(|| map.get(voice_name.trim()))
+            {
+                if let Some(audio) = &entry.audio {
+                    let p = PathBuf::from(audio);
+                    wav_path = if p.is_absolute() {
+                        p
+                    } else {
+                        voices_dir.join(p)
+                    };
+                }
+                if let Some(tx) = &entry.text {
+                    transcript = tx.trim().to_string();
+                }
+            }
+        }
+    }
+    if !wav_path.is_file() {
+        let alt = voices_dir.join(format!("{slug}.wav"));
+        if alt.is_file() {
+            wav_path = alt;
+        }
+    }
+    if !wav_path.is_file() {
+        return Err(format!("voice WAV not found for '{voice_name}'"));
+    }
+    let avatar_candidates = [
+        voices_dir.join(format!("{key}.png")),
+        voices_dir.join(format!("{slug}.png")),
+    ];
+    let avatar = avatar_candidates.into_iter().find(|p| p.is_file());
+    Ok((voice_name.trim().to_string(), wav_path, transcript, avatar))
+}
+
+fn session_info_json(sess: &metanoia_media::voice_share::VoiceShareSession) -> String {
+    let grid = sess.qr_grid();
+    serde_json::json!({
+        "mode": sess.mode(),
+        "url": sess.url(),
+        "qrPayload": sess.qr_payload(),
+        "lanIp": sess.lan_ip(),
+        "port": sess.port(),
+        "qrWidth": grid.width,
+        "qrBits": grid.bits_string(),
+        "voiceName": sess.voice_name(),
+    })
+    .to_string()
+}
+
+/// Starts a LAN **Send** session for `voice_name` and returns JSON with QR matrix & payload.
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeVoiceShareStartSend(
+    mut env: JNIEnv,
+    _class: JClass,
+    voices_dir: JString,
+    voice_name: JString,
+) -> jstring {
+    guarded(&mut env, std::ptr::null_mut(), |env| {
+        let dir = PathBuf::from(read_string(env, &voices_dir)?);
+        let name = read_string(env, &voice_name)?;
+        let (display, wav, tx, avatar) =
+            resolve_android_voice_files(&dir, &name).map_err(JniError::Runtime)?;
+        let sess =
+            metanoia_media::voice_share::start_send_session(&display, &tx, &wav, avatar.as_deref())
+                .map_err(JniError::Runtime)?;
+        let json = session_info_json(&sess);
+        if let Ok(mut guard) = voice_share_slot().lock() {
+            if let Some(old) = guard.take() {
+                old.stop();
+            }
+            *guard = Some(sess);
+        }
+        new_jstring(env, &json)
+    })
+}
+
+/// Starts a LAN **Receive** inbox session and returns JSON with QR matrix & payload.
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeVoiceShareStartReceive(
+    mut env: JNIEnv,
+    _class: JClass,
+    voices_dir: JString,
+) -> jstring {
+    guarded(&mut env, std::ptr::null_mut(), |env| {
+        let dir = PathBuf::from(read_string(env, &voices_dir)?);
+        let sess =
+            metanoia_media::voice_share::start_receive_session(dir).map_err(JniError::Runtime)?;
+        let json = session_info_json(&sess);
+        if let Ok(mut guard) = voice_share_slot().lock() {
+            if let Some(old) = guard.take() {
+                old.stop();
+            }
+            *guard = Some(sess);
+        }
+        new_jstring(env, &json)
+    })
+}
+
+/// Polls the active LAN Voice Share session status, auto-registering any received voice.
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeVoiceShareStatus(
+    mut env: JNIEnv,
+    _class: JClass,
+    voices_dir: JString,
+) -> jstring {
+    guarded(&mut env, std::ptr::null_mut(), |env| {
+        let dir = PathBuf::from(read_string(env, &voices_dir)?);
+        let status = voice_share_slot()
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|s| s.status()));
+        if let Some(metanoia_media::voice_share::SessionStatus::Completed {
+            received: Some(ref rec),
+            ..
+        }) = status
+        {
+            let opt_tx = (!rec.transcript.is_empty()).then_some(rec.transcript.as_str());
+            let _ = crate::qwen_tts::register_voice(&dir, &rec.name, &rec.wav_path, opt_tx);
+        }
+        let json = serde_json::json!({
+            "active": status.is_some(),
+            "status": status,
+        })
+        .to_string();
+        new_jstring(env, &json)
+    })
+}
+
+/// Stops any active LAN Voice Share session.
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeVoiceShareStop(
+    _env: JNIEnv,
+    _class: JClass,
+) {
+    if let Ok(mut guard) = voice_share_slot().lock() {
+        if let Some(old) = guard.take() {
+            old.stop();
+        }
+    }
+}
+
+/// Executes a scanned/pasted `metanoia://voice-pull` or `metanoia://voice-push` link.
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeVoiceShareExecuteLink(
+    mut env: JNIEnv,
+    _class: JClass,
+    voices_dir: JString,
+    link: JString,
+    send_voice_name: JString,
+) -> jstring {
+    guarded(&mut env, std::ptr::null_mut(), |env| {
+        let dir = PathBuf::from(read_string(env, &voices_dir)?);
+        let raw_link = read_string(env, &link)?;
+        let send_name = read_string(env, &send_voice_name)?;
+
+        let action = metanoia_media::voice_share::parse_share_payload(&raw_link)
+            .map_err(JniError::Runtime)?;
+        let json = match action {
+            metanoia_media::voice_share::ShareAction::Pull { url, .. } => {
+                let rec = metanoia_media::voice_share::pull_voice_from_url(&url, &dir)
+                    .map_err(JniError::Runtime)?;
+                let opt_tx = (!rec.transcript.is_empty()).then_some(rec.transcript.as_str());
+                let reg_name =
+                    crate::qwen_tts::register_voice(&dir, &rec.name, &rec.wav_path, opt_tx)
+                        .map_err(JniError::Runtime)?;
+                serde_json::json!({
+                    "action": "pull",
+                    "ok": true,
+                    "voiceName": reg_name,
+                    "slug": rec.slug,
+                })
+                .to_string()
+            }
+            metanoia_media::voice_share::ShareAction::Push { url } => {
+                let (display, wav, tx, avatar) =
+                    resolve_android_voice_files(&dir, &send_name).map_err(JniError::Runtime)?;
+                let bundle = metanoia_media::voice_share::pack_voice_bundle(
+                    &display,
+                    &tx,
+                    &wav,
+                    avatar.as_deref(),
+                )
+                .map_err(JniError::Runtime)?;
+                let accepted = metanoia_media::voice_share::push_voice_to_url(&url, &bundle)
+                    .map_err(JniError::Runtime)?;
+                serde_json::json!({
+                    "action": "push",
+                    "ok": true,
+                    "voiceName": accepted,
+                })
+                .to_string()
+            }
+        };
+        new_jstring(env, &json)
+    })
+}

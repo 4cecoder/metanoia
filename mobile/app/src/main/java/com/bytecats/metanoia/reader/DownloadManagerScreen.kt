@@ -144,8 +144,9 @@ fun DownloadManagerPage(
     val activeCount = jobs.count { it.isActive }
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
         val tabs = listOf(
-            "Voice Studio",
-            "GGUF Models",
+            "Studio",
+            "Share",
+            "Models",
             if (activeCount > 0) "Queue ($activeCount)" else "Queue",
         )
         tabs.forEachIndexed { idx, label ->
@@ -164,7 +165,7 @@ fun DownloadManagerPage(
             voicesDir = voicesDir,
             mediaCacheDir = mediaCacheDir,
             chibiModelReady = presets.any { it.id == "chibi_avatar_sdxs" && it.installed },
-            onOpenModels = { page = 1 },
+            onOpenModels = { page = 2 },
             step = studioStep,
             onStepChange = { studioStep = it },
             analysis = studioAnalysis,
@@ -178,11 +179,19 @@ fun DownloadManagerPage(
                 set(arrayOf("use_native_tts" to false, "selected_voice" to savedName))
             },
         )
-        1 -> GgufModelsPage(
+        1 -> VoiceShareLanPage(
+            modelsDir = modelsDir,
+            voicesDir = voicesDir,
+            selectedVoice = s.selectedVoice,
+            onVoiceInstalled = { savedName ->
+                set(arrayOf("use_native_tts" to false, "selected_voice" to savedName))
+            },
+        )
+        2 -> GgufModelsPage(
             modelsDir = modelsDir,
             presets = presets,
             jobs = jobs,
-            onJumpToQueue = { page = 2 },
+            onJumpToQueue = { page = 3 },
         )
         else -> DownloadQueuePage(
             jobs = jobs,

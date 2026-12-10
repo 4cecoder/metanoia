@@ -72,17 +72,52 @@ pub fn friendly_subtitle(voice_id: &str) -> &'static str {
     }
 }
 
-fn custom_avatar_path(key: &str) -> Option<PathBuf> {
-    let home = std::env::var("HOME").ok()?;
+pub fn voices_data_dir() -> PathBuf {
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
     #[cfg(target_os = "macos")]
-    let p = PathBuf::from(home)
-        .join("Library/Application Support/Metanoia/voices")
-        .join(format!("{key}.png"));
+    {
+        PathBuf::from(home).join("Library/Application Support/Metanoia/voices")
+    }
     #[cfg(not(target_os = "macos"))]
-    let p = PathBuf::from(home)
-        .join(".local/share/metanoia/voices")
-        .join(format!("{key}.png"));
+    {
+        PathBuf::from(home).join(".local/share/metanoia/voices")
+    }
+}
+
+fn custom_avatar_path(key: &str) -> Option<PathBuf> {
+    let p = voices_data_dir().join(format!("{key}.png"));
     p.is_file().then_some(p)
+}
+
+/// Returns the on-disk chibi PNG path for a voice (materializing a bundled chibi into
+/// `voices_data_dir()` if needed so LAN sharing always includes the chibi avatar).
+pub fn resolve_avatar_for_export(voice_id: &str) -> Option<PathBuf> {
+    let key = normalized_key(voice_id);
+    if key.is_empty() {
+        return None;
+    }
+    if let Some(p) = custom_avatar_path(&key) {
+        return Some(p);
+    }
+    if let Some(bytes) = bundled_chibi_bytes(&key) {
+        let dir = voices_data_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        let dest = dir.join(format!("{key}.png"));
+        if std::fs::write(&dest, bytes).is_ok() {
+            return Some(dest);
+        }
+    }
+    None
+}
+
+/// Clears the cached texture for `voice_id` so newly received LAN avatars appear immediately.
+pub fn invalidate_avatar_cache(ctx: &egui::Context, voice_id: &str) {
+    let key = normalized_key(voice_id);
+    if key.is_empty() {
+        return;
+    }
+    let cache_id = egui::Id::NULL.with(("metanoia.chibi_tex", key));
+    ctx.data_mut(|d| d.remove::<Option<TextureHandle>>(cache_id));
 }
 
 fn load_texture(ctx: &egui::Context, voice_id: &str) -> Option<TextureHandle> {

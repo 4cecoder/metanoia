@@ -9,6 +9,10 @@ rust-version.workspace = true
 default = []
 # Apple GPU via candle's Metal backend. Pure Rust + Metal framework; no C/C++ build step.
 metal = ["candle-core/metal"]
+# Mali-G715 / universal GPU compute via pure-Rust wgpu (Vulkan on Android/Linux/Windows, Metal on macOS).
+wgpu-vulkan = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
+# Google Tensor G4 TPU AOT LiteRT delegate entrypoint (Android Pixel 9 / Tensor G4).
+tpu-litert = []
 
 [dependencies]
 candle-core = { version = "0.11.1", default-features = false }
@@ -18,6 +22,9 @@ libm = "0.2"
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+wgpu = { version = "30.0.2", optional = true, default-features = false, features = ["vulkan", "metal", "wgsl"] }
+pollster = { version = "1.0.3", optional = true }
+bytemuck = { version = "1.25.2", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 candle-core = { version = "0.11.1", default-features = false, features = ["accelerate"] }

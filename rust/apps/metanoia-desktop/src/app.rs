@@ -633,8 +633,10 @@ fn central(
             egui::pos2(area.max.x, area.max.y),
         );
         views::status::show(ui, bar, state, last_error, sink);
+        views::context_menu::attach_status_bar_menu(ui, bar, state, actions);
         let rect = Rect::from_min_max(area.min, egui::pos2(area.max.x, area.max.y - bar_h - 10.0));
         glass_panel_at(ui, sink, rect, radius::PANEL, Depth::Z3, |ui| {
+            views::context_menu::attach_page_context_menu(ui, ui.max_rect(), state, actions);
             match state.active_tab {
                 Tab::Reader => views::reader::content(ui, state, actions),
                 Tab::Search => views::search::content(ui, state, actions),

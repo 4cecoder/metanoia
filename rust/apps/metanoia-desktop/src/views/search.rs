@@ -38,6 +38,13 @@ pub fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                         let title = passage_title(&hit.passage);
                         let row = ui.selectable_label(false, format!("{title}\n{}", hit.text));
                         set_label(&row, egui::Role::ListItem, &title);
+                        super::context_menu::attach_search_hit_menu(
+                            &row,
+                            index,
+                            &hit.passage,
+                            &hit.text,
+                            actions,
+                        );
                         if row.clicked() {
                             actions.push(Action::OpenSearchHit { index });
                         }

@@ -11,10 +11,13 @@ net = ["mediagrab/net"]
 
 [dependencies]
 mediagrab = { workspace = true, default-features = false }
+qrcode = { version = "0.14", default-features = false }
 serde = { workspace = true }
+serde_json = { workspace = true }
 sha2 = { workspace = true }
 hex = { workspace = true }
 thiserror = { workspace = true }
+zip = { workspace = true }
 
 [dev-dependencies]
 hound = "3"

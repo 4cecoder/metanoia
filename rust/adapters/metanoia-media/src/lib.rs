@@ -8,6 +8,7 @@
 pub mod clip;
 pub mod lan_cache;
 pub mod model_download;
+pub mod voice_share;
 
 use std::path::{Path, PathBuf};
 

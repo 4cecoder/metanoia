@@ -47,6 +47,15 @@ pub fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                                     .color(metanoia_ui::current_palette(ui.ctx()).fg_primary),
                             );
                             set_label(&open, egui::Role::ListItem, &title);
+                            super::context_menu::attach_note_item_menu(
+                                &open,
+                                note.id,
+                                &note.book,
+                                note.chapter,
+                                note.verse,
+                                &note.content,
+                                actions,
+                            );
                             if open.clicked() {
                                 actions.push(Action::OpenNote { id: note.id });
                             }

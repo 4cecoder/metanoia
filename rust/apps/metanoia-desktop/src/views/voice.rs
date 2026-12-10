@@ -15,6 +15,18 @@ use crate::tts::{DesktopAudioSink, VoiceCatalog};
 use crate::ui_registry::record;
 use crate::voice_capture::VoiceCaptureState;
 
+const VOICE_SUBPAGE_KEY: &str = "metanoia.voice.subpage";
+
+/// Switches the Voice Hub to a specific subpage (0=Narrate, 1=Narrators, 2=Studio, 3=Share LAN, 4=Models).
+pub fn open_subpage(ctx: &egui::Context, idx: u8) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(VOICE_SUBPAGE_KEY), idx));
+}
+
+/// Opens the Voice Hub directly on the Share (LAN) QR page.
+pub fn open_share_subpage(ctx: &egui::Context) {
+    open_subpage(ctx, 3);
+}
+
 pub fn content(
     ui: &mut Ui,
     state: &State,
@@ -31,16 +43,17 @@ pub fn content(
     let p = current_palette(ui.ctx());
     let model_dir = resolve_qwen_model_dir(&state.settings.custom_model_dir);
     metanoia_media::start_lan_cache_server(model_dir);
-    let subpage_id = ui.make_persistent_id("metanoia.voice.subpage");
+    let subpage_id = egui::Id::unique(VOICE_SUBPAGE_KEY);
     let mut subpage: u8 = ui.data(|d| d.get_temp::<u8>(subpage_id).unwrap_or(0));
 
-    // Top compartmentalized 4-page hub bar + quick Clone Studio launcher.
+    // Top compartmentalized 5-page hub bar + quick Clone Studio launcher.
     ui.horizontal_wrapped(|ui| {
         for (idx, label) in [
             (0u8, "Narrate"),
             (1u8, "Narrators"),
             (2u8, "Voice Studio"),
-            (3u8, "Models & LAN"),
+            (3u8, "Share (LAN)"),
+            (4u8, "Models & LAN"),
         ] {
             let btn = pill_button(ui, label, subpage == idx);
             super::set_label(&btn, Role::Tab, label);
@@ -304,64 +317,103 @@ pub fn content(
                         } else {
                             let is_speaking = state.tts.status == TtsStatus::Playing;
                             let is_thinking = state.tts.status == TtsStatus::Synthesizing;
-                            ui.spacing_mut().item_spacing = egui::vec2(10.0, 10.0);
-                            ui.horizontal_wrapped(|ui| {
-                                for entry in clones {
-                                    let selected = active_id == entry.id;
-                                    let card_fill = if selected {
-                                        egui::Color32::from_rgba_unmultiplied(0xD4, 0xAF, 0x37, 26)
-                                    } else {
-                                        egui::Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 8)
-                                    };
-                                    let card_stroke = if selected {
-                                        egui::Stroke::new(1.5, egui::Color32::from_rgb(0xD4, 0xAF, 0x37))
-                                    } else {
-                                        egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 22))
-                                    };
-                                    let mut picked = false;
-                                    egui::Frame::new()
-                                        .fill(card_fill)
-                                        .stroke(card_stroke)
-                                        .corner_radius(egui::CornerRadius::same(14))
-                                        .inner_margin(egui::Margin::symmetric(10, 10))
-                                        .show(ui, |ui| {
-                                            ui.set_min_width(116.0);
-                                            ui.set_max_width(126.0);
-                                            ui.vertical_centered(|ui| {
-                                                let av = super::avatar::draw_chibi_avatar(
-                                                    ui,
-                                                    &entry.id,
-                                                    64.0,
-                                                    selected && is_speaking,
-                                                    selected && is_thinking,
-                                                    selected,
-                                                );
-                                                if av.interact(egui::Sense::click()).clicked() {
-                                                    picked = true;
-                                                }
-                                                ui.add_space(4.0);
-                                                let btn = pill_button(ui, &entry.label, selected);
-                                                super::set_label(&btn, Role::Button, &entry.label);
-                                                if btn.clicked() {
-                                                    picked = true;
-                                                }
-                                                ui.label(
-                                                    RichText::new(super::avatar::friendly_subtitle(&entry.id))
+                            let avail = ui.available_width().max(140.0);
+                            let gap = 10.0_f32;
+                            let min_card_w = 138.0_f32;
+                            let cols = ((avail + gap) / (min_card_w + gap))
+                                .floor()
+                                .max(1.0) as usize;
+                            let card_outer_w = ((avail - gap * (cols.saturating_sub(1) as f32))
+                                / cols as f32)
+                                .clamp(116.0, 176.0);
+                            let card_inner_w = (card_outer_w - 20.0).max(96.0);
+                            ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
+                            for row in clones.chunks(cols) {
+                                ui.horizontal(|ui| {
+                                    for entry in row {
+                                        let selected = active_id == entry.id;
+                                        let card_fill = if selected {
+                                            egui::Color32::from_rgba_unmultiplied(0xD4, 0xAF, 0x37, 26)
+                                        } else {
+                                            egui::Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 8)
+                                        };
+                                        let card_stroke = if selected {
+                                            egui::Stroke::new(
+                                                1.5,
+                                                egui::Color32::from_rgb(0xD4, 0xAF, 0x37),
+                                            )
+                                        } else {
+                                            egui::Stroke::new(
+                                                1.0,
+                                                egui::Color32::from_rgba_unmultiplied(
+                                                    0xFF, 0xFF, 0xFF, 22,
+                                                ),
+                                            )
+                                        };
+                                        let mut picked = false;
+                                        egui::Frame::new()
+                                            .fill(card_fill)
+                                            .stroke(card_stroke)
+                                            .corner_radius(egui::CornerRadius::same(14))
+                                            .inner_margin(egui::Margin::symmetric(10, 10))
+                                            .show(ui, |ui| {
+                                                ui.set_width(card_inner_w);
+                                                ui.vertical_centered(|ui| {
+                                                    let av = super::avatar::draw_chibi_avatar(
+                                                        ui,
+                                                        &entry.id,
+                                                        64.0,
+                                                        selected && is_speaking,
+                                                        selected && is_thinking,
+                                                        selected,
+                                                    );
+                                                    let av_click =
+                                                        av.interact(egui::Sense::click());
+                                                    super::context_menu::attach_voice_card_menu(
+                                                        &av_click,
+                                                        &entry.id,
+                                                        &entry.label,
+                                                        selected,
+                                                        actions,
+                                                    );
+                                                    if av_click.clicked() {
+                                                        picked = true;
+                                                    }
+                                                    ui.add_space(4.0);
+                                                    let btn = pill_button(ui, &entry.label, selected);
+                                                    super::set_label(&btn, Role::Button, &entry.label);
+                                                    super::context_menu::attach_voice_card_menu(
+                                                        &btn,
+                                                        &entry.id,
+                                                        &entry.label,
+                                                        selected,
+                                                        actions,
+                                                    );
+                                                    if btn.clicked() {
+                                                        picked = true;
+                                                    }
+                                                    ui.label(
+                                                        RichText::new(
+                                                            super::avatar::friendly_subtitle(
+                                                                &entry.id,
+                                                            ),
+                                                        )
                                                         .size(size::XS)
                                                         .color(p.fg_muted),
-                                                );
+                                                    );
+                                                });
                                             });
-                                        });
-                                    if picked {
-                                        actions.push(Action::UpdateSettings {
-                                            patch: SettingsPatch {
-                                                selected_voice: Some(entry.id.clone()),
-                                                ..SettingsPatch::default()
-                                            },
-                                        });
+                                        if picked {
+                                            actions.push(Action::UpdateSettings {
+                                                patch: SettingsPatch {
+                                                    selected_voice: Some(entry.id.clone()),
+                                                    ..SettingsPatch::default()
+                                                },
+                                            });
+                                        }
                                     }
-                                }
-                            });
+                                });
+                            }
                         }
                     });
                 ui.add_space(space::SM);
@@ -402,8 +454,12 @@ pub fn content(
                         }
                     });
             }
+            3 => {
+                // Page 3: Bidirectional LAN + QR Voice Sharing (Send / Receive / Connect)
+                super::voice_share::show(ui, state, voices, actions);
+            }
             _ => {
-                // Page 3: Models (Fast Q4_K_M + Studio Q8_0 + Delete) + Steam-style LAN cache + Telemetry
+                // Page 4: Models (Fast Q4_K_M + Studio Q8_0 + Delete) + Steam-style LAN cache + Telemetry
                 let ctx = ui.ctx().clone();
                 egui::Frame::group(ui.style())
                     .inner_margin(egui::Margin::same(12))

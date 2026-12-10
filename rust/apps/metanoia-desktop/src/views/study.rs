@@ -13,47 +13,53 @@ use crate::format::book_display_name;
 pub fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
     section_header(ui, "Study");
     ui.add_space(space::SM);
-    live_greek_call_panel(ui, state, actions);
-    ui.add_space(space::SM);
-    llm_panel(ui, state, actions);
-    ui.add_space(space::SM);
-    let Some(verse) = state.selection.iter().next().copied() else {
-        // TODO(brand-empty-state): centre the faded emblem (metanoia_ui::brand::emblem_image(64.0)
-        // tinted from_white_alpha(70)) above this hint once `brand` lands on the base branch.
-        ui.label("Select a verse in the Reader to study it.");
-        return;
-    };
-    ui.label(format!(
-        "{} {}:{}",
-        book_display_name(&state.passage.book),
-        state.passage.chapter,
-        verse
-    ));
-    ui.add_space(space::SM);
-    match &state.study {
-        Job::Idle => {
-            ui.label("Loading study...");
-        }
-        Job::Loading => {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label("Loading study...");
-            });
-        }
-        Job::Failed(err) => {
-            let p = current_palette(ui.ctx());
-            ui.label(RichText::new(format!("Could not load study: {err}")).color(p.danger));
-        }
-        Job::Ready(data) if data.verse != verse => {
-            ui.label("Loading study...");
-        }
-        Job::Ready(data) => {
-            // Long interlinear lists scroll inside the card instead of spilling past it.
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| study_columns(ui, state, data, actions));
-        }
-    }
+    egui::ScrollArea::vertical()
+        .id_salt("metanoia.study.scroll")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            live_greek_call_panel(ui, state, actions);
+            ui.add_space(space::SM);
+            llm_panel(ui, state, actions);
+            ui.add_space(space::SM);
+            let Some(verse) = state.selection.iter().next().copied() else {
+                ui.label("Select a verse in the Reader to study its Greek interlinear and Strong's lexicon.");
+                return;
+            };
+            ui.label(
+                RichText::new(format!(
+                    "{} {}:{}",
+                    book_display_name(&state.passage.book),
+                    state.passage.chapter,
+                    verse
+                ))
+                .size(size::MD)
+                .strong(),
+            );
+            ui.add_space(space::SM);
+            match &state.study {
+                Job::Idle => {
+                    ui.label("Loading study...");
+                }
+                Job::Loading => {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("Loading study...");
+                    });
+                }
+                Job::Failed(err) => {
+                    let p = current_palette(ui.ctx());
+                    ui.label(
+                        RichText::new(format!("Could not load study: {err}")).color(p.danger),
+                    );
+                }
+                Job::Ready(data) if data.verse != verse => {
+                    ui.label("Loading study...");
+                }
+                Job::Ready(data) => {
+                    study_columns(ui, state, data, actions);
+                }
+            }
+        });
 }
 
 /// Seamless "on a live call" offline Koine Greek & Scripture voice tutor with instant barge-in.
@@ -352,10 +358,47 @@ fn study_columns(
                 let ui = &mut cols[0];
                 section_header(ui, "Interlinear");
                 super::inspector::ot_notice(ui, state, data);
+                if data.words.is_empty() {
+                    ui.add_space(space::XS);
+                    if pill_button(ui, "Open John 1:1 (Greek NT)", false).clicked() {
+                        actions.push(Action::OpenVerse {
+                            passage: Passage::new(&state.passage.version, "John", 1, Some(1)),
+                            verse: 1,
+                        });
+                    }
+                }
                 for (i, word) in data.words.iter().enumerate() {
                     let text = super::inspector::word_text(word);
                     let row = ui.selectable_label(data.selected_word == Some(i), text);
                     set_label(&row, egui::Role::ListItem, &format!("Word {}", i + 1));
+                    row.context_menu(|ui| {
+                        ui.set_min_width(190.0);
+                        if ui.button("Inspect in Lexicon").clicked() {
+                            actions.push(Action::SelectWord { index: i });
+                            ui.close();
+                        }
+                        if ui
+                            .button(format!("Copy Greek ({})", word.original_text))
+                            .clicked()
+                        {
+                            ui.ctx().copy_text(word.original_text.clone());
+                            ui.close();
+                        }
+                        if !word.lemma.is_empty()
+                            && ui.button(format!("Copy lemma ({})", word.lemma)).clicked()
+                        {
+                            ui.ctx().copy_text(word.lemma.clone());
+                            ui.close();
+                        }
+                        if !word.strongs.is_empty()
+                            && ui
+                                .button(format!("Copy Strong's ({})", word.strongs))
+                                .clicked()
+                        {
+                            ui.ctx().copy_text(word.strongs.clone());
+                            ui.close();
+                        }
+                    });
                     if row.clicked() {
                         actions.push(Action::SelectWord { index: i });
                     }

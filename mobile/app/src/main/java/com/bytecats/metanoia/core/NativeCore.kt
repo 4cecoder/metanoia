@@ -178,6 +178,35 @@ object NativeCore {
         return nativeCancelDownload(jobId)
     }
 
+    /** Starts a LAN Send QR session for [voiceName]. Returns JSON with QR grid & payload. */
+    fun voiceShareStartSend(voicesDir: String, voiceName: String): String {
+        check(loaded)
+        return nativeVoiceShareStartSend(voicesDir, voiceName)
+    }
+
+    /** Starts a LAN Receive QR inbox session. Returns JSON with QR grid & payload. */
+    fun voiceShareStartReceive(voicesDir: String): String {
+        check(loaded)
+        return nativeVoiceShareStartReceive(voicesDir)
+    }
+
+    /** Polls the active LAN Voice Share session status (auto-registering received voices). */
+    fun voiceShareStatus(voicesDir: String): String {
+        check(loaded)
+        return nativeVoiceShareStatus(voicesDir)
+    }
+
+    /** Stops any active LAN Voice Share session. */
+    fun voiceShareStop() {
+        if (loaded) nativeVoiceShareStop()
+    }
+
+    /** Pulls or pushes a voice using a scanned/pasted `metanoia://voice-pull` or `metanoia://voice-push` link. */
+    fun voiceShareExecuteLink(voicesDir: String, link: String, sendVoiceName: String): String {
+        check(loaded)
+        return nativeVoiceShareExecuteLink(voicesDir, link, sendVoiceName)
+    }
+
     @JvmStatic
     private external fun nativeTranscribeClip(
         modelsDir: String,
@@ -260,6 +289,25 @@ object NativeCore {
 
     @JvmStatic
     private external fun nativeGreekTutorReply(contextJson: String, question: String): String
+
+    @JvmStatic
+    private external fun nativeVoiceShareStartSend(voicesDir: String, voiceName: String): String
+
+    @JvmStatic
+    private external fun nativeVoiceShareStartReceive(voicesDir: String): String
+
+    @JvmStatic
+    private external fun nativeVoiceShareStatus(voicesDir: String): String
+
+    @JvmStatic
+    private external fun nativeVoiceShareStop()
+
+    @JvmStatic
+    private external fun nativeVoiceShareExecuteLink(
+        voicesDir: String,
+        link: String,
+        sendVoiceName: String,
+    ): String
 
     @JvmStatic
     private external fun nativeDownloadUpdate(dir: String): String

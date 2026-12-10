@@ -57,6 +57,8 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="metanoia" android:host="bible" />
+                <data android:scheme="metanoia" android:host="voice-pull" />
+                <data android:scheme="metanoia" android:host="voice-push" />
             </intent-filter>
 
             <!-- Android App Link: https://metanoia.bytecats.codes/bible/<book>/<chapter>[/<verse>]

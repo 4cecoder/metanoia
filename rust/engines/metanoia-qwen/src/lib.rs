@@ -11,6 +11,7 @@
 //! - [`kv_cache`] (`kv-cache.h`), [`rope`] (M-RoPE), [`nn`] (RMSNorm, SwiGLU, QMatMul linear)
 //! - [`talker`] (`talker-weights.h`, `talker-forward.h`, prompt-builder prefill layout)
 
+pub mod accel;
 pub mod bpe;
 pub mod config;
 pub mod cpu;
