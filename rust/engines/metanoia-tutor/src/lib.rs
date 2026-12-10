@@ -5,6 +5,8 @@
 //! via deterministic Greek parsing + pronunciation + quiz synthesis, and optionally upgrades to
 //! any local OpenAI-compatible / edge LLM via `metanoia-llm` when configured.
 
+pub mod edge_llm;
+
 use metanoia_llm::LlmClient;
 use serde::{Deserialize, Serialize};
 

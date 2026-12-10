@@ -1,6 +1,6 @@
 //! Study tab: interlinear words, Strong's lexicon entry and cross references for the selected verse.
 
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use egui::{Color32, CornerRadius, RichText, Stroke, TextEdit, Ui};
 use metanoia_db::corpus::{ConcordanceReport, Corpus, WitnessComparison};
@@ -11,7 +11,28 @@ use metanoia_ui::{current_palette, pill_button, section_header};
 
 use super::set_label;
 
+use crate::asr_verify::{AsrProvider, WhisperProvider};
 use crate::format::book_display_name;
+use crate::voice_capture::MicRecorder;
+
+type PendingMicTurn = Arc<Mutex<Option<Result<(String, String), String>>>>;
+
+#[derive(Default)]
+struct CallMicState {
+    recorder: Option<MicRecorder>,
+    busy: bool,
+    status: Option<String>,
+    pending_turn: PendingMicTurn,
+}
+
+fn call_mic() -> &'static Mutex<CallMicState> {
+    static MIC: OnceLock<Mutex<CallMicState>> = OnceLock::new();
+    MIC.get_or_init(|| Mutex::new(CallMicState::default()))
+}
+
+fn desktop_models_dir() -> std::path::PathBuf {
+    crate::paths::default_data_dir().join("models")
+}
 
 #[derive(Default)]
 struct StudyToolsState {
@@ -276,9 +297,145 @@ fn live_greek_call_panel(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) 
             });
 
             ui.add_space(space::XS);
-            // Quick 1-tap Greek tutor pills
+            // Poll any finished mic -> Whisper Tiny -> Edge LLM turn.
+            let mut finished_mic: Option<Result<(String, String), String>> = None;
+            let mut is_recording = false;
+            let mut rec_secs = 0.0f32;
+            let mut rec_level = 0.0f32;
+            let mut mic_busy = false;
+            let mut mic_status: Option<String> = None;
+            if let Ok(mut ms) = call_mic().lock() {
+                if let Ok(mut slot) = ms.pending_turn.lock() {
+                    finished_mic = slot.take();
+                }
+                if finished_mic.is_some() {
+                    ms.busy = false;
+                    ms.status = None;
+                }
+                if let Some(ref rec) = ms.recorder {
+                    is_recording = true;
+                    rec_secs = rec.elapsed_secs();
+                    rec_level = rec.live_level();
+                }
+                mic_busy = ms.busy;
+                mic_status = ms.status.clone();
+            }
+            if is_recording || mic_busy {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(80));
+            }
+            if let Some(res) = finished_mic {
+                match res {
+                    Ok((spoken, reply)) => {
+                        turns.push(CallTurn {
+                            speaker: CallSpeaker::User,
+                            text: spoken,
+                        });
+                        turns.push(CallTurn {
+                            speaker: CallSpeaker::Tutor,
+                            text: reply.clone(),
+                        });
+                        if turns.len() > 10 {
+                            let excess = turns.len() - 10;
+                            turns.drain(0..excess);
+                        }
+                        actions.push(Action::TtsSpeakText { text: reply });
+                    }
+                    Err(err) => {
+                        if let Ok(mut ms) = call_mic().lock() {
+                            ms.status = Some(err);
+                        }
+                    }
+                }
+            }
+
+            // Skype/Discord Call Dock: Talk (Mic) + Quick 1-tap Greek tutor pills
             let mut submitted_question: Option<String> = None;
             ui.horizontal_wrapped(|ui| {
+                let mic_label = if is_recording {
+                    format!("Stop & Send ({rec_secs:.1}s)")
+                } else if mic_busy {
+                    "Listening / Thinking...".to_string()
+                } else {
+                    "Talk (Mic)".to_string()
+                };
+                let mic_btn = pill_button(ui, &mic_label, is_recording || !mic_busy);
+                set_label(&mic_btn, egui::Role::Button, "Talk Mic");
+                if mic_btn.clicked() && !mic_busy {
+                    if is_recording {
+                        if let Ok(mut ms) = call_mic().lock() {
+                            if let Some(rec) = ms.recorder.take() {
+                                match rec.stop() {
+                                    Ok(clip) => {
+                                        ms.busy = true;
+                                        ms.status =
+                                            Some("Transcribing with Whisper Tiny...".to_string());
+                                        let out = Arc::clone(&ms.pending_turn);
+                                        let tutor_ctx = ctx.clone();
+                                        let models_dir = desktop_models_dir();
+                                        std::thread::spawn(move || {
+                                            let whisper =
+                                                WhisperProvider::new(models_dir.join("whisper"));
+                                            let res = whisper
+                                                .acquire(&mut |_| {})
+                                                .and_then(|t| {
+                                                    t.transcribe(&clip.samples_24k, Some("en"))
+                                                })
+                                                .and_then(|heard| {
+                                                    let q = heard
+                                                        .iter()
+                                                        .map(|w| w.word.trim())
+                                                        .filter(|s| !s.is_empty())
+                                                        .collect::<Vec<_>>()
+                                                        .join(" ");
+                                                    if q.is_empty() {
+                                                        Err("Didn't catch any speech. Try speaking closer to the mic.".to_string())
+                                                    } else {
+                                                        let reply = metanoia_tutor::edge_llm::answer_with_edge_llm(
+                                                            &models_dir,
+                                                            &tutor_ctx,
+                                                            &q,
+                                                        );
+                                                        Ok((q, reply))
+                                                    }
+                                                });
+                                            if let Ok(mut guard) = out.lock() {
+                                                *guard = Some(res);
+                                            }
+                                        });
+                                    }
+                                    Err(e) => {
+                                        ms.status = Some(e);
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        // Instant barge-in on mic tap!
+                        actions.push(Action::TtsStop);
+                        match MicRecorder::start(ui.ctx().clone()) {
+                            Ok(rec) => {
+                                if let Ok(mut ms) = call_mic().lock() {
+                                    ms.recorder = Some(rec);
+                                    ms.status = Some("Mic live — speak your question".to_string());
+                                }
+                            }
+                            Err(e) => {
+                                if let Ok(mut ms) = call_mic().lock() {
+                                    ms.status = Some(e);
+                                }
+                            }
+                        }
+                    }
+                }
+                if is_recording {
+                    let bars = ((rec_level * 12.0).round() as usize).clamp(1, 10);
+                    ui.label(
+                        RichText::new("|".repeat(bars))
+                            .size(size::SM)
+                            .color(Color32::from_rgb(0x23, 0xA5, 0x5A)),
+                    );
+                }
                 for (label, prompt) in [
                     ("Pronounce Greek", "Pronounce the Greek words in this verse"),
                     ("Parse Grammar", "Break down the Greek grammar and verbs"),
@@ -292,6 +449,9 @@ fn live_greek_call_panel(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) 
                     }
                 }
             });
+            if let Some(st_msg) = mic_status {
+                ui.label(RichText::new(st_msg).size(size::XS).color(p.fg_muted));
+            }
 
             ui.add_space(space::XS);
             ui.horizontal(|ui| {
@@ -319,7 +479,11 @@ fn live_greek_call_panel(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) 
                     speaker: CallSpeaker::User,
                     text: q.clone(),
                 });
-                let reply = metanoia_tutor::offline_greek_reply(&ctx, &q);
+                let reply = metanoia_tutor::edge_llm::answer_with_edge_llm(
+                    &desktop_models_dir(),
+                    &ctx,
+                    &q,
+                );
                 turns.push(CallTurn {
                     speaker: CallSpeaker::Tutor,
                     text: reply.clone(),

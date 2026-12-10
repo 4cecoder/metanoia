@@ -3433,7 +3433,10 @@ dependencies = [
 name = "metanoia-tutor"
 version = "2026.12.9"
 dependencies = [
+ "candle-core",
+ "candle-transformers",
  "metanoia-llm",
+ "metanoia-qwen",
  "serde",
  "thiserror 2.0.21",
 ]

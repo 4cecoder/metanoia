@@ -1,5 +1,6 @@
 package com.bytecats.metanoia.reader
 
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -300,6 +301,28 @@ private fun GreekVoiceCallCard(
     var inCall by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
     var turns by remember { mutableStateOf<List<Pair<Boolean, String>>>(emptyList()) }
+    var recording by remember { mutableStateOf(false) }
+    var transcribing by remember { mutableStateOf(false) }
+    var micNotice by remember { mutableStateOf<String?>(null) }
+
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val recorder = remember { VoiceRecorder() }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { recorder.cancel() }
+    }
+    val micPermLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            core.dispatch(CoreAction.ttsStop())
+            val started = runCatching { recorder.start(); true }.getOrDefault(false)
+            recording = started
+            micNotice = if (started) "Mic live — speak your question" else "Could not open mic"
+        } else {
+            micNotice = "Microphone permission needed to talk"
+        }
+    }
 
     val voiceName = state.settings.selectedVoice.ifBlank { "scourby" }
     val speaking = state.tts.status == com.bytecats.metanoia.core.TtsStatus.PLAYING
@@ -424,8 +447,100 @@ private fun GreekVoiceCallCard(
                     }
                     TextButton(onClick = {
                         inCall = false
+                        recording = false
+                        recorder.cancel()
                         core.dispatch(CoreAction.ttsStop())
                     }) { Text("End") }
+                }
+            }
+
+            // Live Narrator Switcher inside the call
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                listOf("scourby", "lennox", "roumie", "mari", "dawkins", "tovia").forEach { vid ->
+                    val active = voiceName.equals(vid, ignoreCase = true)
+                    androidx.compose.material3.FilterChip(
+                        selected = active,
+                        onClick = {
+                            if (!active) {
+                                core.dispatch(CoreAction.updateSettings("selected_voice" to vid))
+                            }
+                        },
+                        label = { Text(vid.replaceFirstChar { it.uppercase() }) },
+                    )
+                }
+            }
+
+            // Skype/Discord Call Dock: Talk (Mic) -> Whisper Tiny -> Tutor -> Cloned Voice
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                androidx.compose.material3.Button(
+                    enabled = !transcribing,
+                    onClick = {
+                        if (recording) {
+                            recording = false
+                            transcribing = true
+                            micNotice = "Transcribing with Whisper Tiny..."
+                            scope.launch {
+                                val wavFile = java.io.File(context.cacheDir, "tutor_mic.wav")
+                                val modelsDir = resolveModelsDir(context, state.settings.customModelDir)
+                                val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    runCatching {
+                                        val secs = recorder.stopToWav(wavFile)
+                                        com.bytecats.metanoia.core.NativeCore.transcribeClip(
+                                            modelsDir.absolutePath,
+                                            wavFile.absolutePath,
+                                            0.0,
+                                            secs.toDouble().coerceAtLeast(0.5),
+                                        ).trim()
+                                    }
+                                }
+                                transcribing = false
+                                res.onSuccess { heard ->
+                                    if (heard.isBlank()) {
+                                        micNotice = "Didn't catch any speech — try again"
+                                    } else {
+                                        micNotice = null
+                                        askTutor(heard)
+                                    }
+                                }.onFailure { err ->
+                                    micNotice = err.message ?: "Whisper Tiny model needed in Models tab"
+                                }
+                            }
+                        } else {
+                            val hasPerm = androidx.core.content.ContextCompat.checkSelfPermission(
+                                context,
+                                android.Manifest.permission.RECORD_AUDIO,
+                            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                            if (hasPerm) {
+                                core.dispatch(CoreAction.ttsStop())
+                                val started = runCatching { recorder.start(); true }.getOrDefault(false)
+                                recording = started
+                                micNotice = if (started) "Mic live — speak your question" else "Could not open mic"
+                            } else {
+                                micPermLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                            }
+                        }
+                    },
+                ) {
+                    Text(
+                        when {
+                            recording -> "Stop & Send"
+                            transcribing -> "Listening..."
+                            else -> "Talk (Mic)"
+                        },
+                    )
+                }
+                if (micNotice != null) {
+                    Text(
+                        micNotice.orEmpty(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
 
