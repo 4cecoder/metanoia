@@ -16,18 +16,78 @@ use crate::format::book_display_name;
 use crate::voice_capture::MicRecorder;
 
 type PendingMicTurn = Arc<Mutex<Option<Result<(String, String), String>>>>;
+type StreamedClauseQueue = Arc<Mutex<Vec<(u64, String)>>>;
 
-#[derive(Default)]
 struct CallMicState {
+    session: Arc<metanoia_tutor::realtime::CallSession>,
     recorder: Option<MicRecorder>,
     busy: bool,
     status: Option<String>,
     pending_turn: PendingMicTurn,
+    streamed_clauses: StreamedClauseQueue,
 }
 
-fn call_mic() -> &'static Mutex<CallMicState> {
-    static MIC: OnceLock<Mutex<CallMicState>> = OnceLock::new();
-    MIC.get_or_init(|| Mutex::new(CallMicState::default()))
+impl Default for CallMicState {
+    fn default() -> Self {
+        Self {
+            session: Arc::new(metanoia_tutor::realtime::CallSession::new()),
+            recorder: None,
+            busy: false,
+            status: None,
+            pending_turn: Arc::new(Mutex::new(None)),
+            streamed_clauses: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+}
+
+fn spawn_streaming_tutor_turn(ctx: TutorContext, question: String, egui_ctx: egui::Context) {
+    let mic_arc = call_mic(&egui_ctx);
+    let Ok(mut ms) = mic_arc.lock() else {
+        return;
+    };
+    let session = Arc::clone(&ms.session);
+    let queue = Arc::clone(&ms.streamed_clauses);
+    if let Ok(mut q) = queue.lock() {
+        q.clear();
+    }
+    let (turn_id, cancel) = session.begin_turn();
+    ms.busy = true;
+    ms.status = Some("Thinking...".to_string());
+    let models_dir = desktop_models_dir();
+    let mic_done = Arc::clone(&mic_arc);
+    std::thread::spawn(move || {
+        metanoia_tutor::realtime::stream_reply_with_edge_llm(
+            &models_dir,
+            &ctx,
+            &question,
+            &cancel,
+            |clause| {
+                if session.is_turn_active(turn_id) {
+                    if let Ok(mut q) = queue.lock() {
+                        q.push((turn_id, clause.to_owned()));
+                    }
+                    egui_ctx.request_repaint();
+                }
+            },
+        );
+        if let Ok(mut ms_done) = mic_done.lock() {
+            if ms_done.session.is_turn_active(turn_id) {
+                ms_done.busy = false;
+                ms_done.status = None;
+            }
+        }
+        egui_ctx.request_repaint();
+    });
+}
+
+fn call_mic(ctx: &egui::Context) -> Arc<Mutex<CallMicState>> {
+    let id = egui::Id::unique("metanoia.study.call_mic_state");
+    if let Some(existing) = ctx.data(|d| d.get_temp::<Arc<Mutex<CallMicState>>>(id)) {
+        return existing;
+    }
+    let state = Arc::new(Mutex::new(CallMicState::default()));
+    ctx.data_mut(|d| d.insert_temp(id, Arc::clone(&state)));
+    state
 }
 
 fn desktop_models_dir() -> std::path::PathBuf {
@@ -187,13 +247,8 @@ fn live_greek_call_panel(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) 
             set_label(&start, egui::Role::Button, "Start Greek Voice Call");
             if start.clicked() {
                 in_call = true;
-                let greeting = metanoia_tutor::offline_greek_reply(&ctx, "overview");
-                turns.push(CallTurn {
-                    speaker: CallSpeaker::Tutor,
-                    text: greeting.clone(),
-                });
                 actions.push(Action::TtsStop);
-                actions.push(Action::TtsSpeakText { text: greeting });
+                spawn_streaming_tutor_turn(ctx.clone(), "overview".to_owned(), ui.ctx().clone());
             }
             ui.label(
                 RichText::new("Offline Greek & verse voice tutor · instant barge-in")
@@ -267,7 +322,17 @@ fn live_greek_call_panel(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) 
                             ("tovia", "Tovia"),
                         ] {
                             let active = state.settings.selected_voice.eq_ignore_ascii_case(vid);
-                            if pill_button(ui, label, active).clicked() && !active {
+                            let btn = pill_button(ui, label, active);
+                            set_label(
+                                &btn,
+                                egui::Role::Button,
+                                &format!("Switch narrator to {label}"),
+                            );
+                            if btn.clicked() && !active {
+                                if let Ok(ms) = call_mic(ui.ctx()).lock() {
+                                    ms.session.barge_in();
+                                }
+                                actions.push(Action::TtsStop);
                                 actions.push(Action::UpdateSettings {
                                     patch: metanoia_state::SettingsPatch {
                                         selected_voice: Some(vid.to_string()),
@@ -284,12 +349,22 @@ fn live_greek_call_panel(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) 
                     set_label(&end, egui::Role::Button, "End Call");
                     if end.clicked() {
                         in_call = false;
+                        if let Ok(mut ms) = call_mic(ui.ctx()).lock() {
+                            ms.session.barge_in();
+                            ms.busy = false;
+                            ms.status = None;
+                        }
                         actions.push(Action::TtsStop);
                     }
                     if speaking || thinking {
                         let barge = pill_button(ui, "Interrupt", true);
                         set_label(&barge, egui::Role::Button, "Interrupt");
                         if barge.clicked() {
+                            if let Ok(mut ms) = call_mic(ui.ctx()).lock() {
+                                ms.session.barge_in();
+                                ms.busy = false;
+                                ms.status = None;
+                            }
                             actions.push(Action::TtsStop);
                         }
                     }
@@ -297,16 +372,25 @@ fn live_greek_call_panel(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) 
             });
 
             ui.add_space(space::XS);
-            // Poll any finished mic -> Whisper Tiny -> Edge LLM turn.
+            // Poll any finished mic -> Whisper Tiny -> Edge LLM turn AND streamed clauses.
             let mut finished_mic: Option<Result<(String, String), String>> = None;
+            let mut ready_clauses: Vec<String> = Vec::new();
             let mut is_recording = false;
             let mut rec_secs = 0.0f32;
             let mut rec_level = 0.0f32;
             let mut mic_busy = false;
             let mut mic_status: Option<String> = None;
-            if let Ok(mut ms) = call_mic().lock() {
+            if let Ok(mut ms) = call_mic(ui.ctx()).lock() {
                 if let Ok(mut slot) = ms.pending_turn.lock() {
                     finished_mic = slot.take();
+                }
+                if let Ok(mut q) = ms.streamed_clauses.lock() {
+                    let drained: Vec<(u64, String)> = q.drain(..).collect();
+                    for (tid, clause) in drained {
+                        if ms.session.is_turn_active(tid) {
+                            ready_clauses.push(clause);
+                        }
+                    }
                 }
                 if finished_mic.is_some() {
                     ms.busy = false;
@@ -322,7 +406,19 @@ fn live_greek_call_panel(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) 
             }
             if is_recording || mic_busy {
                 ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_millis(80));
+                    .request_repaint_after(std::time::Duration::from_millis(20));
+            }
+            if !ready_clauses.is_empty() {
+                let joined = ready_clauses.join(" ");
+                turns.push(CallTurn {
+                    speaker: CallSpeaker::Tutor,
+                    text: joined.clone(),
+                });
+                if turns.len() > 10 {
+                    let excess = turns.len() - 10;
+                    turns.drain(0..excess);
+                }
+                actions.push(Action::TtsSpeakText { text: joined });
             }
             if let Some(res) = finished_mic {
                 match res {
@@ -342,7 +438,7 @@ fn live_greek_call_panel(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) 
                         actions.push(Action::TtsSpeakText { text: reply });
                     }
                     Err(err) => {
-                        if let Ok(mut ms) = call_mic().lock() {
+                        if let Ok(mut ms) = call_mic(ui.ctx()).lock() {
                             ms.status = Some(err);
                         }
                     }
@@ -363,7 +459,7 @@ fn live_greek_call_panel(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) 
                 set_label(&mic_btn, egui::Role::Button, "Talk Mic");
                 if mic_btn.clicked() && !mic_busy {
                     if is_recording {
-                        if let Ok(mut ms) = call_mic().lock() {
+                        if let Ok(mut ms) = call_mic(ui.ctx()).lock() {
                             if let Some(rec) = ms.recorder.take() {
                                 match rec.stop() {
                                     Ok(clip) => {
@@ -415,13 +511,13 @@ fn live_greek_call_panel(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) 
                         actions.push(Action::TtsStop);
                         match MicRecorder::start(ui.ctx().clone()) {
                             Ok(rec) => {
-                                if let Ok(mut ms) = call_mic().lock() {
+                                if let Ok(mut ms) = call_mic(ui.ctx()).lock() {
                                     ms.recorder = Some(rec);
                                     ms.status = Some("Mic live — speak your question".to_string());
                                 }
                             }
                             Err(e) => {
-                                if let Ok(mut ms) = call_mic().lock() {
+                                if let Ok(mut ms) = call_mic(ui.ctx()).lock() {
                                     ms.status = Some(e);
                                 }
                             }
@@ -473,26 +569,17 @@ fn live_greek_call_panel(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) 
             });
 
             if let Some(q) = submitted_question {
-                // Instant barge-in: stop active narration before speaking the new reply.
+                // Instant barge-in + off-thread clause streaming (never blocks UI frame).
                 actions.push(Action::TtsStop);
                 turns.push(CallTurn {
                     speaker: CallSpeaker::User,
                     text: q.clone(),
                 });
-                let reply = metanoia_tutor::edge_llm::answer_with_edge_llm(
-                    &desktop_models_dir(),
-                    &ctx,
-                    &q,
-                );
-                turns.push(CallTurn {
-                    speaker: CallSpeaker::Tutor,
-                    text: reply.clone(),
-                });
                 if turns.len() > 10 {
                     let excess = turns.len() - 10;
                     turns.drain(0..excess);
                 }
-                actions.push(Action::TtsSpeakText { text: reply });
+                spawn_streaming_tutor_turn(ctx.clone(), q, ui.ctx().clone());
             }
 
             if !turns.is_empty() {

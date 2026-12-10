@@ -307,9 +307,19 @@ private fun GreekVoiceCallCard(
 
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val callController = remember(core) {
+        RealtimeCallController(
+            onStopTts = { core.dispatch(CoreAction.ttsStop()) },
+            onSpeakClause = { clause -> core.dispatch(CoreAction.ttsSpeakText(clause)) },
+            onSwitchVoice = { vid -> core.dispatch(CoreAction.updateSettings("selected_voice" to vid)) },
+        )
+    }
     val recorder = remember { VoiceRecorder() }
     androidx.compose.runtime.DisposableEffect(Unit) {
-        onDispose { recorder.cancel() }
+        onDispose {
+            callController.bargeIn()
+            recorder.cancel()
+        }
     }
     val micPermLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
@@ -351,18 +361,20 @@ private fun GreekVoiceCallCard(
     }
 
     fun askTutor(question: String, showUserTurn: Boolean = true) {
-        // Instant barge-in: cut off current narration immediately before answering.
-        core.dispatch(CoreAction.ttsStop())
-        val reply = runCatching {
-            com.bytecats.metanoia.core.NativeCore.greekTutorReply(buildContextJson(), question)
-        }.getOrElse { "Unable to reach offline Greek tutor: ${it.message}" }
-        val next = buildList {
-            addAll(turns)
-            if (showUserTurn) add(true to question)
-            add(false to reply)
-        }.takeLast(6)
-        turns = next
-        core.dispatch(CoreAction.ttsSpeakText(reply))
+        if (showUserTurn) {
+            turns = (turns + (true to question)).takeLast(6)
+        }
+        val ctxJson = buildContextJson()
+        callController.startStreamingTurn(scope) { emitClause, isCancelled ->
+            val reply = runCatching {
+                com.bytecats.metanoia.core.NativeCore.greekTutorReply(ctxJson, question)
+            }.getOrElse { "Unable to reach offline Greek tutor: ${it.message}" }
+            if (isCancelled()) return@startStreamingTurn
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                turns = (turns + (false to reply)).takeLast(6)
+            }
+            emitClause(reply)
+        }
     }
 
     if (!inCall) {
@@ -442,14 +454,14 @@ private fun GreekVoiceCallCard(
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (speaking || thinking) {
                         androidx.compose.material3.FilledTonalButton(
-                            onClick = { core.dispatch(CoreAction.ttsStop()) },
+                            onClick = { callController.bargeIn() },
                         ) { Text("Interrupt") }
                     }
                     TextButton(onClick = {
                         inCall = false
                         recording = false
                         recorder.cancel()
-                        core.dispatch(CoreAction.ttsStop())
+                        callController.bargeIn()
                     }) { Text("End") }
                 }
             }
@@ -465,7 +477,7 @@ private fun GreekVoiceCallCard(
                         selected = active,
                         onClick = {
                             if (!active) {
-                                core.dispatch(CoreAction.updateSettings("selected_voice" to vid))
+                                callController.switchNarratorMidCall(vid)
                             }
                         },
                         label = { Text(vid.replaceFirstChar { it.uppercase() }) },

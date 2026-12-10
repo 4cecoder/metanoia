@@ -182,6 +182,96 @@ fn argmax_token(logits: &Tensor) -> Result<u32, String> {
     u32::try_from(best_idx).map_err(|_| "token id overflow".to_string())
 }
 
+/// Streams a verse-grounded conversational turn clause-by-clause from a pure-Rust Qwen3 GGUF,
+/// checking `cancel` on every generated token for sub-20ms barge-in interruption.
+pub fn generate_reply_streaming<F>(
+    model_path: &Path,
+    ctx: &TutorContext,
+    user_question: &str,
+    cancel: &crate::realtime::CancelToken,
+    mut on_clause: F,
+) -> Result<(), String>
+where
+    F: FnMut(&str),
+{
+    if cancel.is_cancelled() {
+        return Ok(());
+    }
+    let mut guard = cached_llm()
+        .lock()
+        .map_err(|_| "edge LLM lock poisoned".to_string())?;
+    let needs_load = guard
+        .as_ref()
+        .is_none_or(|loaded| loaded.path != model_path);
+    if needs_load {
+        *guard = Some(load_model(model_path)?);
+    }
+    let Some(loaded) = guard.as_mut() else {
+        return Err("edge LLM failed to initialize".to_string());
+    };
+
+    loaded.model.clear_kv_cache();
+    let sys = build_greek_system_prompt(ctx);
+    let prompt = format!(
+        "<|im_start|>system\n{sys}\nRespond in 1 to 2 warm, natural spoken sentences with zero markdown, zero parenthetical Strong's codes, and plain English pronunciation.<|im_end|>\n\
+         <|im_start|>user\n/no_think\n{user_question}<|im_end|>\n\
+         <|im_start|>assistant\n<think>\n\n</think>\n"
+    );
+
+    let prompt_ids: Vec<u32> = loaded.tokenizer.encode(&prompt, false);
+    if prompt_ids.is_empty() {
+        return Err("empty prompt tokens".to_string());
+    }
+
+    let input = Tensor::new(prompt_ids.as_slice(), &loaded.device)
+        .and_then(|t| t.unsqueeze(0))
+        .map_err(|e| format!("prompt tensor failed: {e}"))?;
+    let mut logits = loaded
+        .model
+        .forward(&input, 0)
+        .map_err(|e| format!("prefill forward failed: {e}"))?;
+
+    let mut acc = crate::realtime::ClauseAccumulator::new();
+    let mut emitted_any = false;
+
+    for pos in (prompt_ids.len()..).take(MAX_NEW_TOKENS) {
+        if cancel.is_cancelled() {
+            return Ok(());
+        }
+        let next_token = argmax_token(&logits)?;
+        if next_token == IM_END_ID || next_token == ENDOFTEXT_ID {
+            break;
+        }
+        let piece = loaded.tokenizer.decode(&[next_token]);
+        if let Some(clause) = acc.push_token(&piece) {
+            emitted_any = true;
+            on_clause(&clause);
+        }
+        if cancel.is_cancelled() {
+            return Ok(());
+        }
+        let step_in = Tensor::new(&[next_token], &loaded.device)
+            .and_then(|t| t.unsqueeze(0))
+            .map_err(|e| format!("step tensor failed: {e}"))?;
+        logits = loaded
+            .model
+            .forward(&step_in, pos)
+            .map_err(|e| format!("decode forward failed: {e}"))?;
+    }
+
+    if !cancel.is_cancelled() {
+        if let Some(tail) = acc.finish() {
+            emitted_any = true;
+            on_clause(&tail);
+        }
+    }
+    if emitted_any || cancel.is_cancelled() {
+        Ok(())
+    } else {
+        Err("edge LLM returned empty reply".to_string())
+    }
+}
+
 /// Answers a spoken/typed question using the installed pure-Rust `Qwen3-0.6B`/`1.7B` GGUF if
 /// present in `models_dir`, falling back seamlessly to our humanized instant offline Greek tutor.
 pub fn answer_with_edge_llm(models_dir: &Path, ctx: &TutorContext, question: &str) -> String {
