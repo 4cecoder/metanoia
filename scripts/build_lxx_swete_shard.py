@@ -270,6 +270,7 @@ def build_shard(ref_dir: Path, content_dir: Path) -> None:
         """
         PRAGMA journal_mode = OFF;
         PRAGMA synchronous = OFF;
+        PRAGMA user_version = 2;
         CREATE TABLE texts (
           unit_id INTEGER PRIMARY KEY,
           work TEXT NOT NULL,

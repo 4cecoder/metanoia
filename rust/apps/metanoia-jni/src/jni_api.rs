@@ -899,3 +899,51 @@ pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeVoiceSha
         new_jstring(env, &json)
     })
 }
+
+/// Cross-testament Strong's Greek concordance (OT LXX + NT RP2018) as JSON.
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeConcordanceJson(
+    mut env: JNIEnv,
+    _class: JClass,
+    content_dir: JString,
+    strongs: JString,
+) -> jstring {
+    guarded(&mut env, std::ptr::null_mut(), |env| {
+        let dir = PathBuf::from(read_string(env, &content_dir)?);
+        let key = read_string(env, &strongs)?;
+        let corpus = metanoia_db::corpus::Corpus::open(&dir)
+            .map_err(|e| JniError::Runtime(e.to_string()))?;
+        let report = corpus
+            .concordance_by_strongs(&key, 60)
+            .map_err(|e| JniError::Runtime(e.to_string()))?;
+        let json = serde_json::to_string(&report).map_err(|e| JniError::Runtime(e.to_string()))?;
+        new_jstring(env, &json)
+    })
+}
+
+/// Side-by-side witness comparison for one canonical verse as JSON.
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeCompareVerseJson(
+    mut env: JNIEnv,
+    _class: JClass,
+    content_dir: JString,
+    work: JString,
+    chapter: jni::sys::jint,
+    verse: jni::sys::jint,
+) -> jstring {
+    guarded(&mut env, std::ptr::null_mut(), |env| {
+        let dir = PathBuf::from(read_string(env, &content_dir)?);
+        let book = read_string(env, &work)?;
+        let corpus = metanoia_db::corpus::Corpus::open(&dir)
+            .map_err(|e| JniError::Runtime(e.to_string()))?;
+        let rows = corpus
+            .compare_verse(
+                &book,
+                u32::try_from(chapter).unwrap_or(1),
+                u32::try_from(verse).unwrap_or(1),
+            )
+            .map_err(|e| JniError::Runtime(e.to_string()))?;
+        let json = serde_json::to_string(&rows).map_err(|e| JniError::Runtime(e.to_string()))?;
+        new_jstring(env, &json)
+    })
+}

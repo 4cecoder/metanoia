@@ -207,6 +207,18 @@ object NativeCore {
         return nativeVoiceShareExecuteLink(voicesDir, link, sendVoiceName)
     }
 
+    /** Cross-testament Strong's Greek concordance (OT LXX + NT) as JSON. */
+    fun concordanceJson(contentDir: String, strongs: String): String {
+        check(loaded)
+        return nativeConcordanceJson(contentDir, strongs)
+    }
+
+    /** Side-by-side witness comparison for a single verse as JSON. */
+    fun compareVerseJson(contentDir: String, work: String, chapter: Int, verse: Int): String {
+        check(loaded)
+        return nativeCompareVerseJson(contentDir, work, chapter, verse)
+    }
+
     @JvmStatic
     private external fun nativeTranscribeClip(
         modelsDir: String,
@@ -307,6 +319,17 @@ object NativeCore {
         voicesDir: String,
         link: String,
         sendVoiceName: String,
+    ): String
+
+    @JvmStatic
+    private external fun nativeConcordanceJson(contentDir: String, strongs: String): String
+
+    @JvmStatic
+    private external fun nativeCompareVerseJson(
+        contentDir: String,
+        work: String,
+        chapter: Int,
+        verse: Int,
     ): String
 
     @JvmStatic

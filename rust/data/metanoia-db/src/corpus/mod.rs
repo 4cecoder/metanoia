@@ -154,6 +154,36 @@ pub struct CorpusHit {
     pub text: String,
 }
 
+/// One occurrence of a Strong's Greek lemma across Greek OT (LXX) or Greek NT.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConcordanceHit {
+    pub witness: String,
+    pub testament: String,
+    pub work: String,
+    pub chapter: u32,
+    pub verse: u32,
+    pub surface: String,
+    pub text: String,
+}
+
+/// Cross-testament Strong's concordance result (inspired by AndBible's Strong's lookup).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConcordanceReport {
+    pub strongs: String,
+    pub ot_count: usize,
+    pub nt_count: usize,
+    pub hits: Vec<ConcordanceHit>,
+}
+
+/// One witness's rendering of a verse for side-by-side translation comparison.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WitnessComparison {
+    pub witness_id: String,
+    pub witness_name: String,
+    pub language: String,
+    pub text: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct CanonicalKey {
     pub work: String,
@@ -501,6 +531,124 @@ impl Corpus {
             }
         }
         Ok(None)
+    }
+
+    /// Cross-testament Strong's concordance across Greek OT (`grc-swete`) and Greek NT (`grc-rp2018`).
+    /// Returns exact OT and NT occurrence counts plus up to `limit` hits balanced across both testaments.
+    pub fn concordance_by_strongs(
+        &self,
+        strongs: &str,
+        limit: usize,
+    ) -> Result<ConcordanceReport, CorpusError> {
+        let key = strongs.trim();
+        let key = if !key.is_empty() && key.bytes().all(|b| b.is_ascii_digit()) {
+            format!("G{key}")
+        } else {
+            key.to_ascii_uppercase()
+        };
+        if key.is_empty() {
+            return Ok(ConcordanceReport {
+                strongs: String::new(),
+                ot_count: 0,
+                nt_count: 0,
+                hits: Vec::new(),
+            });
+        }
+
+        let per_testament = (limit / 2).max(1);
+        let mut ot_count = 0usize;
+        let mut nt_count = 0usize;
+        let mut hits = Vec::new();
+
+        for (witness_id, testament) in [("grc-swete", "OT"), ("grc-rp2018", "NT")] {
+            let Ok(a) = self.alias(witness_id) else {
+                continue;
+            };
+            let count: i64 = self
+                .conn
+                .query_row(
+                    &format!("SELECT COUNT(DISTINCT unit_id) FROM {a}.tokens WHERE strongs = ?1"),
+                    params![key],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+            let count_usize = usize::try_from(count).unwrap_or(0);
+            if testament == "OT" {
+                ot_count = count_usize;
+            } else {
+                nt_count = count_usize;
+            }
+            if count_usize == 0 {
+                continue;
+            }
+            let mut stmt = self.conn.prepare(&format!(
+                "SELECT t.work, t.chapter, t.verse, MIN(k.surface), t.text
+                 FROM {a}.tokens k
+                 JOIN {a}.texts t ON t.unit_id = k.unit_id
+                 WHERE k.strongs = ?1
+                 GROUP BY t.unit_id
+                 ORDER BY t.unit_id
+                 LIMIT ?2"
+            ))?;
+            let rows = stmt.query_map(
+                params![key, i64::try_from(per_testament).unwrap_or(40)],
+                |r| {
+                    Ok(ConcordanceHit {
+                        witness: witness_id.to_string(),
+                        testament: testament.to_string(),
+                        work: r.get(0)?,
+                        chapter: u32::try_from(r.get::<_, i64>(1)?).unwrap_or(0),
+                        verse: u32::try_from(r.get::<_, i64>(2)?).unwrap_or(0),
+                        surface: r.get(3)?,
+                        text: r.get(4)?,
+                    })
+                },
+            )?;
+            for row in rows {
+                hits.push(row?);
+            }
+        }
+
+        Ok(ConcordanceReport {
+            strongs: key,
+            ot_count,
+            nt_count,
+            hits,
+        })
+    }
+
+    /// Fetches one canonical verse across every installed witness for side-by-side comparison.
+    pub fn compare_verse(
+        &self,
+        work: &str,
+        chapter: u32,
+        verse: u32,
+    ) -> Result<Vec<WitnessComparison>, CorpusError> {
+        let mut out = Vec::new();
+        for w in self.witnesses()? {
+            let Ok(a) = self.alias(&w.id) else {
+                continue;
+            };
+            let text: Option<String> = self
+                .conn
+                .query_row(
+                    &format!(
+                        "SELECT text FROM {a}.texts WHERE work = ?1 AND chapter = ?2 AND verse = ?3 LIMIT 1"
+                    ),
+                    params![work, i64::from(chapter), i64::from(verse)],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(t) = text.filter(|s| !s.trim().is_empty()) {
+                out.push(WitnessComparison {
+                    witness_id: w.id.clone(),
+                    witness_name: w.name.clone(),
+                    language: w.language.clone(),
+                    text: t,
+                });
+            }
+        }
+        Ok(out)
     }
 
     /// License and attribution of the first lexicon shard, if any.

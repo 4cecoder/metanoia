@@ -1,6 +1,9 @@
 //! Study tab: interlinear words, Strong's lexicon entry and cross references for the selected verse.
 
-use egui::{Color32, RichText, TextEdit, Ui};
+use std::sync::{Mutex, OnceLock};
+
+use egui::{Color32, CornerRadius, RichText, Stroke, TextEdit, Ui};
+use metanoia_db::corpus::{ConcordanceReport, Corpus, WitnessComparison};
 use metanoia_state::{Action, Job, LlmKind, Passage, State, TtsStatus};
 use metanoia_tutor::{CallSpeaker, CallTurn, TutorContext, TutorWord};
 use metanoia_ui::tokens::{size, space};
@@ -9,6 +12,77 @@ use metanoia_ui::{current_palette, pill_button, section_header};
 use super::set_label;
 
 use crate::format::book_display_name;
+
+#[derive(Default)]
+struct StudyToolsState {
+    concordance: Option<ConcordanceReport>,
+    concordance_error: Option<String>,
+    compare_key: Option<(String, u16, u16)>,
+    comparisons: Vec<WitnessComparison>,
+    compare_error: Option<String>,
+}
+
+fn study_tools() -> &'static Mutex<StudyToolsState> {
+    static TOOLS: OnceLock<Mutex<StudyToolsState>> = OnceLock::new();
+    TOOLS.get_or_init(|| Mutex::new(StudyToolsState::default()))
+}
+
+fn open_desktop_corpus() -> Result<Corpus, String> {
+    let data_dir = crate::paths::default_data_dir();
+    let mut starts = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            starts.push(dir.to_path_buf());
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        starts.push(cwd);
+    }
+    let env_dir = std::env::var_os("METANOIA_CONTENT_DIR").map(std::path::PathBuf::from);
+    let start_refs: Vec<&std::path::Path> =
+        starts.iter().map(std::path::PathBuf::as_path).collect();
+    let content_dir = crate::paths::find_content_dir(env_dir.as_deref(), &data_dir, &start_refs)
+        .ok_or_else(|| "content directory not found".to_string())?;
+    Corpus::open(&content_dir).map_err(|e| e.to_string())
+}
+
+fn run_concordance(strongs: &str) {
+    let res = open_desktop_corpus().and_then(|c| {
+        c.concordance_by_strongs(strongs, 60)
+            .map_err(|e| e.to_string())
+    });
+    if let Ok(mut st) = study_tools().lock() {
+        match res {
+            Ok(rep) => {
+                st.concordance = Some(rep);
+                st.concordance_error = None;
+            }
+            Err(e) => {
+                st.concordance_error = Some(e);
+            }
+        }
+    }
+}
+
+fn run_compare_verse(book: &str, chapter: u16, verse: u16) {
+    let res = open_desktop_corpus().and_then(|c| {
+        c.compare_verse(book, u32::from(chapter), u32::from(verse))
+            .map_err(|e| e.to_string())
+    });
+    if let Ok(mut st) = study_tools().lock() {
+        st.compare_key = Some((book.to_string(), chapter, verse));
+        match res {
+            Ok(rows) => {
+                st.comparisons = rows;
+                st.compare_error = None;
+            }
+            Err(e) => {
+                st.comparisons.clear();
+                st.compare_error = Some(e);
+            }
+        }
+    }
+}
 
 pub fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
     section_header(ui, "Study");
@@ -25,16 +99,25 @@ pub fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                 ui.label("Select a verse in the Reader to study its Greek interlinear and Strong's lexicon.");
                 return;
             };
-            ui.label(
-                RichText::new(format!(
-                    "{} {}:{}",
-                    book_display_name(&state.passage.book),
-                    state.passage.chapter,
-                    verse
-                ))
-                .size(size::MD)
-                .strong(),
-            );
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "{} {}:{}",
+                        book_display_name(&state.passage.book),
+                        state.passage.chapter,
+                        verse
+                    ))
+                    .size(size::MD)
+                    .strong(),
+                );
+                ui.add_space(space::SM);
+                let cmp = pill_button(ui, "Compare All Witnesses", false);
+                set_label(&cmp, egui::Role::Button, "Compare All Witnesses");
+                if cmp.clicked() {
+                    run_compare_verse(&state.passage.book, state.passage.chapter, verse);
+                }
+            });
+            render_compare_panel(ui, &state.passage.book, state.passage.chapter, verse);
             ui.add_space(space::SM);
             match &state.study {
                 Job::Idle => {
@@ -123,7 +206,7 @@ fn live_greek_call_panel(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) 
 
     egui::Frame::group(ui.style())
         .inner_margin(egui::Margin::same(12))
-        .corner_radius(egui::CornerRadius::same(14))
+        .corner_radius(CornerRadius::same(14))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 super::avatar::draw_chibi_avatar(
@@ -392,6 +475,14 @@ fn study_columns(
                         }
                         if !word.strongs.is_empty()
                             && ui
+                                .button(format!("Find all LXX + NT occurrences ({})", word.strongs))
+                                .clicked()
+                        {
+                            run_concordance(&word.strongs);
+                            ui.close();
+                        }
+                        if !word.strongs.is_empty()
+                            && ui
                                 .button(format!("Copy Strong's ({})", word.strongs))
                                 .clicked()
                         {
@@ -419,11 +510,22 @@ fn study_columns(
                         } else {
                             "Save favorite"
                         };
-                        let favorite = ui.button(text);
-                        set_label(&favorite, egui::Role::Button, text);
-                        if favorite.clicked() {
-                            actions.push(Action::ToggleLexiconFavorite);
-                        }
+                        ui.horizontal_wrapped(|ui| {
+                            let favorite = ui.button(text);
+                            set_label(&favorite, egui::Role::Button, text);
+                            if favorite.clicked() {
+                                actions.push(Action::ToggleLexiconFavorite);
+                            }
+                            if !lex.strongs.is_empty() {
+                                let conc_label =
+                                    format!("Find LXX + NT Occurrences ({})", lex.strongs);
+                                let conc = pill_button(ui, &conc_label, false);
+                                set_label(&conc, egui::Role::Button, &conc_label);
+                                if conc.clicked() {
+                                    run_concordance(&lex.strongs);
+                                }
+                            }
+                        });
                         if !lex.usage.is_empty() {
                             ui.label(RichText::new(&lex.usage).size(size::SM));
                         }
@@ -454,6 +556,135 @@ fn study_columns(
                     }
                 }
             });
+            render_concordance_panel(ui, state, actions);
         }
+    }
+}
+
+fn render_compare_panel(ui: &mut Ui, book: &str, chapter: u16, verse: u16) {
+    let p = current_palette(ui.ctx());
+    let Ok(mut st) = study_tools().lock() else {
+        return;
+    };
+    let matches_current = st
+        .compare_key
+        .as_ref()
+        .is_some_and(|(b, c, v)| b == book && *c == chapter && *v == verse);
+    if !matches_current {
+        return;
+    }
+    let mut close = false;
+    ui.add_space(space::XS);
+    egui::Frame::new()
+        .fill(Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 8))
+        .stroke(Stroke::new(
+            1.0,
+            Color32::from_rgba_unmultiplied(0xD4, 0xAF, 0x37, 80),
+        ))
+        .corner_radius(CornerRadius::same(12))
+        .inner_margin(egui::Margin::same(12))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                section_header(ui, "Compare Witnesses");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("Close").clicked() {
+                        close = true;
+                    }
+                });
+            });
+            if let Some(err) = &st.compare_error {
+                ui.label(RichText::new(err).size(size::SM).color(p.danger));
+            }
+            for row in &st.comparisons {
+                ui.add_space(space::XS);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("{} ({})", row.witness_name, row.language))
+                            .size(size::XS)
+                            .strong()
+                            .color(p.gold),
+                    );
+                    if ui.small_button("Copy").clicked() {
+                        ui.ctx().copy_text(row.text.clone());
+                    }
+                });
+                ui.label(RichText::new(&row.text).size(size::SM).color(p.fg_primary));
+            }
+        });
+    if close {
+        st.compare_key = None;
+        st.comparisons.clear();
+    }
+}
+
+fn render_concordance_panel(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
+    let p = current_palette(ui.ctx());
+    let Ok(mut st) = study_tools().lock() else {
+        return;
+    };
+    let Some(report) = st.concordance.clone() else {
+        if let Some(err) = &st.concordance_error {
+            ui.add_space(space::SM);
+            ui.label(RichText::new(err).size(size::SM).color(p.danger));
+        }
+        return;
+    };
+    let mut close = false;
+    ui.add_space(space::MD);
+    egui::Frame::new()
+        .fill(Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 8))
+        .stroke(Stroke::new(
+            1.0,
+            Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 24),
+        ))
+        .corner_radius(CornerRadius::same(12))
+        .inner_margin(egui::Margin::same(12))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                section_header(
+                    ui,
+                    &format!(
+                        "Cross-Testament Concordance · {} ({} OT LXX · {} NT)",
+                        report.strongs, report.ot_count, report.nt_count
+                    ),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("Close").clicked() {
+                        close = true;
+                    }
+                });
+            });
+            ui.add_space(space::XS);
+            if report.hits.is_empty() {
+                ui.label(
+                    RichText::new("No occurrences found in installed Greek witnesses.")
+                        .size(size::SM)
+                        .color(p.fg_muted),
+                );
+            } else {
+                for hit in &report.hits {
+                    let ref_label = format!(
+                        "[{}] {} {}:{} ({})",
+                        hit.testament,
+                        book_display_name(&hit.work),
+                        hit.chapter,
+                        hit.verse,
+                        hit.surface
+                    );
+                    let row = ui.selectable_label(false, format!("{ref_label}\n{}", hit.text));
+                    if row.clicked() {
+                        let ch = u16::try_from(hit.chapter).unwrap_or(1);
+                        let vs = u16::try_from(hit.verse).unwrap_or(1);
+                        actions.push(Action::OpenVerse {
+                            passage: Passage::new(&state.passage.version, &hit.work, ch, Some(vs)),
+                            verse: vs,
+                        });
+                    }
+                    ui.add_space(space::XS);
+                }
+            }
+        });
+    if close {
+        st.concordance = None;
     }
 }
