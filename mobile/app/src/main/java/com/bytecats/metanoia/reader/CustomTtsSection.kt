@@ -109,30 +109,8 @@ internal fun CustomTtsControls(
     var pendingDeleteVoice by remember { mutableStateOf<String?>(null) }
     var contextMenuVoice by remember { mutableStateOf<com.bytecats.metanoia.core.CustomVoiceEntry?>(null) }
     var editingVoice by remember { mutableStateOf<com.bytecats.metanoia.core.CustomVoiceEntry?>(null) }
-    var avatarVoice by remember { mutableStateOf<String?>(null) }
+    var avatarStudioVoice by remember { mutableStateOf<String?>(null) }
     var avatarStatusMsg by remember { mutableStateOf<String?>(null) }
-
-    val avatarPhotoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent(),
-    ) { uri ->
-        val target = avatarVoice
-        if (uri != null && target != null) {
-            scope.launch {
-                val res = runCatching {
-                    withContext(Dispatchers.IO) {
-                        VoiceAvatarStudio.savePhotoBadge(context, uri, voicesDir, target)
-                    }
-                }
-                avatarStatusMsg = if (res.isSuccess) {
-                    "Updated chibi badge for ${friendlyVoiceName(target)}"
-                } else {
-                    "Avatar error: ${res.exceptionOrNull()?.message}"
-                }
-                avatarVoice = null
-                refreshTick++
-            }
-        }
-    }
 
     LaunchedEffect(Unit) {
         hw = runCatching {
@@ -164,7 +142,8 @@ internal fun CustomTtsControls(
     }
 
     if (!s.useNativeTts) {
-        // 1. Narrators front & center
+        // 1. Narrators front & center (single clean Voice Studio CTA, no redundant Quick dialog)
+        val voiceList = status?.voices.orEmpty()
         Row(
             Modifier.fillMaxWidth().padding(bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -178,14 +157,11 @@ internal fun CustomTtsControls(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedButton(onClick = { showAddDialog = true }) {
+            if (voiceList.isNotEmpty()) {
+                OutlinedButton(onClick = onOpenStudio) {
                     Icon(Icons.Outlined.Add, contentDescription = null)
                     Spacer(Modifier.width(4.dp))
-                    Text("Quick")
-                }
-                Button(onClick = onOpenStudio) {
-                    Text("Voice Studio")
+                    Text("Studio")
                 }
             }
         }
@@ -227,7 +203,6 @@ internal fun CustomTtsControls(
             }
         }
 
-        val voiceList = status?.voices.orEmpty()
         if (voiceList.isEmpty()) {
             Surface(
                 shape = RoundedCornerShape(14.dp),
@@ -294,11 +269,6 @@ internal fun CustomTtsControls(
                             ) {
                                 Icon(Icons.Outlined.PlayArrow, contentDescription = "Audition voice")
                             }
-                            if (v.clone) {
-                                IconButton(onClick = { pendingDeleteVoice = v.name }) {
-                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete voice")
-                                }
-                            }
                         }
                     }
                 }
@@ -343,13 +313,12 @@ internal fun CustomTtsControls(
                         },
                     )
                     ListItem(
-                        headlineContent = { Text(if (hasAvatar) "Change Chibi Avatar (Photo)" else "Add Chibi Avatar (Photo)") },
-                        supportingContent = { Text("Pick a portrait photo to craft a 256x256 gold-rimmed badge") },
+                        headlineContent = { Text(if (hasAvatar) "Change Chibi Avatar" else "Add Chibi Avatar") },
+                        supportingContent = { Text("Load previous photo or pick a new portrait + style reference") },
                         leadingContent = { Icon(Icons.Outlined.Face, contentDescription = null) },
                         modifier = Modifier.clickable {
                             contextMenuVoice = null
-                            avatarVoice = menuTarget.name
-                            avatarPhotoPicker.launch("image/*")
+                            avatarStudioVoice = menuTarget.name
                         },
                     )
                     ListItem(
@@ -415,6 +384,25 @@ internal fun CustomTtsControls(
                     Spacer(Modifier.height(18.dp))
                 }
             }
+        }
+
+        val avatarTarget = avatarStudioVoice
+        if (avatarTarget != null) {
+            ChibiAvatarStudioDialog(
+                voiceName = avatarTarget,
+                voicesDir = voicesDir,
+                modelsDir = modelsDir,
+                onOpenModels = {
+                    avatarStudioVoice = null
+                    onOpenStudio()
+                },
+                onDismiss = { avatarStudioVoice = null },
+                onSaved = { msg ->
+                    avatarStudioVoice = null
+                    avatarStatusMsg = msg
+                    refreshTick++
+                },
+            )
         }
 
         val editTarget = editingVoice
@@ -516,8 +504,6 @@ internal fun CustomTtsControls(
             Spacer(Modifier.height(10.dp))
             hw?.let { HardwareCard(it) }
         }
-    } else {
-        hw?.let { HardwareCard(it) }
     }
 
     if (showAddDialog) {
@@ -552,6 +538,227 @@ private fun hasChibiAvatar(context: android.content.Context, voicesDir: File, na
     if (VoiceAvatarStudio.avatarFile(voicesDir, name).isFile) return true
     val key = "voice_${name.lowercase().replace(Regex("[^a-z0-9_]"), "")}"
     return context.resources.getIdentifier(key, "drawable", context.packageName) != 0
+}
+
+@Composable
+private fun ChibiAvatarStudioDialog(
+    voiceName: String,
+    voicesDir: File,
+    modelsDir: File,
+    onOpenModels: () -> Unit,
+    onDismiss: () -> Unit,
+    onSaved: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val savedRefFile = remember(voiceName, voicesDir) {
+        VoiceAvatarStudio.referencePhotoFile(voicesDir, voiceName)
+    }
+    val existingAvatarFile = remember(voiceName, voicesDir) {
+        VoiceAvatarStudio.avatarFile(voicesDir, voiceName)
+    }
+    val neuralModelReady = remember(modelsDir) {
+        File(modelsDir, "sdxs-512-0.9-chibi-q4.gguf").let { it.isFile && it.length() > 10_000_000L }
+    }
+    var refTick by remember { mutableIntStateOf(0) }
+    var activeRefFile by remember(voiceName) {
+        mutableStateOf<File?>(
+            when {
+                savedRefFile.isFile -> savedRefFile
+                existingAvatarFile.isFile -> existingAvatarFile
+                else -> null
+            },
+        )
+    }
+    var celShade by remember { mutableStateOf(true) }
+    var busy by remember { mutableStateOf(false) }
+    var progress by remember { mutableStateOf(0f) }
+    var statusText by remember { mutableStateOf<String?>(null) }
+
+    val picker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri != null) {
+            busy = true
+            progress = 0.2f
+            statusText = "Loading reference photo..."
+            scope.launch {
+                val res = runCatching {
+                    withContext(Dispatchers.IO) {
+                        VoiceAvatarStudio.saveReferencePhoto(context, uri, voicesDir, voiceName)
+                    }
+                }
+                busy = false
+                progress = 0f
+                res.onSuccess { f ->
+                    activeRefFile = f
+                    refTick++
+                    statusText = "Reference photo loaded & saved for future edits."
+                }.onFailure { err ->
+                    statusText = "Could not load photo: ${err.message}"
+                }
+            }
+        }
+    }
+
+    val refBitmap = remember(activeRefFile?.absolutePath, activeRefFile?.lastModified(), refTick) {
+        activeRefFile?.takeIf { it.isFile }?.let { f ->
+            runCatching { BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() }.getOrNull()
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("Chibi Avatar Studio · ${friendlyVoiceName(voiceName)}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                if (neuralModelReady) "Neural Chibi Engine Ready" else "On-Device Cel-Shade Stylizer Active",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                if (neuralModelReady) {
+                                    "Uses reference photo + style spec"
+                                } else {
+                                    "Cartoon ink + cel shading runs offline (~100ms). Optional SDXS model in Models."
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (!neuralModelReady) {
+                            TextButton(onClick = onOpenModels) { Text("Models") }
+                        }
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
+                        if (refBitmap != null) {
+                            Image(
+                                bitmap = refBitmap,
+                                contentDescription = "Selected reference photo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(80.dp).clip(CircleShape),
+                            )
+                        } else {
+                            VoiceAvatar(voiceName, voicesDir = voicesDir, sizeDp = 80)
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            if (refBitmap != null) "Reference Photo" else "No Photo Loaded",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
+                        VoiceAvatar("lennox", voicesDir = voicesDir, sizeDp = 80)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Chibi Style Spec",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    listOf(true to "Cel-Shade Chibi", false to "Clean Photo").forEachIndexed { i, (flag, lbl) ->
+                        SegmentedButton(
+                            selected = celShade == flag,
+                            onClick = { celShade = flag },
+                            shape = SegmentedButtonDefaults.itemShape(i, 2),
+                        ) { Text(lbl) }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    if (savedRefFile.isFile || existingAvatarFile.isFile) {
+                        OutlinedButton(
+                            enabled = !busy,
+                            onClick = {
+                                activeRefFile = if (savedRefFile.isFile) savedRefFile else existingAvatarFile
+                                refTick++
+                                statusText = "Loaded previous photo as reference."
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Load Previous") }
+                    }
+                    OutlinedButton(
+                        enabled = !busy,
+                        onClick = { picker.launch("image/*") },
+                        modifier = Modifier.weight(1f),
+                    ) { Text(if (refBitmap != null) "Pick New Photo" else "Pick Photo") }
+                }
+                if (busy) {
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { progress.coerceIn(0.05f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                statusText?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !busy && activeRefFile?.isFile == true,
+                onClick = {
+                    val ref = activeRefFile ?: return@Button
+                    busy = true
+                    progress = 0.1f
+                    statusText = "Starting stylizer pipeline..."
+                    scope.launch {
+                        val res = runCatching {
+                            withContext(Dispatchers.IO) {
+                                VoiceAvatarStudio.savePhotoBadgeFromFile(
+                                    refFile = ref,
+                                    voicesDir = voicesDir,
+                                    voiceName = voiceName,
+                                    celShadeChibi = celShade,
+                                    onProgress = { frac, msg ->
+                                        scope.launch(Dispatchers.Main) {
+                                            progress = frac
+                                            statusText = msg
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                        busy = false
+                        res.onSuccess {
+                            onSaved(
+                                if (celShade) {
+                                    "Stylized 256x256 cel-shade chibi badge for ${friendlyVoiceName(voiceName)}"
+                                } else {
+                                    "Crafted 256x256 portrait badge for ${friendlyVoiceName(voiceName)}"
+                                },
+                            )
+                        }.onFailure { err ->
+                            statusText = "Error: ${err.message}"
+                        }
+                    }
+                },
+            ) { Text(if (busy) "Crafting..." else if (celShade) "Stylize Chibi" else "Craft Badge") }
+        },
+        dismissButton = {
+            TextButton(enabled = !busy, onClick = onDismiss) { Text("Cancel") }
+        },
+    )
 }
 
 @Composable

@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.rememberUpdatedState
@@ -222,6 +223,8 @@ private fun VoiceCloneStudioWizard(
     var recording by remember { mutableStateOf(false) }
     var elapsedSecs by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
+    var showCustomUrl by rememberSaveable { mutableStateOf(false) }
+    var pendingDeleteModel by remember { mutableStateOf<String?>(null) }
 
     var rangeStart by remember(analysis, preClipStart) {
         val dur = analysis?.durationSecs ?: 15f
@@ -379,26 +382,23 @@ private fun VoiceCloneStudioWizard(
         }
     }
 
-    // Visual 3-step indicator
-    Row(
-        Modifier.fillMaxWidth().padding(bottom = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        listOf("1. Source", "2. Trim", "3. Save").forEachIndexed { i, label ->
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = if (i == step) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(
-                    label,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = if (i == step) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (i == step) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 10.dp),
-                )
-            }
-        }
+    // Compact 3-step progress caption (avoids stacking 3 heavy segmented bars)
+    val stepTitle = when (step) {
+        0 -> "Step 1 of 3 · Choose Source"
+        1 -> "Step 2 of 3 · Trim Clip"
+        else -> "Step 3 of 3 · Verify & Save"
+    }
+    Column(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            stepTitle,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        LinearProgressIndicator(
+            progress = { (step + 1) / 3f },
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 
     when (step) {
@@ -423,7 +423,7 @@ private fun VoiceCloneStudioWizard(
                     when (sourceMode) {
                         0 -> {
                             Text(
-                                "Powered by pure-Rust mediagrab (lifted-and-shifted yt-dlp). Paste a YouTube link or direct audio URL to extract clean 24 kHz mono audio.",
+                                "Paste a YouTube link or direct audio URL to extract a clean 24 kHz voice clip.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -436,29 +436,6 @@ private fun VoiceCloneStudioWizard(
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
                             )
-                            Text(
-                                "Choose 10-second sample window before fetching (fast, low storage):",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                listOf(
-                                    -1f to "Auto 10s",
-                                    0f to "0:00",
-                                    15f to "0:15",
-                                    30f to "0:30",
-                                    45f to "0:45",
-                                ).forEach { (startSec, lbl) ->
-                                    FilterChip(
-                                        selected = preClipStart == startSec,
-                                        onClick = { preClipStart = startSec },
-                                        label = { Text(lbl, style = MaterialTheme.typography.labelSmall) },
-                                    )
-                                }
-                            }
                             val busy = activeGrabJob?.isActive == true
                             if (busy) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1119,6 +1096,8 @@ private fun GgufModelsPage(
     var customName by rememberSaveable { mutableStateOf("") }
     var customSha by rememberSaveable { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    var showCustomUrl by rememberSaveable { mutableStateOf(false) }
+    var pendingDeleteModel by remember { mutableStateOf<String?>(null) }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         presets.forEach { p ->
@@ -1144,14 +1123,9 @@ private fun GgufModelsPage(
                         if (p.installed) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Icon(Icons.Outlined.CheckCircle, contentDescription = "Installed", tint = MaterialTheme.colorScheme.primary)
-                                TextButton(onClick = {
-                                    scope.launch {
-                                        withContext(Dispatchers.IO) {
-                                            File(modelsDir, p.fileName).delete()
-                                            File(modelsDir, "${p.fileName}.part").delete()
-                                        }
-                                    }
-                                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                                TextButton(onClick = { pendingDeleteModel = p.fileName }) {
+                                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                                }
                             }
                         } else if (running != null) {
                             TextButton(onClick = onJumpToQueue) { Text("Queue") }
@@ -1178,63 +1152,99 @@ private fun GgufModelsPage(
             }
         }
 
+        val delModel = pendingDeleteModel
+        if (delModel != null) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { pendingDeleteModel = null },
+                title = { Text("Delete model?") },
+                text = { Text("Remove $delModel from this device to reclaim storage? You can re-download it anytime.") },
+                confirmButton = {
+                    Button(onClick = {
+                        pendingDeleteModel = null
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                File(modelsDir, delModel).delete()
+                                File(modelsDir, "$delModel.part").delete()
+                            }
+                        }
+                    }) { Text("Delete") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingDeleteModel = null }) { Text("Cancel") }
+                },
+            )
+        }
+
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = MaterialTheme.colorScheme.surfaceContainer,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Custom GGUF URL (Resumable)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                Text(
-                    "Paste any HuggingFace resolve URL or direct .gguf link. Interrupted downloads resume automatically via HTTP Range chunks.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedTextField(
-                    value = customUrl,
-                    onValueChange = { customUrl = it },
-                    label = { Text("GGUF URL") },
-                    placeholder = { Text("https://huggingface.co/.../model.gguf") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = customName,
-                    onValueChange = { customName = it },
-                    label = { Text("Filename (optional, inferred from URL)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = customSha,
-                    onValueChange = { customSha = it },
-                    label = { Text("Expected SHA-256 (optional)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-                Button(
-                    enabled = customUrl.isNotBlank(),
-                    onClick = {
-                        error = null
-                        scope.launch {
-                            runCatching {
-                                withContext(Dispatchers.IO) {
-                                    NativeCore.startGgufDownload(customUrl.trim(), modelsDir.absolutePath, customName.trim(), customSha.trim())
-                                }
-                            }.onSuccess {
-                                customUrl = ""
-                                customName = ""
-                                customSha = ""
-                                onJumpToQueue()
-                            }.onFailure { error = it.message ?: "Download failed to start" }
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
+                Row(
+                    Modifier.fillMaxWidth().clickable { showCustomUrl = !showCustomUrl },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Icon(Icons.Outlined.CloudDownload, null)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Start Resumable Download")
+                    Text("Custom GGUF URL", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (showCustomUrl) "Hide" else "Advanced",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                if (showCustomUrl) {
+                    Text(
+                        "Paste any HuggingFace resolve URL or direct .gguf link. Interrupted downloads resume automatically.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = customUrl,
+                        onValueChange = { customUrl = it },
+                        label = { Text("GGUF URL") },
+                        placeholder = { Text("https://huggingface.co/.../model.gguf") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = customName,
+                        onValueChange = { customName = it },
+                        label = { Text("Filename (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = customSha,
+                        onValueChange = { customSha = it },
+                        label = { Text("Expected SHA-256 (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                    Button(
+                        enabled = customUrl.isNotBlank(),
+                        onClick = {
+                            error = null
+                            scope.launch {
+                                runCatching {
+                                    withContext(Dispatchers.IO) {
+                                        NativeCore.startGgufDownload(customUrl.trim(), modelsDir.absolutePath, customName.trim(), customSha.trim())
+                                    }
+                                }.onSuccess {
+                                    customUrl = ""
+                                    customName = ""
+                                    customSha = ""
+                                    onJumpToQueue()
+                                }.onFailure { error = it.message ?: "Download failed to start" }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Outlined.CloudDownload, null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Start Resumable Download")
+                    }
                 }
             }
         }

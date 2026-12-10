@@ -369,8 +369,7 @@ fun SettingsScreen(core: CoreViewModel, state: CoreState, titles: Map<String, St
                         val themeLabel = when (s.themeMode) { "dark" -> "Night"; "light" -> "Day"; else -> "Auto" }
                         HubRow(Icons.Outlined.Palette, "Appearance", "$themeLabel · Greek ${s.ancientFontSize} · English ${s.englishFontSize}") { page = "appearance" }
                         val narrationMode = if (s.useNativeTts) "System" else "Qwen3 (${s.selectedVoice})"
-                        HubRow(Icons.Outlined.RecordVoiceOver, "Narration", "$narrationMode · ${"%.2f".format(s.speechSpeed)}×") { page = "narration" }
-                        HubRow(Icons.Outlined.CloudDownload, "Voice Studio & Downloads", "GGUF models · yt-dlp audio · trim & clone") { page = "downloads" }
+                        HubRow(Icons.Outlined.RecordVoiceOver, "Narration & Voices", "$narrationMode · ${"%.2f".format(s.speechSpeed)}× · Voice Studio & Models") { page = "narration" }
                         HubRow(Icons.AutoMirrored.Outlined.MenuBook, "Text", "${witnessLabel(state.passage.version)}" + if (s.parallel) " · parallel" else "") { page = "text" }
                         HubRow(Icons.Outlined.Info, "About", "Metanoia ${com.bytecats.metanoia.BuildConfig.VERSION_NAME.substringBefore("-g")}", last = true) { page = "about" }
                     }
@@ -379,8 +378,13 @@ fun SettingsScreen(core: CoreViewModel, state: CoreState, titles: Map<String, St
             else -> Column(Modifier.fillMaxSize()) {
                 Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { page = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+                    val pageTitle = when (current) {
+                        "narration" -> "Narration & Voices"
+                        "downloads" -> "Voice Studio & Models"
+                        else -> current.replaceFirstChar { it.uppercase() }
+                    }
                     Text(
-                        current.replaceFirstChar { it.uppercase() },
+                        pageTitle,
                         fontFamily = ScriptureFamily, fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
                     )
                 }

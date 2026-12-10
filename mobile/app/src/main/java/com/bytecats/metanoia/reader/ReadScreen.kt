@@ -7,6 +7,7 @@ import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -500,86 +501,167 @@ private fun NowPlaying(core: CoreViewModel, state: CoreState, titles: Map<String
         }
     }
 
+    val isActivelySpeaking = when {
+        tts.status == TtsStatus.PAUSED || tts.status == TtsStatus.IDLE -> false
+        !customMode -> tts.status == TtsStatus.PLAYING
+        else -> prog.stage == "Streaming voice" ||
+            prog.stage == "Playing (cached)" ||
+            prog.stage == "Finishing audio"
+    }
+    val activeVoiceName = (prog.voice.ifBlank { state.settings.selectedVoice }).ifBlank { "scourby" }
+
     Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.BottomCenter) {
         AnimatedVisibility(tts.status != TtsStatus.IDLE, enter = fadeIn(), exit = fadeOut()) {
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shadowElevation = 8.dp,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(Modifier.fillMaxWidth()) {
-                    Row(
-                        Modifier.padding(start = 18.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            val stageLabel = when {
-                                tts.status == TtsStatus.PAUSED -> "Paused"
-                                customMode && prog.stage.isNotBlank() && prog.stage != "Idle" -> {
-                                    val voiceTag = prog.voice.ifBlank { state.settings.selectedVoice }
-                                    val countTag = if (prog.verseTotal > 1) " · ${prog.verseIndex}/${prog.verseTotal}" else ""
-                                    "${prog.stage} · $voiceTag$countTag"
+            Box(Modifier.fillMaxWidth()) {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shadowElevation = 8.dp,
+                    modifier = Modifier.fillMaxWidth().padding(top = 24.dp),
+                ) {
+                    Column(Modifier.fillMaxWidth()) {
+                        Row(
+                            Modifier.padding(
+                                start = if (customMode) 88.dp else 18.dp,
+                                end = 6.dp,
+                                top = 8.dp,
+                                bottom = 6.dp,
+                            ),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                val stageLabel = when {
+                                    tts.status == TtsStatus.PAUSED -> "Paused"
+                                    customMode && prog.stage.isNotBlank() && prog.stage != "Idle" -> {
+                                        val voiceTag = prog.voice.ifBlank { state.settings.selectedVoice }
+                                        val countTag = if (prog.verseTotal > 1) " · ${prog.verseIndex}/${prog.verseTotal}" else ""
+                                        "${prog.stage} · $voiceTag$countTag"
+                                    }
+                                    tts.status == TtsStatus.SYNTHESIZING -> "Starting…"
+                                    else -> "Reading"
                                 }
-                                tts.status == TtsStatus.SYNTHESIZING -> "Starting…"
-                                else -> "Reading"
-                            }
-                            Text(
-                                stageLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                ref(titles, state.passage.book, state.passage.chapter, tts.currentVerse),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            if (customMode && prog.detail.isNotBlank()) {
                                 Text(
-                                    prog.detail,
+                                    stageLabel,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = MaterialTheme.colorScheme.primary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                Text(
+                                    ref(titles, state.passage.book, state.passage.chapter, tts.currentVerse),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                if (customMode && prog.detail.isNotBlank()) {
+                                    Text(
+                                        prog.detail,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
-                        }
-                        IconButton(onClick = {
-                            core.dispatch(if (tts.status == TtsStatus.PAUSED) CoreAction.ttsPlay() else CoreAction.ttsPause())
-                        }) {
-                            Icon(
-                                if (tts.status == TtsStatus.PAUSED) Icons.Filled.PlayArrow else Icons.Filled.Pause,
-                                contentDescription = if (tts.status == TtsStatus.PAUSED) "Resume" else "Pause",
-                            )
-                        }
-                        IconButton(onClick = { core.dispatch(CoreAction.ttsStop()) }) {
-                            Icon(Icons.Filled.Stop, contentDescription = "Stop narration")
-                        }
-                    }
-                    if (customMode && tts.status != TtsStatus.PAUSED) {
-                        when {
-                            prog.stage == "Buffering audio" -> {
-                                androidx.compose.material3.LinearProgressIndicator(
-                                    progress = { (prog.audioSecs / 2.0f).coerceIn(0.05f, 1f) },
-                                    modifier = Modifier.fillMaxWidth().height(3.dp),
+                            IconButton(onClick = {
+                                core.dispatch(if (tts.status == TtsStatus.PAUSED) CoreAction.ttsPlay() else CoreAction.ttsPause())
+                            }) {
+                                Icon(
+                                    if (tts.status == TtsStatus.PAUSED) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                                    contentDescription = if (tts.status == TtsStatus.PAUSED) "Resume" else "Pause",
                                 )
                             }
-                            prog.stage == "Loading Qwen3 models" || prog.stage == "Generating voice" || prog.stage == "Starting" || prog.stage == "Finishing audio" -> {
-                                androidx.compose.material3.LinearProgressIndicator(
-                                    modifier = Modifier.fillMaxWidth().height(3.dp),
-                                )
+                            IconButton(onClick = { core.dispatch(CoreAction.ttsStop()) }) {
+                                Icon(Icons.Filled.Stop, contentDescription = "Stop narration")
                             }
-                            prog.verseTotal > 1 -> {
-                                androidx.compose.material3.LinearProgressIndicator(
-                                    progress = { (prog.verseIndex.toFloat() / prog.verseTotal.toFloat()).coerceIn(0f, 1f) },
-                                    modifier = Modifier.fillMaxWidth().height(3.dp),
-                                )
+                        }
+                        if (customMode && tts.status != TtsStatus.PAUSED) {
+                            when {
+                                prog.stage == "Buffering audio" -> {
+                                    androidx.compose.material3.LinearProgressIndicator(
+                                        progress = { (prog.audioSecs / 2.0f).coerceIn(0.05f, 1f) },
+                                        modifier = Modifier.fillMaxWidth().height(3.dp),
+                                    )
+                                }
+                                prog.stage == "Loading Qwen3 models" || prog.stage == "Generating voice" || prog.stage == "Starting" || prog.stage == "Finishing audio" -> {
+                                    androidx.compose.material3.LinearProgressIndicator(
+                                        modifier = Modifier.fillMaxWidth().height(3.dp),
+                                    )
+                                }
+                                prog.verseTotal > 1 -> {
+                                    androidx.compose.material3.LinearProgressIndicator(
+                                        progress = { (prog.verseIndex.toFloat() / prog.verseTotal.toFloat()).coerceIn(0f, 1f) },
+                                        modifier = Modifier.fillMaxWidth().height(3.dp),
+                                    )
+                                }
                             }
                         }
                     }
                 }
+
+                // Floating Chibi Narrator Pet popping up over the narration bar with a Discord-style
+                // pulsing speaking glow when actively talking and calm/dimmed while loading.
+                if (customMode) {
+                    FloatingChibiNarratorPet(
+                        voiceName = activeVoiceName,
+                        speaking = isActivelySpeaking,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(start = 12.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FloatingChibiNarratorPet(
+    voiceName: String,
+    speaking: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val infinite = androidx.compose.animation.core.rememberInfiniteTransition(label = "chibi_glow")
+    val pulse by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(durationMillis = 850),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
+        ),
+        label = "chibi_pulse",
+    )
+    val discordGreen = Color(0xFF23A55A)
+    val glowAlpha = if (speaking) 0.28f + 0.42f * pulse else 0f
+    val ringColor = if (speaking) discordGreen else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    val bobDp = if (speaking) (-3f * pulse).dp else 0.dp
+
+    Box(
+        modifier = modifier
+            .size(72.dp)
+            .padding(top = (3.dp + bobDp).coerceAtLeast(0.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (speaking) {
+            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                val baseRadius = size.minDimension * 0.43f
+                drawCircle(
+                    color = discordGreen.copy(alpha = glowAlpha),
+                    radius = baseRadius + (6.dp.toPx() * (0.4f + 0.6f * pulse)),
+                )
+            }
+        }
+        Surface(
+            shape = androidx.compose.foundation.shape.CircleShape,
+            color = Color(0xFF181A24),
+            shadowElevation = if (speaking) 10.dp else 4.dp,
+            border = androidx.compose.foundation.BorderStroke(
+                width = if (speaking) 3.dp else 1.5.dp,
+                color = ringColor,
+            ),
+            modifier = Modifier.size(62.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                VoiceAvatar(name = voiceName, sizeDp = 58)
             }
         }
     }
