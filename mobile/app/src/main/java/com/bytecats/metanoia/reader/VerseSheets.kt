@@ -211,7 +211,17 @@ fun StudySheet(core: CoreViewModel, state: CoreState, titles: Map<String, String
             when (val job = state.study) {
                 is Job.Ready -> {
                     val data = job.value
-                    Text("Study · ${ref(titles, p.book, p.chapter, data.verse)}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    val verseRef = ref(titles, p.book, p.chapter, data.verse)
+                    val verseText = (state.chapter as? Job.Ready)?.value
+                        ?.firstOrNull { it.number == data.verse }?.text.orEmpty()
+                    Text("Study · $verseRef", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    GreekVoiceCallCard(
+                        core = core,
+                        state = state,
+                        verseRef = verseRef,
+                        verseText = verseText,
+                        data = data,
+                    )
                     if (data.words.isEmpty()) {
                         Text("No word-by-word data for this verse yet.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 12.dp))
                     }
@@ -269,6 +279,205 @@ fun StudySheet(core: CoreViewModel, state: CoreState, titles: Map<String, String
                 }
                 is Job.Failed -> Text("Study data unavailable: ${job.message}", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 else -> Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            }
+        }
+    }
+}
+
+/**
+ * Seamless "on a live call" offline Koine Greek & Scripture voice tutor card with glowing chibi
+ * avatar, instant barge-in interrupt, and 1-tap Greek study prompts backed by `metanoia-tutor`.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GreekVoiceCallCard(
+    core: CoreViewModel,
+    state: CoreState,
+    verseRef: String,
+    verseText: String,
+    data: com.bytecats.metanoia.core.StudyData,
+) {
+    var inCall by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf("") }
+    var turns by remember { mutableStateOf<List<Pair<Boolean, String>>>(emptyList()) }
+
+    val voiceName = state.settings.selectedVoice.ifBlank { "scourby" }
+    val speaking = state.tts.status == com.bytecats.metanoia.core.TtsStatus.PLAYING
+    val thinking = state.tts.status == com.bytecats.metanoia.core.TtsStatus.SYNTHESIZING
+
+    fun buildContextJson(): String {
+        val root = org.json.JSONObject()
+        root.put("reference", verseRef)
+        root.put("verse_text", verseText)
+        val arr = org.json.JSONArray()
+        data.words.forEachIndexed { idx, w ->
+            val obj = org.json.JSONObject()
+            obj.put("original", w.originalText)
+            val lex = data.lexicon
+            val matchedLex = lex != null && (data.selectedWord == idx || lex.strongs == w.strongs)
+            obj.put("transliteration", if (matchedLex) lex!!.transliteration else "")
+            obj.put("lemma", w.lemma)
+            obj.put("strongs", w.strongs)
+            obj.put("morph", w.morph)
+            obj.put("gloss", w.translation)
+            obj.put("definition", if (matchedLex) lex!!.definition else "")
+            arr.put(obj)
+        }
+        root.put("words", arr)
+        return root.toString()
+    }
+
+    fun askTutor(question: String, showUserTurn: Boolean = true) {
+        // Instant barge-in: cut off current narration immediately before answering.
+        core.dispatch(CoreAction.ttsStop())
+        val reply = runCatching {
+            com.bytecats.metanoia.core.NativeCore.greekTutorReply(buildContextJson(), question)
+        }.getOrElse { "Unable to reach offline Greek tutor: ${it.message}" }
+        val next = buildList {
+            addAll(turns)
+            if (showUserTurn) add(true to question)
+            add(false to reply)
+        }.takeLast(6)
+        turns = next
+        core.dispatch(CoreAction.ttsSpeakText(reply))
+    }
+
+    if (!inCall) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    VoiceAvatar(name = voiceName, sizeDp = 40)
+                    Column(Modifier.padding(start = 10.dp)) {
+                        Text("Greek Voice Call", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Offline Greek tutor · instant barge-in",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                androidx.compose.material3.Button(onClick = {
+                    inCall = true
+                    askTutor("overview", showUserTurn = false)
+                }) { Text("Call") }
+            }
+        }
+        return
+    }
+
+    val discordGreen = androidx.compose.ui.graphics.Color(0xFF23A55A)
+    val ringColor = when {
+        speaking -> discordGreen
+        thinking -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.outlineVariant
+    }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = androidx.compose.foundation.BorderStroke(1.5.dp, ringColor.copy(alpha = if (speaking) 0.9f else 0.35f)),
+        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Surface(
+                        shape = CircleShape,
+                        border = androidx.compose.foundation.BorderStroke(if (speaking) 3.dp else 1.5.dp, ringColor),
+                    ) {
+                        VoiceAvatar(name = voiceName, sizeDp = 48)
+                    }
+                    Column(Modifier.padding(start = 10.dp)) {
+                        Text(
+                            "On Call · $verseRef",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            when {
+                                speaking -> "Speaking · tap Interrupt to barge in"
+                                thinking -> "Preparing Greek voice reply…"
+                                else -> "Listening · tap a prompt or ask below"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (speaking) discordGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (speaking || thinking) {
+                        androidx.compose.material3.FilledTonalButton(
+                            onClick = { core.dispatch(CoreAction.ttsStop()) },
+                        ) { Text("Interrupt") }
+                    }
+                    TextButton(onClick = {
+                        inCall = false
+                        core.dispatch(CoreAction.ttsStop())
+                    }) { Text("End") }
+                }
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                listOf(
+                    "Pronounce" to "Pronounce the Greek words in this verse",
+                    "Grammar" to "Break down the Greek grammar and verbs",
+                    "Key Word" to "Explain the key Greek word meaning",
+                    "Quiz Me" to "Quiz me on a Greek word in this verse",
+                ).forEach { (label, prompt) ->
+                    androidx.compose.material3.AssistChip(
+                        onClick = { askTutor(prompt) },
+                        label = { Text(label) },
+                    )
+                }
+            }
+
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    placeholder = { Text("Ask about any Greek word or tense…") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                androidx.compose.material3.Button(
+                    enabled = draft.isNotBlank(),
+                    onClick = {
+                        val q = draft.trim()
+                        draft = ""
+                        askTutor(q)
+                    },
+                ) { Text("Ask") }
+            }
+
+            if (turns.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    turns.takeLast(4).forEach { (isUser, line) ->
+                        Text(
+                            text = (if (isUser) "You: " else "Tutor: ") + line,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isUser) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
             }
         }
     }

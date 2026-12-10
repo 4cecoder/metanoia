@@ -18,6 +18,7 @@ metanoia-media = { workspace = true, features = ["net"] }
 metanoia-qwen = { workspace = true }
 metanoia-tts = { workspace = true }
 metanoia-tts-worker = { workspace = true }
+metanoia-tutor = { workspace = true }
 metanoia-update = { workspace = true }
 metanoia-state = { workspace = true }
 serde = { workspace = true }

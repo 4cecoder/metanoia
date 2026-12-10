@@ -653,3 +653,20 @@ pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeCancelDo
         })
     })
 }
+
+/// Offline verse-grounded Koine Greek tutor reply (shared pure-Rust `metanoia-tutor` engine).
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeGreekTutorReply(
+    mut env: JNIEnv,
+    _class: JClass,
+    context_json: JString,
+    question: JString,
+) -> jstring {
+    guarded(&mut env, std::ptr::null_mut(), |env| {
+        let ctx_raw = read_string(env, &context_json)?;
+        let q = read_string(env, &question)?;
+        let ctx: metanoia_tutor::TutorContext = serde_json::from_str(&ctx_raw).unwrap_or_default();
+        let reply = metanoia_tutor::offline_greek_reply(&ctx, &q);
+        new_jstring(env, &reply)
+    })
+}

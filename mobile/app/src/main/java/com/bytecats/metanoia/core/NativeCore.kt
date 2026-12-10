@@ -117,6 +117,12 @@ object NativeCore {
         nativeDeleteVoice(voicesDir, name)
     }
 
+    /** Offline verse-grounded Koine Greek tutor reply from `metanoia-tutor`. */
+    fun greekTutorReply(contextJson: String, question: String): String {
+        check(loaded)
+        return nativeGreekTutorReply(contextJson, question)
+    }
+
     /** Catalog of known GGUF models and their on-disk status in [modelsDir]. */
     fun downloadCatalogJson(modelsDir: String): String {
         check(loaded)
@@ -251,6 +257,9 @@ object NativeCore {
 
     @JvmStatic
     private external fun nativeDeleteVoice(voicesDir: String, name: String)
+
+    @JvmStatic
+    private external fun nativeGreekTutorReply(contextJson: String, question: String): String
 
     @JvmStatic
     private external fun nativeDownloadUpdate(dir: String): String
