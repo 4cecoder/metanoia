@@ -294,7 +294,245 @@ impl Q8Matrix {
             qs,
         })
     }
+}
 
+/// Pre-packed 4-bit weight matrix `[out, in]` for memory-bandwidth-bound CPU decode (`Q4_K_M`,
+/// `Q4_0`, `Q5_K`): each 32-element block stores 1 `f32` scale + 16 packed bytes where
+/// `qs[k]` holds `(q[k] + 8) | ((q[k + 16] + 8) << 4)`. That layout unpacks into two contiguous
+/// 16-byte NEON vectors (`0..16` and `16..32`) with a single `vld1q_u8` + `vandq` + `vshrq` +
+/// `vsubq_s8` and feeds straight into `vdotq_s32` (`sdot`) at half the memory bandwidth of Q8_0.
+struct Q4Matrix {
+    out: usize,
+    inn: usize,
+    nb: usize,
+    scales: Vec<f32>,
+    qs: Vec<[u8; QK8_0 / 2]>,
+}
+
+impl Q4Matrix {
+    fn from_dequantized_qtensor(w: &QTensor) -> Result<Self> {
+        let (out, inn) = w.shape().dims2()?;
+        if inn % QK8_0 != 0 {
+            return Err(Error::Config(format!(
+                "q4 repack width {inn} is not a multiple of {QK8_0}"
+            )));
+        }
+        let nb = inn / QK8_0;
+        let f32_tensor = w.dequantize(&Device::Cpu)?;
+        let flat = host_f32(&f32_tensor)?;
+        let total_blocks = out * nb;
+        let mut scales = vec![0.0f32; total_blocks];
+        let mut qs = vec![[0u8; QK8_0 / 2]; total_blocks];
+        scales
+            .par_chunks_mut(nb)
+            .zip(qs.par_chunks_mut(nb))
+            .zip(flat.par_chunks_exact(inn))
+            .for_each(|((s_row, q_row), x_row)| {
+                for b in 0..nb {
+                    let blk = &x_row[b * QK8_0..(b + 1) * QK8_0];
+                    let mut amax = 0.0f32;
+                    for &v in blk {
+                        let a = v.abs();
+                        if a > amax {
+                            amax = a;
+                        }
+                    }
+                    // Symmetric 4-bit range [-7, 7] (stored biased by +8 in [1, 15]).
+                    let d = amax / 7.0;
+                    let inv = if d > 0.0 { 1.0 / d } else { 0.0 };
+                    s_row[b] = d;
+                    let dst = &mut q_row[b];
+                    for k in 0..(QK8_0 / 2) {
+                        let lo = (blk[k] * inv).round().clamp(-7.0, 7.0) as i8;
+                        let hi = (blk[k + QK8_0 / 2] * inv).round().clamp(-7.0, 7.0) as i8;
+                        dst[k] = ((lo + 8) as u8) | (((hi + 8) as u8) << 4);
+                    }
+                }
+            });
+        Ok(Self {
+            out,
+            inn,
+            nb,
+            scales,
+            qs,
+        })
+    }
+
+    #[cfg(target_os = "macos")]
+    fn matmul_f32_amx(&self, x_cpu: &Tensor) -> Result<Tensor> {
+        let out = self.out;
+        let inn = self.inn;
+        let nb = self.nb;
+        let mut wf = vec![0f32; out * inn];
+        wf.par_chunks_exact_mut(inn)
+            .enumerate()
+            .for_each(|(r, dst_row)| {
+                let s_row = &self.scales[r * nb..(r + 1) * nb];
+                let q_row = &self.qs[r * nb..(r + 1) * nb];
+                for b in 0..nb {
+                    let d = s_row[b];
+                    let q = &q_row[b];
+                    let dst = &mut dst_row[b * QK8_0..(b + 1) * QK8_0];
+                    for k in 0..(QK8_0 / 2) {
+                        let packed = q[k];
+                        let lo = (packed & 0x0F) as i8 - 8;
+                        let hi = (packed >> 4) as i8 - 8;
+                        dst[k] = f32::from(lo) * d;
+                        dst[k + QK8_0 / 2] = f32::from(hi) * d;
+                    }
+                }
+            });
+        let w_t = Tensor::from_vec(wf, (out, inn), &Device::Cpu)?.t()?;
+        Ok(x_cpu.matmul(&w_t)?)
+    }
+
+    fn dot_row_scalar(s_row: &[f32], q_row: &[[u8; QK8_0 / 2]], x: &[Q8Block]) -> f32 {
+        let mut sum = 0.0f32;
+        for ((&ws, wq), xb) in s_row.iter().zip(q_row).zip(x) {
+            let mut isum = 0i32;
+            for k in 0..(QK8_0 / 2) {
+                let packed = wq[k];
+                let lo = i32::from((packed & 0x0F) as i8 - 8);
+                let hi = i32::from((packed >> 4) as i8 - 8);
+                isum += lo * i32::from(xb.qs[k]) + hi * i32::from(xb.qs[k + QK8_0 / 2]);
+            }
+            sum = (isum as f32).mul_add(ws * xb.d, sum);
+        }
+        sum
+    }
+
+    #[inline]
+    fn dot_row(s_row: &[f32], q_row: &[[u8; QK8_0 / 2]], x: &[Q8Block]) -> f32 {
+        #[cfg(target_arch = "aarch64")]
+        if neon_dotprod::available() {
+            return neon_dotprod::vec_dot_q4(s_row, q_row, x);
+        }
+        Self::dot_row_scalar(s_row, q_row, x)
+    }
+
+    fn matmul_quantized_row_into(&self, x0: &[Q8Block], y: &mut [f32]) {
+        let out = self.out;
+        let nb = self.nb;
+        #[cfg(target_arch = "aarch64")]
+        let use_vec4 = neon_dotprod::available();
+        #[cfg(not(target_arch = "aarch64"))]
+        let use_vec4 = false;
+
+        let work = out * nb;
+        if work < 4096 {
+            if use_vec4 {
+                #[cfg(target_arch = "aarch64")]
+                {
+                    let mut r = 0;
+                    while r + 4 <= out {
+                        let vals = neon_dotprod::vec_dot4_q4(
+                            [
+                                &self.scales[r * nb..(r + 1) * nb],
+                                &self.scales[(r + 1) * nb..(r + 2) * nb],
+                                &self.scales[(r + 2) * nb..(r + 3) * nb],
+                                &self.scales[(r + 3) * nb..(r + 4) * nb],
+                            ],
+                            [
+                                &self.qs[r * nb..(r + 1) * nb],
+                                &self.qs[(r + 1) * nb..(r + 2) * nb],
+                                &self.qs[(r + 2) * nb..(r + 3) * nb],
+                                &self.qs[(r + 3) * nb..(r + 4) * nb],
+                            ],
+                            x0,
+                        );
+                        y[r..r + 4].copy_from_slice(&vals);
+                        r += 4;
+                    }
+                    while r < out {
+                        y[r] = Self::dot_row(
+                            &self.scales[r * nb..(r + 1) * nb],
+                            &self.qs[r * nb..(r + 1) * nb],
+                            x0,
+                        );
+                        r += 1;
+                    }
+                    return;
+                }
+            }
+            for (r, slot) in y.iter_mut().enumerate().take(out) {
+                *slot = Self::dot_row(
+                    &self.scales[r * nb..(r + 1) * nb],
+                    &self.qs[r * nb..(r + 1) * nb],
+                    x0,
+                );
+            }
+            return;
+        }
+
+        let chunk = (out / (rayon::current_num_threads() * 4)).clamp(16, 128) & !3;
+        let chunk = chunk.max(4);
+        y[..out]
+            .par_chunks_mut(chunk)
+            .enumerate()
+            .for_each(|(ci, y_chunk)| {
+                let r_base = ci * chunk;
+                let mut local = 0;
+                if use_vec4 {
+                    #[cfg(target_arch = "aarch64")]
+                    while local + 4 <= y_chunk.len() {
+                        let r = r_base + local;
+                        let vals = neon_dotprod::vec_dot4_q4(
+                            [
+                                &self.scales[r * nb..(r + 1) * nb],
+                                &self.scales[(r + 1) * nb..(r + 2) * nb],
+                                &self.scales[(r + 2) * nb..(r + 3) * nb],
+                                &self.scales[(r + 3) * nb..(r + 4) * nb],
+                            ],
+                            [
+                                &self.qs[r * nb..(r + 1) * nb],
+                                &self.qs[(r + 1) * nb..(r + 2) * nb],
+                                &self.qs[(r + 2) * nb..(r + 3) * nb],
+                                &self.qs[(r + 3) * nb..(r + 4) * nb],
+                            ],
+                            x0,
+                        );
+                        y_chunk[local..local + 4].copy_from_slice(&vals);
+                        local += 4;
+                    }
+                }
+                while local < y_chunk.len() {
+                    let r = r_base + local;
+                    y_chunk[local] = Self::dot_row(
+                        &self.scales[r * nb..(r + 1) * nb],
+                        &self.qs[r * nb..(r + 1) * nb],
+                        x0,
+                    );
+                    local += 1;
+                }
+            });
+    }
+
+    fn matmul_quantized(&self, xq: &[Vec<Q8Block>]) -> Vec<f32> {
+        let rows = xq.len();
+        let out = self.out;
+        if rows == 1 {
+            let mut y = vec![0f32; out];
+            self.matmul_quantized_row_into(&xq[0], &mut y);
+            return y;
+        }
+        let nb = self.nb;
+        let mut y = vec![0f32; rows * out];
+        y.par_chunks_exact_mut(out)
+            .zip(xq.par_iter())
+            .for_each(|(y_row, x_row)| {
+                for (r, slot) in y_row.iter_mut().enumerate() {
+                    *slot = Self::dot_row(
+                        &self.scales[r * nb..(r + 1) * nb],
+                        &self.qs[r * nb..(r + 1) * nb],
+                        x_row,
+                    );
+                }
+            });
+        y
+    }
+}
+
+impl Q8Matrix {
     /// On macOS (`Accelerate` / Apple AMX), large multi-row matmuls (`rows >= 16`, e.g. Talker
     /// prefill and Codec transformer) run ~8-10x faster by dequantizing the Q8_0 matrix in
     /// parallel and dispatching `cblas_sgemm` on AMX instead of per-row NEON matvecs.
@@ -596,6 +834,140 @@ mod neon_dotprod {
     pub fn vec_dot(w_scales: &[f32], w_qs: &[[i8; QK8_0]], x: &[super::Q8Block]) -> f32 {
         // SAFETY: callers check `available()` first, so the CPU supports FEAT_DotProd.
         unsafe { vec_dot_dotprod(w_scales, w_qs, x) }
+    }
+
+    /// Native 4-bit NEON `sdot` dot product for one Q4 weight row against a Q8_0 activation row.
+    /// Single 16-byte load per 32 weights -> half the memory bandwidth of Q8_0.
+    pub fn vec_dot_q4(w_scales: &[f32], w_qs: &[[u8; QK8_0 / 2]], x: &[super::Q8Block]) -> f32 {
+        // SAFETY: callers check `available()` first, so the CPU supports FEAT_DotProd.
+        unsafe { vec_dot_q4_dotprod(w_scales, w_qs, x) }
+    }
+
+    #[target_feature(enable = "neon,dotprod")]
+    unsafe fn vec_dot_q4_dotprod(
+        w_scales: &[f32],
+        w_qs: &[[u8; QK8_0 / 2]],
+        x: &[super::Q8Block],
+    ) -> f32 {
+        use std::arch::aarch64::{
+            vandq_u8, vcvtq_f32_s32, vdotq_s32, vdupq_n_f32, vdupq_n_s8, vdupq_n_u8, vfmaq_f32,
+            vgetq_lane_f32, vld1q_u8, vreinterpretq_s8_u8, vshrq_n_u8, vsubq_s8,
+        };
+        let nb = x.len().min(w_scales.len()).min(w_qs.len());
+        unsafe {
+            let zero = vdupq_n_s32(0);
+            let mask = vdupq_n_u8(0x0F);
+            let bias = vdupq_n_s8(8);
+            let mut even = vdupq_n_f32(0.0);
+            let mut odd = vdupq_n_f32(0.0);
+            let pairs = nb / 2;
+            for p in 0..pairs {
+                let i0 = 2 * p;
+                let i1 = i0 + 1;
+                let p0 = vld1q_u8(w_qs.get_unchecked(i0).as_ptr());
+                let w0_lo = vsubq_s8(vreinterpretq_s8_u8(vandq_u8(p0, mask)), bias);
+                let w0_hi = vsubq_s8(vreinterpretq_s8_u8(vshrq_n_u8::<4>(p0)), bias);
+                let xb0 = x.get_unchecked(i0);
+                let l0 = vdotq_s32(
+                    vdotq_s32(zero, w0_lo, vld1q_s8(xb0.qs.as_ptr())),
+                    w0_hi,
+                    vld1q_s8(xb0.qs.as_ptr().add(16)),
+                );
+                even = vfmaq_f32(
+                    even,
+                    vcvtq_f32_s32(l0),
+                    vdupq_n_f32(*w_scales.get_unchecked(i0) * xb0.d),
+                );
+
+                let p1 = vld1q_u8(w_qs.get_unchecked(i1).as_ptr());
+                let w1_lo = vsubq_s8(vreinterpretq_s8_u8(vandq_u8(p1, mask)), bias);
+                let w1_hi = vsubq_s8(vreinterpretq_s8_u8(vshrq_n_u8::<4>(p1)), bias);
+                let xb1 = x.get_unchecked(i1);
+                let l1 = vdotq_s32(
+                    vdotq_s32(zero, w1_lo, vld1q_s8(xb1.qs.as_ptr())),
+                    w1_hi,
+                    vld1q_s8(xb1.qs.as_ptr().add(16)),
+                );
+                odd = vfmaq_f32(
+                    odd,
+                    vcvtq_f32_s32(l1),
+                    vdupq_n_f32(*w_scales.get_unchecked(i1) * xb1.d),
+                );
+            }
+            let hsum = |v| {
+                (vgetq_lane_f32::<0>(v) + vgetq_lane_f32::<1>(v))
+                    + (vgetq_lane_f32::<2>(v) + vgetq_lane_f32::<3>(v))
+            };
+            let mut sumf = hsum(even) + hsum(odd);
+            if nb & 1 == 1 {
+                let ib = nb - 1;
+                let wq = &w_qs[ib];
+                let xb = &x[ib];
+                let mut isum = 0i32;
+                for k in 0..(QK8_0 / 2) {
+                    let packed = wq[k];
+                    let lo = i32::from((packed & 0x0F) as i8 - 8);
+                    let hi = i32::from((packed >> 4) as i8 - 8);
+                    isum += lo * i32::from(xb.qs[k]) + hi * i32::from(xb.qs[k + QK8_0 / 2]);
+                }
+                sumf = (isum as f32).mul_add(w_scales[ib] * xb.d, sumf);
+            }
+            sumf
+        }
+    }
+
+    /// Four Q4 weight rows against one Q8_0 activation row, sharing activation loads in registers.
+    pub fn vec_dot4_q4(
+        scales: [&[f32]; 4],
+        qs: [&[[u8; QK8_0 / 2]]; 4],
+        x: &[super::Q8Block],
+    ) -> [f32; 4] {
+        // SAFETY: callers check `available()` first, so the CPU supports FEAT_DotProd.
+        unsafe { vec_dot4_q4_dotprod(scales, qs, x) }
+    }
+
+    #[target_feature(enable = "neon,dotprod")]
+    unsafe fn vec_dot4_q4_dotprod(
+        scales: [&[f32]; 4],
+        qs: [&[[u8; QK8_0 / 2]]; 4],
+        x: &[super::Q8Block],
+    ) -> [f32; 4] {
+        use std::arch::aarch64::{
+            float32x4_t, vandq_u8, vcvtq_f32_s32, vdotq_s32, vdupq_n_f32, vdupq_n_s8, vdupq_n_u8,
+            vfmaq_f32, vgetq_lane_f32, vld1q_u8, vreinterpretq_s8_u8, vshrq_n_u8, vsubq_s8,
+        };
+        let nb = x.len();
+        if scales.iter().any(|s| s.len() < nb) || qs.iter().any(|q| q.len() < nb) {
+            return [0.0; 4];
+        }
+        unsafe {
+            let zero = vdupq_n_s32(0);
+            let mask = vdupq_n_u8(0x0F);
+            let bias = vdupq_n_s8(8);
+            let mut acc: [float32x4_t; 4] = [vdupq_n_f32(0.0); 4];
+            for ib in 0..nb {
+                let xb = x.get_unchecked(ib);
+                let x_lo = vld1q_s8(xb.qs.as_ptr());
+                let x_hi = vld1q_s8(xb.qs.as_ptr().add(16));
+                let xd = xb.d;
+                for r in 0..4 {
+                    let p = vld1q_u8(qs[r].get_unchecked(ib).as_ptr());
+                    let w_lo = vsubq_s8(vreinterpretq_s8_u8(vandq_u8(p, mask)), bias);
+                    let w_hi = vsubq_s8(vreinterpretq_s8_u8(vshrq_n_u8::<4>(p)), bias);
+                    let l = vdotq_s32(vdotq_s32(zero, w_lo, x_lo), w_hi, x_hi);
+                    acc[r] = vfmaq_f32(
+                        acc[r],
+                        vcvtq_f32_s32(l),
+                        vdupq_n_f32(*scales[r].get_unchecked(ib) * xd),
+                    );
+                }
+            }
+            let hsum = |v| {
+                (vgetq_lane_f32::<0>(v) + vgetq_lane_f32::<1>(v))
+                    + (vgetq_lane_f32::<2>(v) + vgetq_lane_f32::<3>(v))
+            };
+            [hsum(acc[0]), hsum(acc[1]), hsum(acc[2]), hsum(acc[3])]
+        }
     }
 
     #[target_feature(enable = "neon,dotprod")]
@@ -1077,6 +1449,8 @@ pub fn q8_matmul(w: &QTensor, x: &Tensor) -> Result<Tensor> {
 enum Weight {
     /// Pre-unpacked CPU Q8_0 storage, computed with [`Q8Matrix::matmul_quantized`].
     Q8(Box<Q8Matrix>),
+    /// Native 4-bit CPU storage for small quants (`Q4_K_M`, `Q4_0`, `Q5_K`), half the bandwidth of Q8_0.
+    Q4(Box<Q4Matrix>),
     /// Any other storage type (or GPU/Metal Q8_0), computed by candle's quantized matmul.
     Other(QMatMul),
 }
@@ -1092,6 +1466,7 @@ impl std::fmt::Debug for Linear {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let kind = match &self.weight {
             Weight::Q8(q) => format!("Q8_0 [{}, {}]", q.out, q.inn),
+            Weight::Q4(q) => format!("Q4_0 [{}, {}]", q.out, q.inn),
             Weight::Other(_) => "other".to_string(),
         };
         f.debug_struct("Linear")
@@ -1107,8 +1482,20 @@ impl Linear {
             Some(b) if b.device().is_cpu() => Some(host_f32(b)?),
             _ => None,
         };
+        let is_small_quant = matches!(
+            weight.dtype(),
+            GgmlDType::Q4_0 | GgmlDType::Q4_1 | GgmlDType::Q4K | GgmlDType::Q5_0 | GgmlDType::Q5K
+        );
         let weight = if weight.device().is_cpu() && weight.dtype() == GgmlDType::Q8_0 {
             Weight::Q8(Box::new(Q8Matrix::from_qtensor(&weight)?))
+        } else if weight.device().is_cpu()
+            && is_small_quant
+            && weight
+                .shape()
+                .dims2()
+                .is_ok_and(|(_, inn)| inn % QK8_0 == 0)
+        {
+            Weight::Q4(Box::new(Q4Matrix::from_dequantized_qtensor(&weight)?))
         } else if weight.device().is_cpu()
             && weight
                 .shape()
@@ -1126,99 +1513,169 @@ impl Linear {
         })
     }
 
-    /// True when this linear uses the pre-unpacked CPU Q8_0 path.
+    /// True when this linear uses our pre-packed CPU quantized fast path (`Q8_0` or `Q4_0`).
     pub fn is_cpu_q8(&self) -> bool {
-        matches!(self.weight, Weight::Q8(_))
+        matches!(self.weight, Weight::Q8(_) | Weight::Q4(_))
     }
 
-    /// Output row count (`out_features`) when backed by CPU Q8_0.
+    /// Output row count (`out_features`) when backed by our CPU quantized fast path.
     pub fn cpu_q8_out(&self) -> Option<usize> {
         match &self.weight {
             Weight::Q8(m) => Some(m.out),
+            Weight::Q4(m) => Some(m.out),
             Weight::Other(_) => None,
         }
     }
 
-    /// Concatenates multiple bias-free CPU Q8_0 layers sharing the same input width into a
-    /// single [`Linear`] so callers (e.g. `Q+K+V` or `gate+up`) pay one rayon dispatch and
-    /// read each quantized activation block once. Bit-identical to calling each layer separately.
+    /// Concatenates multiple bias-free CPU quantized layers (`Q8_0` or `Q4_0`) sharing the same
+    /// input width into a single [`Linear`] so callers (e.g. `Q+K+V` or `gate+up`) pay one rayon
+    /// dispatch and read each quantized activation block once.
     pub fn concat_cpu_q8(parts: &[&Self]) -> Option<Self> {
-        let Weight::Q8(first) = &parts.first()?.weight else {
-            return None;
-        };
-        let inn = first.inn;
-        let nb = first.nb;
-        let mut total_out = 0usize;
-        for p in parts {
-            if p.bias.is_some() || p.bias_f32.is_some() {
-                return None;
+        match &parts.first()?.weight {
+            Weight::Q8(first) => {
+                let inn = first.inn;
+                let nb = first.nb;
+                let mut total_out = 0usize;
+                for p in parts {
+                    if p.bias.is_some() || p.bias_f32.is_some() {
+                        return None;
+                    }
+                    let Weight::Q8(q) = &p.weight else {
+                        return None;
+                    };
+                    if q.inn != inn || q.nb != nb {
+                        return None;
+                    }
+                    total_out += q.out;
+                }
+                let mut scales = Vec::with_capacity(total_out * nb);
+                let mut qs = Vec::with_capacity(total_out * nb);
+                for p in parts {
+                    let Weight::Q8(q) = &p.weight else {
+                        return None;
+                    };
+                    scales.extend_from_slice(&q.scales);
+                    qs.extend_from_slice(&q.qs);
+                }
+                Some(Self {
+                    weight: Weight::Q8(Box::new(Q8Matrix {
+                        out: total_out,
+                        inn,
+                        nb,
+                        scales,
+                        qs,
+                    })),
+                    bias: None,
+                    bias_f32: None,
+                })
             }
-            let Weight::Q8(q) = &p.weight else {
-                return None;
-            };
-            if q.inn != inn || q.nb != nb {
-                return None;
+            Weight::Q4(first) => {
+                let inn = first.inn;
+                let nb = first.nb;
+                let mut total_out = 0usize;
+                for p in parts {
+                    if p.bias.is_some() || p.bias_f32.is_some() {
+                        return None;
+                    }
+                    let Weight::Q4(q) = &p.weight else {
+                        return None;
+                    };
+                    if q.inn != inn || q.nb != nb {
+                        return None;
+                    }
+                    total_out += q.out;
+                }
+                let mut scales = Vec::with_capacity(total_out * nb);
+                let mut qs = Vec::with_capacity(total_out * nb);
+                for p in parts {
+                    let Weight::Q4(q) = &p.weight else {
+                        return None;
+                    };
+                    scales.extend_from_slice(&q.scales);
+                    qs.extend_from_slice(&q.qs);
+                }
+                Some(Self {
+                    weight: Weight::Q4(Box::new(Q4Matrix {
+                        out: total_out,
+                        inn,
+                        nb,
+                        scales,
+                        qs,
+                    })),
+                    bias: None,
+                    bias_f32: None,
+                })
             }
-            total_out += q.out;
+            Weight::Other(_) => None,
         }
-        let mut scales = Vec::with_capacity(total_out * nb);
-        let mut qs = Vec::with_capacity(total_out * nb);
-        for p in parts {
-            let Weight::Q8(q) = &p.weight else {
-                return None;
-            };
-            scales.extend_from_slice(&q.scales);
-            qs.extend_from_slice(&q.qs);
-        }
-        Some(Self {
-            weight: Weight::Q8(Box::new(Q8Matrix {
-                out: total_out,
-                inn,
-                nb,
-                scales,
-                qs,
-            })),
-            bias: None,
-            bias_f32: None,
-        })
     }
 
     /// `x` is `[rows, in]`; the result is `[rows, out]`.
     pub fn forward(&self, x: &Tensor) -> Result<Tensor> {
-        let y = match &self.weight {
-            Weight::Q8(m) => {
-                let (rows, xin) = x.dims2()?;
-                if xin != m.inn {
-                    return Err(Error::Config(format!(
+        let y =
+            match &self.weight {
+                Weight::Q8(m) => {
+                    let (rows, xin) = x.dims2()?;
+                    if xin != m.inn {
+                        return Err(Error::Config(format!(
                         "q8_matmul shape mismatch: weight [{}, {}] vs activations [{rows}, {xin}]",
                         m.out, m.inn
                     )));
-                }
-                #[cfg(target_os = "macos")]
-                if rows >= 16 && x.device().is_cpu() {
-                    let y = m.matmul_f32_amx(x)?;
-                    return match &self.bias {
-                        Some(b) => Ok(y.broadcast_add(b)?),
-                        None => Ok(y),
-                    };
-                }
-                let xv = host_f32(x)?;
-                let xq = quantize_rows_q8_0(&xv, m.inn)?;
-                let mut yv = m.matmul_quantized(&xq);
-                if let Some(bf) = &self.bias_f32 {
-                    for row in yv.chunks_exact_mut(m.out) {
-                        for (v, b) in row.iter_mut().zip(bf) {
-                            *v += b;
-                        }
                     }
-                    return Ok(
-                        Tensor::from_vec(yv, (rows, m.out), &Device::Cpu)?.to_device(x.device())?
-                    );
+                    #[cfg(target_os = "macos")]
+                    if rows >= 16 && x.device().is_cpu() {
+                        let y = m.matmul_f32_amx(x)?;
+                        return match &self.bias {
+                            Some(b) => Ok(y.broadcast_add(b)?),
+                            None => Ok(y),
+                        };
+                    }
+                    let xv = host_f32(x)?;
+                    let xq = quantize_rows_q8_0(&xv, m.inn)?;
+                    let mut yv = m.matmul_quantized(&xq);
+                    if let Some(bf) = &self.bias_f32 {
+                        for row in yv.chunks_exact_mut(m.out) {
+                            for (v, b) in row.iter_mut().zip(bf) {
+                                *v += b;
+                            }
+                        }
+                        return Ok(Tensor::from_vec(yv, (rows, m.out), &Device::Cpu)?
+                            .to_device(x.device())?);
+                    }
+                    Tensor::from_vec(yv, (rows, m.out), &Device::Cpu)?.to_device(x.device())?
                 }
-                Tensor::from_vec(yv, (rows, m.out), &Device::Cpu)?.to_device(x.device())?
-            }
-            Weight::Other(m) => m.forward(x)?,
-        };
+                Weight::Q4(m) => {
+                    let (rows, xin) = x.dims2()?;
+                    if xin != m.inn {
+                        return Err(Error::Config(format!(
+                        "q4_matmul shape mismatch: weight [{}, {}] vs activations [{rows}, {xin}]",
+                        m.out, m.inn
+                    )));
+                    }
+                    #[cfg(target_os = "macos")]
+                    if rows >= 16 && x.device().is_cpu() {
+                        let y = m.matmul_f32_amx(x)?;
+                        return match &self.bias {
+                            Some(b) => Ok(y.broadcast_add(b)?),
+                            None => Ok(y),
+                        };
+                    }
+                    let xv = host_f32(x)?;
+                    let xq = quantize_rows_q8_0(&xv, m.inn)?;
+                    let mut yv = m.matmul_quantized(&xq);
+                    if let Some(bf) = &self.bias_f32 {
+                        for row in yv.chunks_exact_mut(m.out) {
+                            for (v, b) in row.iter_mut().zip(bf) {
+                                *v += b;
+                            }
+                        }
+                        return Ok(Tensor::from_vec(yv, (rows, m.out), &Device::Cpu)?
+                            .to_device(x.device())?);
+                    }
+                    Tensor::from_vec(yv, (rows, m.out), &Device::Cpu)?.to_device(x.device())?
+                }
+                Weight::Other(m) => m.forward(x)?,
+            };
         match &self.bias {
             Some(b) => Ok(y.broadcast_add(b)?),
             None => Ok(y),
@@ -1226,35 +1683,30 @@ impl Linear {
     }
 
     /// Forward reusing pre-quantized Q8_0 activation rows `xq` (avoids re-quantizing
-    /// shared inputs across `q/k/v` or `gate/up`). Falls back to `self.forward(x)` for
-    /// non-Q8 or non-CPU weights.
+    /// shared inputs across `q/k/v` or `gate/up`).
     pub fn forward_q8(&self, xq: &[Vec<Q8Block>], x: &Tensor) -> Result<Tensor> {
-        match &self.weight {
-            Weight::Q8(m) => {
-                let rows = xq.len();
-                let mut yv = m.matmul_quantized(xq);
-                if let Some(bf) = &self.bias_f32 {
-                    for row in yv.chunks_exact_mut(m.out) {
-                        for (v, b) in row.iter_mut().zip(bf) {
-                            *v += b;
-                        }
-                    }
-                    return Ok(
-                        Tensor::from_vec(yv, (rows, m.out), &Device::Cpu)?.to_device(x.device())?
-                    );
-                }
-                let y = Tensor::from_vec(yv, (rows, m.out), &Device::Cpu)?.to_device(x.device())?;
-                match &self.bias {
-                    Some(b) => Ok(y.broadcast_add(b)?),
-                    None => Ok(y),
+        let (out, mut yv) = match &self.weight {
+            Weight::Q8(m) => (m.out, m.matmul_quantized(xq)),
+            Weight::Q4(m) => (m.out, m.matmul_quantized(xq)),
+            Weight::Other(_) => return self.forward(x),
+        };
+        let rows = xq.len();
+        if let Some(bf) = &self.bias_f32 {
+            for row in yv.chunks_exact_mut(out) {
+                for (v, b) in row.iter_mut().zip(bf) {
+                    *v += b;
                 }
             }
-            Weight::Other(_) => self.forward(x),
+            return Ok(Tensor::from_vec(yv, (rows, out), &Device::Cpu)?.to_device(x.device())?);
+        }
+        let y = Tensor::from_vec(yv, (rows, out), &Device::Cpu)?.to_device(x.device())?;
+        match &self.bias {
+            Some(b) => Ok(y.broadcast_add(b)?),
+            None => Ok(y),
         }
     }
 
-    /// Direct host-slice forward for `[rows, in]` f32 input (avoids `Tensor` round-trips
-    /// on CPU Q8_0 weights).
+    /// Direct host-slice forward for `[rows, in]` f32 input.
     pub fn forward_slice(&self, x: &[f32], rows: usize) -> Result<Vec<f32>> {
         if rows == 0 || x.len() % rows != 0 {
             return Err(Error::Config(format!(
@@ -1263,7 +1715,7 @@ impl Linear {
             )));
         }
         let in_dim = x.len() / rows;
-        match &self.weight {
+        let (out, mut yv) = match &self.weight {
             Weight::Q8(m) => {
                 if in_dim != m.inn {
                     return Err(Error::Config(format!(
@@ -1272,31 +1724,47 @@ impl Linear {
                     )));
                 }
                 let xq = quantize_rows_q8_0(x, m.inn)?;
-                let mut yv = m.matmul_quantized(&xq);
-                if let Some(bf) = &self.bias_f32 {
-                    for row in yv.chunks_exact_mut(m.out) {
-                        for (v, b) in row.iter_mut().zip(bf) {
-                            *v += b;
-                        }
-                    }
+                (m.out, m.matmul_quantized(&xq))
+            }
+            Weight::Q4(m) => {
+                if in_dim != m.inn {
+                    return Err(Error::Config(format!(
+                        "q4_matmul shape mismatch: weight [{}, {}] vs activations [{rows}, {in_dim}]",
+                        m.out, m.inn
+                    )));
                 }
-                Ok(yv)
+                let xq = quantize_rows_q8_0(x, m.inn)?;
+                (m.out, m.matmul_quantized(&xq))
             }
             Weight::Other(_) => {
                 let xt = Tensor::from_slice(x, (rows, in_dim), &Device::Cpu)?;
-                Ok(self.forward(&xt)?.flatten_all()?.to_vec1::<f32>()?)
+                return Ok(self.forward(&xt)?.flatten_all()?.to_vec1::<f32>()?);
+            }
+        };
+        if let Some(bf) = &self.bias_f32 {
+            for row in yv.chunks_exact_mut(out) {
+                for (v, b) in row.iter_mut().zip(bf) {
+                    *v += b;
+                }
             }
         }
+        Ok(yv)
     }
 
-    /// Zero-allocation single-row CPU Q8_0 forward into a reusable output `Vec<f32>`.
-    /// Returns `true` when executed on the CPU Q8_0 fast path, `false` otherwise.
+    /// Zero-allocation single-row CPU quantized (`Q8_0` or `Q4_0`) forward into a reusable output `Vec<f32>`.
+    /// Returns `true` when executed on the CPU fast path, `false` otherwise.
     pub fn forward_q8_row_into(&self, x0: &[Q8Block], y: &mut Vec<f32>) -> bool {
-        let Weight::Q8(m) = &self.weight else {
-            return false;
-        };
-        y.resize(m.out, 0.0);
-        m.matmul_quantized_row_into(x0, y);
+        match &self.weight {
+            Weight::Q8(m) => {
+                y.resize(m.out, 0.0);
+                m.matmul_quantized_row_into(x0, y);
+            }
+            Weight::Q4(m) => {
+                y.resize(m.out, 0.0);
+                m.matmul_quantized_row_into(x0, y);
+            }
+            Weight::Other(_) => return false,
+        }
         if let Some(bf) = &self.bias_f32 {
             for (v, b) in y.iter_mut().zip(bf) {
                 *v += b;
@@ -1312,20 +1780,19 @@ impl Linear {
         x_fallback: &[f32],
         rows: usize,
     ) -> Result<Vec<f32>> {
-        match &self.weight {
-            Weight::Q8(m) => {
-                let mut yv = m.matmul_quantized(xq);
-                if let Some(bf) = &self.bias_f32 {
-                    for row in yv.chunks_exact_mut(m.out) {
-                        for (v, b) in row.iter_mut().zip(bf) {
-                            *v += b;
-                        }
-                    }
+        let (out, mut yv) = match &self.weight {
+            Weight::Q8(m) => (m.out, m.matmul_quantized(xq)),
+            Weight::Q4(m) => (m.out, m.matmul_quantized(xq)),
+            Weight::Other(_) => return self.forward_slice(x_fallback, rows),
+        };
+        if let Some(bf) = &self.bias_f32 {
+            for row in yv.chunks_exact_mut(out) {
+                for (v, b) in row.iter_mut().zip(bf) {
+                    *v += b;
                 }
-                Ok(yv)
             }
-            Weight::Other(_) => self.forward_slice(x_fallback, rows),
         }
+        Ok(yv)
     }
 }
 
