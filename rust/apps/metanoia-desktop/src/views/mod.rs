@@ -6,6 +6,7 @@ use metanoia_ui::{Icon, VerseRowResponse};
 
 use crate::ui_registry::record;
 
+pub mod avatar;
 pub mod inspector;
 pub mod library;
 pub mod notes;

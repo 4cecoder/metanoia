@@ -120,37 +120,15 @@ fn live_greek_call_panel(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) 
         .corner_radius(egui::CornerRadius::same(14))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                // Live glowing status dot/badge
-                let (rect, _) =
-                    ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::hover());
-                let center = rect.center();
-                if speaking {
-                    let t = ui.input(|i| i.time) as f32;
-                    let pulse = 0.5 + 0.5 * (t * 4.5).sin();
-                    ui.painter().circle_filled(
-                        center,
-                        13.0 + 3.0 * pulse,
-                        Color32::from_rgba_unmultiplied(
-                            0x23,
-                            0xA5,
-                            0x5A,
-                            (70.0 + 90.0 * pulse) as u8,
-                        ),
-                    );
-                    ui.ctx()
-                        .request_repaint_after(std::time::Duration::from_millis(50));
-                }
-                ui.painter()
-                    .circle_filled(center, 11.0, Color32::from_rgb(0x18, 0x1A, 0x24));
-                ui.painter()
-                    .circle_stroke(center, 11.0, egui::Stroke::new(2.5, ring_color));
-                ui.painter().text(
-                    center,
-                    egui::Align2::CENTER_CENTER,
-                    "Ω",
-                    egui::FontId::proportional(13.0),
-                    ring_color,
+                super::avatar::draw_chibi_avatar(
+                    ui,
+                    &state.settings.selected_voice,
+                    48.0,
+                    speaking,
+                    thinking,
+                    true,
                 );
+                ui.add_space(space::XS);
 
                 ui.vertical(|ui| {
                     ui.label(

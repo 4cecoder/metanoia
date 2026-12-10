@@ -80,31 +80,47 @@ pub fn content(
                             (TtsStatus::Paused, Some(v)) => format!("Paused at verse {v}"),
                             (TtsStatus::Paused, None) => "Paused".to_string(),
                         };
+                        let is_speaking = state.tts.status == TtsStatus::Playing;
+                        let is_thinking = state.tts.status == TtsStatus::Synthesizing;
                         ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(passage_title(&state.passage))
-                                    .size(size::MD)
-                                    .strong()
-                                    .color(p.fg_primary),
+                            super::avatar::draw_chibi_avatar(
+                                ui,
+                                &state.settings.selected_voice,
+                                68.0,
+                                is_speaking,
+                                is_thinking,
+                                true,
                             );
-                            ui.label(
-                                RichText::new(format!("· {status_text}"))
-                                    .size(size::MD)
-                                    .color(if state.tts.status == TtsStatus::Playing {
-                                        p.accent
-                                    } else {
-                                        p.fg_muted
-                                    }),
-                            );
+                            ui.add_space(space::SM);
+                            ui.vertical(|ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(passage_title(&state.passage))
+                                            .size(size::MD)
+                                            .strong()
+                                            .color(p.fg_primary),
+                                    );
+                                    ui.label(
+                                        RichText::new(format!("· {status_text}"))
+                                            .size(size::MD)
+                                            .color(if is_speaking {
+                                                egui::Color32::from_rgb(0x23, 0xA5, 0x5A)
+                                            } else {
+                                                p.fg_muted
+                                            }),
+                                    );
+                                });
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} · {}",
+                                        voices.label_for(&state.settings.selected_voice),
+                                        super::avatar::friendly_subtitle(&state.settings.selected_voice),
+                                    ))
+                                    .size(size::SM)
+                                    .color(p.fg_muted),
+                                );
+                            });
                         });
-                        ui.label(
-                            RichText::new(format!(
-                                "Active voice: {}",
-                                voices.label_for(&state.settings.selected_voice)
-                            ))
-                            .size(size::SM)
-                            .color(p.fg_muted),
-                        );
                         ui.add_space(space::SM);
 
                         // Transport controls: Play / Pause / Stop / Test voice.
@@ -286,12 +302,57 @@ pub fn content(
                                     .color(p.fg_muted),
                             );
                         } else {
+                            let is_speaking = state.tts.status == TtsStatus::Playing;
+                            let is_thinking = state.tts.status == TtsStatus::Synthesizing;
+                            ui.spacing_mut().item_spacing = egui::vec2(10.0, 10.0);
                             ui.horizontal_wrapped(|ui| {
                                 for entry in clones {
                                     let selected = active_id == entry.id;
-                                    let btn = pill_button(ui, &entry.label, selected);
-                                    record(&btn, Role::Button, &entry.label, None);
-                                    if btn.clicked() {
+                                    let card_fill = if selected {
+                                        egui::Color32::from_rgba_unmultiplied(0xD4, 0xAF, 0x37, 26)
+                                    } else {
+                                        egui::Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 8)
+                                    };
+                                    let card_stroke = if selected {
+                                        egui::Stroke::new(1.5, egui::Color32::from_rgb(0xD4, 0xAF, 0x37))
+                                    } else {
+                                        egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 22))
+                                    };
+                                    let mut picked = false;
+                                    egui::Frame::new()
+                                        .fill(card_fill)
+                                        .stroke(card_stroke)
+                                        .corner_radius(egui::CornerRadius::same(14))
+                                        .inner_margin(egui::Margin::symmetric(10, 10))
+                                        .show(ui, |ui| {
+                                            ui.set_min_width(116.0);
+                                            ui.set_max_width(126.0);
+                                            ui.vertical_centered(|ui| {
+                                                let av = super::avatar::draw_chibi_avatar(
+                                                    ui,
+                                                    &entry.id,
+                                                    64.0,
+                                                    selected && is_speaking,
+                                                    selected && is_thinking,
+                                                    selected,
+                                                );
+                                                if av.interact(egui::Sense::click()).clicked() {
+                                                    picked = true;
+                                                }
+                                                ui.add_space(4.0);
+                                                let btn = pill_button(ui, &entry.label, selected);
+                                                super::set_label(&btn, Role::Button, &entry.label);
+                                                if btn.clicked() {
+                                                    picked = true;
+                                                }
+                                                ui.label(
+                                                    RichText::new(super::avatar::friendly_subtitle(&entry.id))
+                                                        .size(size::XS)
+                                                        .color(p.fg_muted),
+                                                );
+                                            });
+                                        });
+                                    if picked {
                                         actions.push(Action::UpdateSettings {
                                             patch: SettingsPatch {
                                                 selected_voice: Some(entry.id.clone()),
