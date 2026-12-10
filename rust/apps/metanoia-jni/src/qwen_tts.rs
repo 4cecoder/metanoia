@@ -828,6 +828,11 @@ fn run_synthesis(
         let mut chunk_count: usize = 0;
         let mut total_samples_rendered: usize = 0;
         let mut first_chunk_ms: Option<u64> = None;
+        let mut ref_ms: f32 = 0.0;
+        let mut prefill_ms: f32 = 0.0;
+        let mut talker_ms: f32 = 0.0;
+        let mut predictor_ms: f32 = 0.0;
+        let mut codec_ms: f32 = 0.0;
 
         for (seg_idx, seg_text) in segments.iter().enumerate() {
             if generation.load(Ordering::SeqCst) != gen {
@@ -912,8 +917,20 @@ fn run_synthesis(
                 }
             }
 
-            if let Err(e) = synth_res {
-                return Err(format!("synthesis failed: {e}"));
+            match synth_res {
+                Ok(stats) => {
+                    for (name, ms) in &stats.timings_ms {
+                        match name.as_str() {
+                            "ref" => ref_ms += *ms as f32,
+                            "prefill" => prefill_ms += *ms as f32,
+                            "talker" => talker_ms += *ms as f32,
+                            "predictor" => predictor_ms += *ms as f32,
+                            "codec" => codec_ms += *ms as f32,
+                            _ => {}
+                        }
+                    }
+                }
+                Err(e) => return Err(format!("synthesis failed: {e}")),
             }
         }
 
@@ -946,6 +963,11 @@ fn run_synthesis(
                 rtf,
                 chunks: chunk_count,
                 cached: false,
+                ref_ms,
+                prefill_ms,
+                talker_ms,
+                predictor_ms,
+                codec_ms,
                 error: None,
             });
             // Natural 180 ms breath between verses so sentences never smash together.

@@ -1,9 +1,10 @@
 //! Study tab: interlinear words, Strong's lexicon entry and cross references for the selected verse.
 
-use egui::{RichText, Ui};
-use metanoia_state::{Action, Job, LlmKind, Passage, State};
-use metanoia_ui::section_header;
+use egui::{Color32, RichText, TextEdit, Ui};
+use metanoia_state::{Action, Job, LlmKind, Passage, State, TtsStatus};
+use metanoia_tutor::{CallSpeaker, CallTurn, TutorContext, TutorWord};
 use metanoia_ui::tokens::{size, space};
+use metanoia_ui::{current_palette, pill_button, section_header};
 
 use super::set_label;
 
@@ -11,6 +12,8 @@ use crate::format::book_display_name;
 
 pub fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
     section_header(ui, "Study");
+    ui.add_space(space::SM);
+    live_greek_call_panel(ui, state, actions);
     ui.add_space(space::SM);
     llm_panel(ui, state, actions);
     ui.add_space(space::SM);
@@ -38,7 +41,7 @@ pub fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
             });
         }
         Job::Failed(err) => {
-            let p = metanoia_ui::current_palette(ui.ctx());
+            let p = current_palette(ui.ctx());
             ui.label(RichText::new(format!("Could not load study: {err}")).color(p.danger));
         }
         Job::Ready(data) if data.verse != verse => {
@@ -50,6 +53,269 @@ pub fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                 .auto_shrink([false, false])
                 .show(ui, |ui| study_columns(ui, state, data, actions));
         }
+    }
+}
+
+/// Seamless "on a live call" offline Koine Greek & Scripture voice tutor with instant barge-in.
+/// Strictly isolated to the active passage + Greek interlinear + Strong's lexicon.
+fn live_greek_call_panel(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
+    let p = current_palette(ui.ctx());
+    let active_id = ui.make_persistent_id("metanoia.greek_call.active");
+    let draft_id = ui.make_persistent_id("metanoia.greek_call.draft");
+    let log_id = ui.make_persistent_id("metanoia.greek_call.log");
+
+    let mut in_call: bool = ui.data(|d| d.get_temp::<bool>(active_id).unwrap_or(false));
+    let mut draft: String = ui.data(|d| d.get_temp::<String>(draft_id).unwrap_or_default());
+    let mut turns: Vec<CallTurn> =
+        ui.data(|d| d.get_temp::<Vec<CallTurn>>(log_id).unwrap_or_default());
+
+    let ctx = build_tutor_context(state);
+
+    if !in_call {
+        ui.horizontal_wrapped(|ui| {
+            let start = pill_button(ui, "Start Greek Voice Call", true);
+            set_label(&start, egui::Role::Button, "Start Greek Voice Call");
+            if start.clicked() {
+                in_call = true;
+                let greeting = metanoia_tutor::offline_greek_reply(&ctx, "overview");
+                turns.push(CallTurn {
+                    speaker: CallSpeaker::Tutor,
+                    text: greeting.clone(),
+                });
+                actions.push(Action::TtsStop);
+                actions.push(Action::TtsSpeakText { text: greeting });
+            }
+            ui.label(
+                RichText::new("Offline Greek & verse voice tutor · instant barge-in")
+                    .size(size::SM)
+                    .color(p.fg_muted),
+            );
+        });
+        ui.data_mut(|d| {
+            d.insert_temp(active_id, in_call);
+            d.insert_temp(log_id, turns);
+        });
+        return;
+    }
+
+    let speaking = state.tts.status == TtsStatus::Playing;
+    let thinking = state.tts.status == TtsStatus::Synthesizing;
+    let ring_color = if speaking {
+        Color32::from_rgb(0x23, 0xA5, 0x5A) // Discord speaking green
+    } else if thinking {
+        p.gold
+    } else {
+        p.fg_muted
+    };
+    let call_status = if speaking {
+        "Speaking · tap Interrupt to barge in"
+    } else if thinking {
+        "Preparing Greek voice reply..."
+    } else {
+        "On call · ask about the Greek or tap a prompt"
+    };
+
+    egui::Frame::group(ui.style())
+        .inner_margin(egui::Margin::same(12))
+        .corner_radius(egui::CornerRadius::same(14))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                // Live glowing status dot/badge
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::hover());
+                let center = rect.center();
+                if speaking {
+                    let t = ui.input(|i| i.time) as f32;
+                    let pulse = 0.5 + 0.5 * (t * 4.5).sin();
+                    ui.painter().circle_filled(
+                        center,
+                        13.0 + 3.0 * pulse,
+                        Color32::from_rgba_unmultiplied(
+                            0x23,
+                            0xA5,
+                            0x5A,
+                            (70.0 + 90.0 * pulse) as u8,
+                        ),
+                    );
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(50));
+                }
+                ui.painter()
+                    .circle_filled(center, 11.0, Color32::from_rgb(0x18, 0x1A, 0x24));
+                ui.painter()
+                    .circle_stroke(center, 11.0, egui::Stroke::new(2.5, ring_color));
+                ui.painter().text(
+                    center,
+                    egui::Align2::CENTER_CENTER,
+                    "Ω",
+                    egui::FontId::proportional(13.0),
+                    ring_color,
+                );
+
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "Greek Tutor Call · {}",
+                            if ctx.reference.is_empty() {
+                                "Select a verse"
+                            } else {
+                                &ctx.reference
+                            }
+                        ))
+                        .size(size::MD)
+                        .strong()
+                        .color(p.fg_primary),
+                    );
+                    ui.label(RichText::new(call_status).size(size::SM).color(ring_color));
+                });
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let end = pill_button(ui, "End Call", false);
+                    set_label(&end, egui::Role::Button, "End Call");
+                    if end.clicked() {
+                        in_call = false;
+                        actions.push(Action::TtsStop);
+                    }
+                    if speaking || thinking {
+                        let barge = pill_button(ui, "Interrupt", true);
+                        set_label(&barge, egui::Role::Button, "Interrupt");
+                        if barge.clicked() {
+                            actions.push(Action::TtsStop);
+                        }
+                    }
+                });
+            });
+
+            ui.add_space(space::XS);
+            // Quick 1-tap Greek tutor pills
+            let mut submitted_question: Option<String> = None;
+            ui.horizontal_wrapped(|ui| {
+                for (label, prompt) in [
+                    ("Pronounce Greek", "Pronounce the Greek words in this verse"),
+                    ("Parse Grammar", "Break down the Greek grammar and verbs"),
+                    ("Key Word", "Explain the key Greek word meaning"),
+                    ("Quiz Me", "Quiz me on a Greek word in this verse"),
+                ] {
+                    let btn = pill_button(ui, label, false);
+                    set_label(&btn, egui::Role::Button, label);
+                    if btn.clicked() {
+                        submitted_question = Some(prompt.to_owned());
+                    }
+                }
+            });
+
+            ui.add_space(space::XS);
+            ui.horizontal(|ui| {
+                let edit = ui.add(
+                    TextEdit::singleline(&mut draft)
+                        .hint_text(
+                            "Ask about any Greek word, tense, or meaning (Enter to barge in & ask)",
+                        )
+                        .desired_width(360.0),
+                );
+                set_label(&edit, egui::Role::TextInput, "Greek Call question");
+                let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let ask = pill_button(ui, "Ask", true);
+                set_label(&ask, egui::Role::Button, "Ask Greek Tutor");
+                if (ask.clicked() || enter) && !draft.trim().is_empty() {
+                    submitted_question = Some(draft.trim().to_owned());
+                    draft.clear();
+                }
+            });
+
+            if let Some(q) = submitted_question {
+                // Instant barge-in: stop active narration before speaking the new reply.
+                actions.push(Action::TtsStop);
+                turns.push(CallTurn {
+                    speaker: CallSpeaker::User,
+                    text: q.clone(),
+                });
+                let reply = metanoia_tutor::offline_greek_reply(&ctx, &q);
+                turns.push(CallTurn {
+                    speaker: CallSpeaker::Tutor,
+                    text: reply.clone(),
+                });
+                if turns.len() > 10 {
+                    let excess = turns.len() - 10;
+                    turns.drain(0..excess);
+                }
+                actions.push(Action::TtsSpeakText { text: reply });
+            }
+
+            if !turns.is_empty() {
+                ui.add_space(space::XS);
+                for turn in turns.iter().rev().take(4).rev() {
+                    let (prefix, color) = match turn.speaker {
+                        CallSpeaker::User => ("You: ", p.accent_teal),
+                        CallSpeaker::Tutor => ("Tutor: ", p.fg_primary),
+                    };
+                    ui.label(
+                        RichText::new(format!("{prefix}{}", turn.text))
+                            .size(size::SM)
+                            .color(color),
+                    );
+                }
+            }
+        });
+
+    ui.data_mut(|d| {
+        d.insert_temp(active_id, in_call);
+        d.insert_temp(draft_id, draft);
+        d.insert_temp(log_id, turns);
+    });
+}
+
+fn build_tutor_context(state: &State) -> TutorContext {
+    let Some(verse_num) = state.selection.iter().next().copied() else {
+        return TutorContext::default();
+    };
+    let reference = format!(
+        "{} {}:{}",
+        book_display_name(&state.passage.book),
+        state.passage.chapter,
+        verse_num
+    );
+    let verse_text = match &state.chapter {
+        Job::Ready(ch) => ch
+            .iter()
+            .find(|v| v.number == verse_num)
+            .map(|v| v.text.clone())
+            .unwrap_or_default(),
+        _ => String::new(),
+    };
+    let words = match &state.study {
+        Job::Ready(data) if data.verse == verse_num => data
+            .words
+            .iter()
+            .enumerate()
+            .map(|(i, w)| {
+                let def = match &data.lexicon {
+                    Some(lex) if data.selected_word == Some(i) || lex.strongs == w.strongs => {
+                        lex.definition.clone()
+                    }
+                    _ => String::new(),
+                };
+                let translit = match &data.lexicon {
+                    Some(lex) if lex.strongs == w.strongs => lex.transliteration.clone(),
+                    _ => String::new(),
+                };
+                TutorWord {
+                    original: w.original_text.clone(),
+                    transliteration: translit,
+                    lemma: w.lemma.clone(),
+                    strongs: w.strongs.clone(),
+                    morph: w.morph.clone(),
+                    gloss: w.translation.clone(),
+                    definition: def,
+                }
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    TutorContext {
+        reference,
+        verse_text,
+        words,
     }
 }
 
@@ -90,7 +356,7 @@ fn llm_panel(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
             ui.label(text);
         }
         Job::Failed(err) => {
-            let p = metanoia_ui::current_palette(ui.ctx());
+            let p = current_palette(ui.ctx());
             ui.label(RichText::new(format!("{heading}: {err}")).color(p.danger));
         }
     }
@@ -123,7 +389,7 @@ fn study_columns(
                         ui.label(
                             RichText::new(&lex.lemma)
                                 .size(size::LG)
-                                .color(metanoia_ui::current_palette(ui.ctx()).fg_primary),
+                                .color(current_palette(ui.ctx()).fg_primary),
                         );
                         ui.label(format!("{} \u{00b7} {}", lex.strongs, lex.transliteration));
                         ui.label(&lex.definition);

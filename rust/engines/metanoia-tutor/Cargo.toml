@@ -1,0 +1,15 @@
+[package]
+name = "metanoia-tutor"
+description = "Offline verse-grounded Koine Greek & Scripture live voice dialogue tutor"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+metanoia-llm = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

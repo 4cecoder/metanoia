@@ -32,6 +32,11 @@ pub struct SegmentTelemetry {
     pub rtf: f32,
     pub chunks: usize,
     pub cached: bool,
+    pub ref_ms: f32,
+    pub prefill_ms: f32,
+    pub talker_ms: f32,
+    pub predictor_ms: f32,
+    pub codec_ms: f32,
     pub error: Option<String>,
 }
 
@@ -279,6 +284,11 @@ mod tests {
             rtf: 1.11,
             chunks: 5,
             cached: false,
+            ref_ms: 0.0,
+            prefill_ms: 500.0,
+            talker_ms: 1500.0,
+            predictor_ms: 2000.0,
+            codec_ms: 1000.0,
             error: None,
         });
         let json = status_json();

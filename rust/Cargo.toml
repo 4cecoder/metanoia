@@ -45,6 +45,8 @@ metanoia-qwen = { path = "engines/metanoia-qwen" }
 metanoia-tts = { path = "engines/metanoia-tts" }
 metanoia-tts-worker = { path = "engines/metanoia-tts-worker" }
 metanoia-asr = { path = "engines/metanoia-asr" }
+metanoia-chibi = { path = "engines/metanoia-chibi" }
+metanoia-tutor = { path = "engines/metanoia-tutor" }
 # external
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

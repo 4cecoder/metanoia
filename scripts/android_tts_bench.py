@@ -166,6 +166,18 @@ def run_benchmark(args: argparse.Namespace) -> int:
 
         print(f"  RESULT : audio={audio_s:.2f}s | elapsed={elapsed_s:.2f}s | wall={wall_s:.2f}s")
         print(f"  METRICS: TTFA={ttfa_ms} ms | steady_RTF={steady_rtf:.2f}x | total_RTF={total_rtf:.2f}x | chunks={chunks} | peak_RSS={peak_rss:.0f} MB | stalls={stall_count}")
+        ref_ms = float(matched_seg.get("ref_ms", 0.0))
+        prefill_ms = float(matched_seg.get("prefill_ms", 0.0))
+        talker_ms = float(matched_seg.get("talker_ms", 0.0))
+        predictor_ms = float(matched_seg.get("predictor_ms", 0.0))
+        codec_ms = float(matched_seg.get("codec_ms", 0.0))
+        if prefill_ms > 0 or talker_ms > 0 or predictor_ms > 0 or codec_ms > 0:
+            print(
+                f"  PHASES : ref={ref_ms:.0f}ms | prefill={prefill_ms:.0f}ms | "
+                f"talker={talker_ms:.0f}ms ({talker_ms/1000/max(audio_s,0.01):.2f}x) | "
+                f"predictor={predictor_ms:.0f}ms ({predictor_ms/1000/max(audio_s,0.01):.2f}x) | "
+                f"codec={codec_ms:.0f}ms ({codec_ms/1000/max(audio_s,0.01):.2f}x)"
+            )
         results.append(
             {
                 "run": run_idx,

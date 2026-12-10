@@ -110,12 +110,87 @@ pub struct TalkerLayer {
     down: Linear,
 }
 
+/// Quantized embedding table kept in compact GGUF layout (`Q4_K`, `Q8_0`, etc.) so huge vocab
+/// tables like `talker.text_embd.weight` (`151936 x 2048` = 1.24 GB as F32) stay ~175-330 MB in
+/// RAM and dequantize only the ~30 requested token rows per verse on demand.
+struct QuantizedEmbedding {
+    vocab: usize,
+    dim: usize,
+    row_bytes: usize,
+    dtype: candle_core::quantized::GgmlDType,
+    data: Vec<u8>,
+    device: Device,
+}
+
+impl std::fmt::Debug for QuantizedEmbedding {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("QuantizedEmbedding")
+            .field("vocab", &self.vocab)
+            .field("dim", &self.dim)
+            .field("dtype", &self.dtype)
+            .field("bytes", &self.data.len())
+            .finish()
+    }
+}
+
+impl QuantizedEmbedding {
+    fn from_qtensor(qt: &candle_core::quantized::QTensor, device: &Device) -> Result<Self> {
+        let (vocab, dim) = qt.shape().dims2()?;
+        let dtype = qt.dtype();
+        let blk = dtype.block_size();
+        if dim % blk != 0 {
+            return Err(Error::Config(format!(
+                "embedding width {dim} not divisible by block_size {blk} for {dtype:?}"
+            )));
+        }
+        let row_bytes = (dim / blk) * dtype.type_size();
+        let data = qt.data()?.into_owned();
+        if data.len() < vocab * row_bytes {
+            return Err(Error::Config(format!(
+                "embedding byte size {} < expected {}",
+                data.len(),
+                vocab * row_bytes
+            )));
+        }
+        Ok(Self {
+            vocab,
+            dim,
+            row_bytes,
+            dtype,
+            data,
+            device: device.clone(),
+        })
+    }
+
+    fn index_select(&self, ids: &[u32]) -> Result<Tensor> {
+        let mut packed = Vec::with_capacity(ids.len() * self.row_bytes);
+        for &id in ids {
+            let row = id as usize;
+            if row >= self.vocab {
+                return Err(Error::Config(format!(
+                    "text token id {row} out of range for vocab {}",
+                    self.vocab
+                )));
+            }
+            let off = row * self.row_bytes;
+            packed.extend_from_slice(&self.data[off..off + self.row_bytes]);
+        }
+        let storage = candle_core::quantized::QStorage::from_data(
+            std::borrow::Cow::Owned(packed),
+            &Device::Cpu,
+            self.dtype,
+        )?;
+        let qt = candle_core::quantized::QTensor::new(storage, &[ids.len(), self.dim])?;
+        Ok(qt.dequantize(&self.device)?)
+    }
+}
+
 /// All talker weights (`talker.*` tensor names, as in talker-weights.h).
 #[derive(Debug)]
 pub struct TalkerWeights {
     cfg: TalkerConfig,
     codec_embedding: Tensor,
-    text_embedding: Tensor,
+    text_embedding: QuantizedEmbedding,
     text_fc1: Linear,
     text_fc2: Linear,
     codec_head: Linear,
@@ -132,7 +207,8 @@ impl TalkerWeights {
             return Err(Error::Config("invalid talker head layout".into()));
         }
         let codec_embedding = load_dense(gguf, "talker.codec_embd.weight", device)?;
-        let text_embedding = load_dense(gguf, "talker.text_embd.weight", device)?;
+        let text_q = gguf.load_qtensor("talker.text_embd.weight", &Device::Cpu)?;
+        let text_embedding = QuantizedEmbedding::from_qtensor(&text_q, device)?;
         let text_fc1 = load_linear(
             gguf,
             "talker.text_proj.fc1.weight",
@@ -261,9 +337,7 @@ impl Talker {
     /// (`fc1` -> SiLU -> `fc2`), giving `[n, hidden]`.
     pub fn project_text(&self, ids: &[u32]) -> Result<Tensor> {
         let w = &self.weights;
-        let device = w.text_embedding.device();
-        let idx = Tensor::from_vec(ids.to_vec(), ids.len(), device)?;
-        let emb = w.text_embedding.index_select(&idx, 0)?;
+        let emb = w.text_embedding.index_select(ids)?;
         let h = w.text_fc1.forward(&emb)?;
         let h = crate::nn::silu(&h)?;
         w.text_fc2.forward(&h)
