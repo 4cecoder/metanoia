@@ -26,7 +26,8 @@ pub use mediagrab::url::MediaKind;
 pub use mediagrab::GrabRequest;
 pub use model_download::{
     ensure_model_file, is_present as model_is_present, model_path, ModelDownloadError, ModelFile,
-    QWEN3_CODEC_Q4_K_M, QWEN3_CODEC_Q8_0, QWEN3_MODELS, QWEN3_TALKER_Q4_K_M, QWEN3_TALKER_Q8_0,
+    QWEN3_CODEC_Q4_K_M, QWEN3_CODEC_Q8_0, QWEN3_EDGE_LLM_0_6B_Q4_K_M, QWEN3_EDGE_LLM_1_7B_Q4_K_M,
+    QWEN3_MODELS, QWEN3_TALKER_Q4_K_M, QWEN3_TALKER_Q8_0,
 };
 
 use mediagrab::error::GrabError;

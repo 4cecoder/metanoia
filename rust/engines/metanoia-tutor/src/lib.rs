@@ -124,31 +124,48 @@ pub fn offline_greek_reply(ctx: &TutorContext, question: &str) -> String {
 
     // 3. Default warm guided walkthrough of the active verse + its standout Greek word
     if let Some(key) = pick_key_word(ctx) {
-        let pron = phonetic_greek(&key.original, &key.transliteration);
+        let pron = speakable_phonetic(&key.original, &key.transliteration);
+        let meaning = best_human_meaning(key);
         let morph = decode_morph(&key.morph);
-        let morph_part = if morph.is_empty() {
-            String::new()
-        } else {
-            format!(" It appears here as {morph}.")
-        };
-        let def_part = if key.definition.is_empty() {
-            String::new()
+        if !morph.is_empty() {
+            format!(
+                "In {}, listen for the Greek word {}, which means {}. Here it shows up as {}.",
+                ctx.reference, pron, meaning, morph
+            )
         } else {
             format!(
-                " In Koine Greek, it carries the sense of {}.",
-                clean_def(&key.definition)
+                "In {}, a key Greek word to notice is {}, which means {}.",
+                ctx.reference, pron, meaning
             )
-        };
-        format!(
-            "In {}, a standout Greek word is {}, pronounced {}. It translates as '{}'.{}{} Ask me to pronounce the full Greek line, parse the verbs, or quiz you!",
-            ctx.reference, key.original, pron, key.gloss, morph_part, def_part
-        )
+        }
     } else {
         format!(
-            "We are studying {}: \"{}\". Select a New Testament verse with Greek words loaded to unpack its original Greek lemma, pronunciation, and grammar.",
-            ctx.reference, ctx.verse_text
+            "We are looking at {}. Pick any verse with Greek words loaded and I will walk you through it.",
+            ctx.reference
         )
     }
+}
+
+const GREEK_STOP_STRONGS: &[&str] = &[
+    "G3588", "G2532", "G1161", "G3361", "G3756", "G1722", "G1519", "G1537", "G1063", "G3754",
+    "G846", "G3778", "G3739", "G4771", "G1473", "G1437", "G1487", "G2443", "G1909", "G4314",
+    "G5259", "G1223", "G3326", "G575", "G2596", "G4012", "G2228", "G5613", "G3767", "G235",
+    "G5037", "G3761", "G3366", "G1510", "G3779", "G3568", "G5101", "G5100",
+];
+
+fn is_stop_word(w: &TutorWord) -> bool {
+    let s = w.strongs.trim().to_ascii_uppercase();
+    if GREEK_STOP_STRONGS.contains(&s.as_str()) {
+        return true;
+    }
+    if w.morph.starts_with("T-")
+        || w.morph.starts_with("CONJ")
+        || w.morph.starts_with("PREP")
+        || w.morph.starts_with("PRT")
+    {
+        return true;
+    }
+    w.original.chars().count() < 4
 }
 
 fn find_mentioned_word<'a>(ctx: &'a TutorContext, q_lower: &str) -> Option<&'a TutorWord> {
@@ -164,47 +181,28 @@ fn find_mentioned_word<'a>(ctx: &'a TutorContext, q_lower: &str) -> Option<&'a T
 }
 
 fn pick_key_word(ctx: &TutorContext) -> Option<&TutorWord> {
-    // Prefer verbs or nouns with rich definitions over articles/conjunctions.
+    // Prefer meaningful verbs/nouns with clean human meanings, skipping articles and particles.
+    let meaningful = |w: &&TutorWord| !is_stop_word(w) && !best_human_meaning(w).is_empty();
     ctx.words
         .iter()
-        .find(|w| w.morph.starts_with('V') && !w.definition.is_empty())
+        .find(|w| meaningful(w) && w.morph.starts_with('V'))
         .or_else(|| {
             ctx.words
                 .iter()
-                .find(|w| w.morph.starts_with('N') && !w.definition.is_empty())
+                .find(|w| meaningful(w) && w.morph.starts_with('N'))
         })
-        .or_else(|| ctx.words.iter().find(|w| !w.definition.is_empty()))
+        .or_else(|| ctx.words.iter().find(meaningful))
+        .or_else(|| ctx.words.iter().find(|w| !is_stop_word(w)))
         .or_else(|| ctx.words.first())
 }
 
 fn explain_word(ctx: &TutorContext, w: &TutorWord) -> String {
-    let pron = phonetic_greek(&w.original, &w.transliteration);
+    let pron = speakable_phonetic(&w.original, &w.transliteration);
+    let meaning = best_human_meaning(w);
     let morph = decode_morph(&w.morph);
-    let mut out = format!(
-        "In {}, {} is pronounced {}, from the root lemma {} ({}). It is translated '{}'.",
-        ctx.reference,
-        w.original,
-        pron,
-        if w.lemma.is_empty() {
-            &w.original
-        } else {
-            &w.lemma
-        },
-        if w.strongs.is_empty() {
-            "Greek"
-        } else {
-            &w.strongs
-        },
-        w.gloss
-    );
+    let mut out = format!("In {}, {} means {}.", ctx.reference, pron, meaning);
     if !morph.is_empty() {
         out.push_str(&format!(" Grammatically, it is {morph}."));
-    }
-    if !w.definition.is_empty() {
-        out.push_str(&format!(
-            " Its core meaning is {}.",
-            clean_def(&w.definition)
-        ));
     }
     out
 }
@@ -216,16 +214,34 @@ fn pronounce_verse(ctx: &TutorContext) -> String {
     let sample: Vec<String> = ctx
         .words
         .iter()
-        .take(6)
+        .filter(|w| !is_stop_word(w))
+        .take(4)
         .map(|w| {
-            let p = phonetic_greek(&w.original, &w.transliteration);
-            format!("{p} ({})", w.gloss)
+            let p = speakable_phonetic(&w.original, &w.transliteration);
+            let m = best_human_meaning(w);
+            if m.is_empty() {
+                p
+            } else {
+                format!("{p}, meaning {m}")
+            }
         })
         .collect();
+    if sample.is_empty() {
+        return format!(
+            "Here is the opening Greek of {}: {}.",
+            ctx.reference,
+            ctx.words
+                .iter()
+                .take(5)
+                .map(|w| speakable_phonetic(&w.original, &w.transliteration))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
     format!(
-        "Here is how the opening Greek of {} sounds, word by word: {}. Try repeating those aloud, then ask me to parse the main verb!",
+        "Here are the key Greek words in {}: {}.",
         ctx.reference,
-        sample.join(", ")
+        sample.join("; ")
     )
 }
 
@@ -248,33 +264,24 @@ fn explain_grammar(ctx: &TutorContext) -> String {
     let parts: Vec<String> = verbs
         .into_iter()
         .map(|v| {
-            let pron = phonetic_greek(&v.original, &v.transliteration);
+            let pron = speakable_phonetic(&v.original, &v.transliteration);
             let morph = decode_morph(&v.morph);
-            format!(
-                "{} (pronounced {}, '{}') is {}",
-                v.original, pron, v.gloss, morph
-            )
+            let meaning = best_human_meaning(v);
+            format!("{pron}, meaning {meaning}, is {morph}")
         })
         .collect();
-    format!(
-        "Looking at the Greek grammar in {}: {}. Notice how the tense and voice shape the action of the verse.",
-        ctx.reference,
-        parts.join("; while ")
-    )
+    format!("In {}, {}.", ctx.reference, parts.join(", and "))
 }
 
 fn quiz_verse(ctx: &TutorContext) -> String {
     if let Some(w) = pick_key_word(ctx) {
-        let pron = phonetic_greek(&w.original, &w.transliteration);
+        let pron = speakable_phonetic(&w.original, &w.transliteration);
         format!(
-            "Quick Greek quiz from {}! What does the Greek word {}, pronounced {}, mean in this verse? Take a guess out loud, or say 'tell me' for the answer.",
-            ctx.reference, w.original, pron
+            "Quick Greek quiz from {}. What does the Greek word {} mean? Take a guess, or say tell me.",
+            ctx.reference, pron
         )
     } else {
-        format!(
-            "Open a verse with Greek interlinear words in {} to start a quick vocabulary quiz.",
-            ctx.reference
-        )
+        "Open a verse with Greek words loaded to start a vocabulary quiz.".to_owned()
     }
 }
 
@@ -391,8 +398,109 @@ pub fn phonetic_greek(greek: &str, existing_translit: &str) -> String {
     }
 }
 
-fn clean_def(raw: &str) -> String {
-    raw.trim().trim_end_matches('.').to_owned()
+/// Converts accented Latin transliterations (like `mḗ`, `paideía`) into clean plain-English
+/// phonetics that English-cloned TTS voices pronounce naturally.
+pub fn speakable_phonetic(greek: &str, existing_translit: &str) -> String {
+    let raw = phonetic_greek(greek, existing_translit);
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            'á' | 'à' | 'â' | 'ā' | 'ă' | 'Á' => out.push('a'),
+            'é' | 'è' | 'ê' | 'ě' | 'É' => out.push('e'),
+            'ḗ' | 'ē' | 'Ē' => out.push_str("ay"),
+            'í' | 'ì' | 'î' | 'ī' | 'Í' => out.push('i'),
+            'ó' | 'ò' | 'ô' | 'ō' | 'ṓ' | 'Ó' => out.push('o'),
+            'ú' | 'ù' | 'û' | 'ū' | 'Ú' => out.push('u'),
+            c if c.is_ascii_alphanumeric() || c == ' ' || c == '-' => out.push(c),
+            _ => {}
+        }
+    }
+    let trimmed = out.trim();
+    if trimmed.is_empty() {
+        raw
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+/// Strips Strong's dictionary markup (nested parentheticals, Strong's IDs, raw Greek Unicode,
+/// abbreviations like `i.e.` / `fig.`) into a concise, natural spoken English meaning.
+pub fn humanize_definition(raw: &str) -> String {
+    // 1. Strip all nested parentheticals (...)
+    let mut no_parens = String::with_capacity(raw.len());
+    let mut depth = 0u32;
+    for ch in raw.chars() {
+        match ch {
+            '(' => depth = depth.saturating_add(1),
+            ')' => depth = depth.saturating_sub(1),
+            _ if depth == 0 => no_parens.push(ch),
+            _ => {}
+        }
+    }
+
+    // 2. Remove Strong's codes (G1234 / H1234), raw Greek script, and dictionary tokens
+    let mut words = Vec::new();
+    for tok in no_parens.split_whitespace() {
+        let stripped = tok.trim_matches(|c: char| matches!(c, '"' | '\'' | ':' | ';' | ',' | '.'));
+        if stripped.is_empty() {
+            continue;
+        }
+        let is_strongs = stripped.len() >= 2
+            && matches!(stripped.as_bytes()[0], b'G' | b'H' | b'g' | b'h')
+            && stripped[1..].bytes().all(|b| b.is_ascii_digit());
+        if is_strongs {
+            continue;
+        }
+        if stripped.chars().any(|c| {
+            ('\u{0370}'..='\u{03FF}').contains(&c) || ('\u{1F00}'..='\u{1FFF}').contains(&c)
+        }) {
+            continue;
+        }
+        let lower = stripped.to_ascii_lowercase();
+        if matches!(
+            lower.as_str(),
+            "i.e" | "e.g" | "fig" | "lit" | "etc" | "x" | "adverb" | "conjunction" | "properly"
+        ) {
+            continue;
+        }
+        words.push(tok);
+    }
+
+    let joined = words.join(" ");
+    // Take first concise natural clause before `;` or `.`
+    let clause = joined
+        .split(';')
+        .next()
+        .unwrap_or(&joined)
+        .split('.')
+        .next()
+        .unwrap_or(&joined)
+        .trim()
+        .trim_matches(|c: char| matches!(c, ',' | ':' | ';' | '-' | '"' | '\''))
+        .trim();
+
+    if clause.len() > 95 {
+        clause
+            .chars()
+            .take(95)
+            .collect::<String>()
+            .trim_end()
+            .to_owned()
+    } else {
+        clause.to_owned()
+    }
+}
+
+fn best_human_meaning(w: &TutorWord) -> String {
+    let g = humanize_definition(&w.gloss);
+    if !g.is_empty() {
+        return g;
+    }
+    let d = humanize_definition(&w.definition);
+    if !d.is_empty() {
+        return d;
+    }
+    "a key biblical term".to_owned()
 }
 
 #[cfg(test)]
@@ -451,8 +559,53 @@ mod tests {
         assert!(quiz.contains("Quick Greek quiz"), "{quiz}");
 
         let specific = answer_turn(&ctx, "What does kosmon mean?", None);
-        assert!(specific.contains("G2889"), "{specific}");
+        assert!(specific.contains("kosmon"), "{specific}");
         assert!(specific.contains("accusative noun"), "{specific}");
+    }
+
+    #[test]
+    fn humanizes_strongs_markup_and_skips_particles_in_proverbs() {
+        let ctx = TutorContext {
+            reference: "Proverbs 23:4".into(),
+            verse_text: "Do not wear yourself out to get rich.".into(),
+            words: vec![
+                TutorWord {
+                    original: "μὴ".into(),
+                    transliteration: "mḗ".into(),
+                    lemma: "μή".into(),
+                    strongs: "G3361".into(),
+                    morph: String::new(),
+                    gloss: "(adverb) not, (conjunction) lest".into(),
+                    definition: "(adverb) not, (conjunction) lest; also (as an interrogative implying a negative answer (whereas G3756 (οὐ) expects an affirmative one)) whether.".into(),
+                },
+                TutorWord {
+                    original: "πλουσίῳ".into(),
+                    transliteration: "plousíos".into(),
+                    lemma: "πλούσιος".into(),
+                    strongs: "G4145".into(),
+                    morph: String::new(),
+                    gloss: "wealthy (literally or figuratively)".into(),
+                    definition: "wealthy; abounding with".into(),
+                },
+            ],
+        };
+        let quiz = offline_greek_reply(&ctx, "Quiz me on a Greek word");
+        assert!(quiz.contains("plousios"), "should skip particle μὴ: {quiz}");
+        assert!(
+            !quiz.contains("μὴ"),
+            "should not emit raw Greek in spoken reply: {quiz}"
+        );
+
+        let answer = offline_greek_reply(&ctx, "tell me");
+        assert!(answer.contains("wealthy"), "{answer}");
+        assert!(
+            !answer.contains('('),
+            "should strip parentheticals: {answer}"
+        );
+        assert!(
+            !answer.contains("G3756"),
+            "should strip Strong's codes: {answer}"
+        );
     }
 
     #[test]

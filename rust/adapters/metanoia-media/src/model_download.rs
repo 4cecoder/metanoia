@@ -52,6 +52,22 @@ pub const QWEN3_CODEC_Q8_0: ModelFile = ModelFile {
     size: 291_150_624,
 };
 
+/// Ultra-tiny Edge LLM: Qwen3 0.6B Q4_K_M (378 MiB; fast offline voice call & Greek tutor).
+pub const QWEN3_EDGE_LLM_0_6B_Q4_K_M: ModelFile = ModelFile {
+    name: "Qwen3-0.6B-Q4_K_M.gguf",
+    url: "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf",
+    sha256: "",
+    size: 396_705_472,
+};
+
+/// Compact Edge LLM: Qwen3 1.7B Q4_K_M (1.03 GiB; richer Greek/LXX exegesis on device).
+pub const QWEN3_EDGE_LLM_1_7B_Q4_K_M: ModelFile = ModelFile {
+    name: "Qwen3-1.7B-Q4_K_M.gguf",
+    url: "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf",
+    sha256: "",
+    size: 1_107_409_472,
+};
+
 /// All supported Qwen3-TTS GGUF files (fast Q4_K_M + studio Q8_0).
 pub const QWEN3_MODELS: &[ModelFile] = &[
     QWEN3_TALKER_Q4_K_M,

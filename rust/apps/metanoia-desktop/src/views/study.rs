@@ -212,17 +212,18 @@ fn live_greek_call_panel(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) 
                 super::avatar::draw_chibi_avatar(
                     ui,
                     &state.settings.selected_voice,
-                    48.0,
+                    68.0,
                     speaking,
                     thinking,
                     true,
                 );
-                ui.add_space(space::XS);
+                ui.add_space(space::SM);
 
                 ui.vertical(|ui| {
                     ui.label(
                         RichText::new(format!(
-                            "Greek Tutor Call · {}",
+                            "Live Call · {} · {}",
+                            super::avatar::friendly_subtitle(&state.settings.selected_voice),
                             if ctx.reference.is_empty() {
                                 "Select a verse"
                             } else {
@@ -234,6 +235,27 @@ fn live_greek_call_panel(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) 
                         .color(p.fg_primary),
                     );
                     ui.label(RichText::new(call_status).size(size::SM).color(ring_color));
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        for (vid, label) in [
+                            ("scourby", "Scourby"),
+                            ("lennox", "Lennox"),
+                            ("roumie", "Roumie"),
+                            ("mari", "Mari"),
+                            ("dawkins", "Dawkins"),
+                            ("tovia", "Tovia"),
+                        ] {
+                            let active = state.settings.selected_voice.eq_ignore_ascii_case(vid);
+                            if pill_button(ui, label, active).clicked() && !active {
+                                actions.push(Action::UpdateSettings {
+                                    patch: metanoia_state::SettingsPatch {
+                                        selected_voice: Some(vid.to_string()),
+                                        ..Default::default()
+                                    },
+                                });
+                            }
+                        }
+                    });
                 });
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

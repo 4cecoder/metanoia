@@ -15,7 +15,8 @@ use metanoia_media::{
     ensure_model_file, model_download::sha256_file, read_clip_samples, suggest_clip,
     trim_and_write_wav, trim_samples, waveform_peaks, ClipRange, GrabRequest, HttpClient,
     MediaService, ModelFile, ReqwestHttpClient, QWEN3_CODEC_Q4_K_M, QWEN3_CODEC_Q8_0,
-    QWEN3_TALKER_Q4_K_M, QWEN3_TALKER_Q8_0, TARGET_SAMPLE_RATE,
+    QWEN3_EDGE_LLM_0_6B_Q4_K_M, QWEN3_EDGE_LLM_1_7B_Q4_K_M, QWEN3_TALKER_Q4_K_M, QWEN3_TALKER_Q8_0,
+    TARGET_SAMPLE_RATE,
 };
 use serde::Serialize;
 
@@ -501,6 +502,22 @@ pub fn catalog_json(models_dir: &Path) -> String {
             "https://huggingface.co/lmz/candle-whisper/resolve/02d8350e5402f18725eadb6101b4963d181b0b5e/tokenizer-tiny.json",
             "dfc530298b6fbed1a97c6472c575b026453706e2a204c7f7038f2c9d208b0759",
             2_480_452u64,
+        ),
+        (
+            "qwen3_edge_llm_0_6b",
+            "Qwen3 0.6B Edge LLM · Fast Voice Call (Q4_K_M, 378 MB)",
+            QWEN3_EDGE_LLM_0_6B_Q4_K_M.name,
+            QWEN3_EDGE_LLM_0_6B_Q4_K_M.url,
+            QWEN3_EDGE_LLM_0_6B_Q4_K_M.sha256,
+            QWEN3_EDGE_LLM_0_6B_Q4_K_M.size,
+        ),
+        (
+            "qwen3_edge_llm_1_7b",
+            "Qwen3 1.7B Edge LLM · Deep Study (Q4_K_M, 1.03 GB)",
+            QWEN3_EDGE_LLM_1_7B_Q4_K_M.name,
+            QWEN3_EDGE_LLM_1_7B_Q4_K_M.url,
+            QWEN3_EDGE_LLM_1_7B_Q4_K_M.sha256,
+            QWEN3_EDGE_LLM_1_7B_Q4_K_M.size,
         ),
         (
             "chibi_avatar_sdxs",
