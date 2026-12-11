@@ -53,6 +53,17 @@ fn run() -> Result<(), String> {
         Some(p) => Some(VoiceRegistry::load(p, &base).map_err(|e| e.to_string())?),
         None => None,
     };
+    if opts.threads.is_none() {
+        let headroom = metanoia_qwen::cpu::preflight_headroom();
+        eprintln!(
+            "metanoia-tts: preflight headroom={:?} threads={} prefetch_max={} ({})",
+            headroom.tier,
+            headroom.recommended_threads,
+            headroom.max_prefetch_verses,
+            headroom.advisory
+        );
+        opts.threads = Some(headroom.recommended_threads);
+    }
     let tts = QwenTts::load(&model_dir, &opts).map_err(|e| format!("model load: {e}"))?;
     let mut engine = QwenEngine::new(tts, registry.as_ref());
     let info = WorkerInfo {

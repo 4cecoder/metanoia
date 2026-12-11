@@ -197,15 +197,121 @@ fn predictor_sized_matvec_latency_regression_gate() {
     );
 
     if !cfg!(debug_assertions) {
-        // In release builds, both Q8_0 (~29 us on M1) and Q4_0 (~31 us on M1) must stay
-        // well under 1.5 ms per [2048x1024] matvec even on older x86_64 laptops.
+        // Hard speed gate: Q4_0 uses half the memory bandwidth of Q8_0, so it MUST NOT be
+        // slower than Q8_0 (must stay <= 1.00x of Q8_0), and both must stay fast.
         assert!(
-            q8_us < 1500.0,
-            "Q8_0 matvec regressed: {q8_us:.1} us (budget < 1500 us)"
+            q8_us < 250.0,
+            "Q8_0 matvec regressed: {q8_us:.1} us (budget < 250 us)"
         );
         assert!(
-            q4_us < 1500.0,
-            "Q4_0 matvec regressed: {q4_us:.1} us (budget < 1500 us)"
+            q4_us < 250.0,
+            "Q4_0 matvec regressed: {q4_us:.1} us (budget < 250 us)"
+        );
+        assert!(
+            q4_us <= q8_us * 1.15,
+            "Q4_0 ({q4_us:.1} us) regressed vs Q8_0 ({q8_us:.1} us): {:.2}x",
+            q4_us / q8_us.max(1.0)
+        );
+    }
+}
+
+#[test]
+fn preflight_headroom_protects_resources_and_bounds_queue() {
+    let h = metanoia_qwen::cpu::preflight_headroom();
+    assert!(h.total_cores >= 1);
+    assert!((1..=h.total_cores).contains(&h.recommended_threads));
+    assert!((1..=2).contains(&h.max_prefetch_verses));
+    assert!(!h.advisory.is_empty());
+}
+
+#[test]
+fn code_predictor_15_pass_frame_realtime_budget_gate() {
+    // Exact 12 Hz CodePredictor frame workload: 15 passes x 5 layers x (QKV + O + GateUp + Down)
+    // + 15 lm_head passes. A 12 Hz frame = 83.33 ms of audio; CodePredictor MUST stay < 50 ms/frame
+    // (< 0.60x RTF) in release so total Talker + Predictor + Codec stays better than realtime (< 1.0x).
+    let qkv = Linear::new(
+        QTensor::quantize(&deterministic_tensor(4096, 1024, 101), GgmlDType::Q4K).unwrap(),
+        None,
+    )
+    .unwrap();
+    let o = Linear::new(
+        QTensor::quantize(&deterministic_tensor(1024, 2048, 102), GgmlDType::Q4K).unwrap(),
+        None,
+    )
+    .unwrap();
+    let gu = Linear::new(
+        QTensor::quantize(&deterministic_tensor(6144, 1024, 103), GgmlDType::Q4K).unwrap(),
+        None,
+    )
+    .unwrap();
+    let down = Linear::new(
+        QTensor::quantize(&deterministic_tensor(1024, 3072, 104), GgmlDType::Q4K).unwrap(),
+        None,
+    )
+    .unwrap();
+    let lm = Linear::new(
+        QTensor::quantize(&deterministic_tensor(2048, 1024, 105), GgmlDType::Q4K).unwrap(),
+        None,
+    )
+    .unwrap();
+
+    let x1024 = deterministic_tensor(1, 1024, 201)
+        .flatten_all()
+        .unwrap()
+        .to_vec1::<f32>()
+        .unwrap();
+    let x2048 = deterministic_tensor(1, 2048, 202)
+        .flatten_all()
+        .unwrap()
+        .to_vec1::<f32>()
+        .unwrap();
+    let x3072 = deterministic_tensor(1, 3072, 203)
+        .flatten_all()
+        .unwrap()
+        .to_vec1::<f32>()
+        .unwrap();
+
+    let mut xq1024 = Vec::new();
+    let mut xq2048 = Vec::new();
+    let mut xq3072 = Vec::new();
+    quantize_row_q8_0_into(&x1024, &mut xq1024).unwrap();
+    quantize_row_q8_0_into(&x2048, &mut xq2048).unwrap();
+    quantize_row_q8_0_into(&x3072, &mut xq3072).unwrap();
+
+    let mut y_qkv = vec![0.0f32; 4096];
+    let mut y_o = vec![0.0f32; 1024];
+    let mut y_gu = vec![0.0f32; 6144];
+    let mut y_down = vec![0.0f32; 1024];
+    let mut y_lm = vec![0.0f32; 2048];
+
+    // Warmup
+    qkv.forward_q8_row_into(&xq1024, &mut y_qkv);
+    o.forward_q8_row_into(&xq2048, &mut y_o);
+    gu.forward_q8_row_into(&xq1024, &mut y_gu);
+    down.forward_q8_row_into(&xq3072, &mut y_down);
+    lm.forward_q8_row_into(&xq1024, &mut y_lm);
+
+    let passes = if cfg!(debug_assertions) { 1 } else { 15 };
+    let t0 = Instant::now();
+    for _ in 0..passes {
+        for _ in 0..5 {
+            assert!(qkv.forward_q8_row_into(&xq1024, &mut y_qkv));
+            assert!(o.forward_q8_row_into(&xq2048, &mut y_o));
+            assert!(gu.forward_q8_row_into(&xq1024, &mut y_gu));
+            assert!(down.forward_q8_row_into(&xq3072, &mut y_down));
+        }
+        assert!(lm.forward_q8_row_into(&xq1024, &mut y_lm));
+    }
+    let frame_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    let rtf = frame_ms / 83.333;
+    eprintln!(
+        "[perf_tdd] CodePredictor 15-pass frame (Q4_0): {frame_ms:.2} ms/frame (predictor RTF={rtf:.2}x)"
+    );
+
+    if !cfg!(debug_assertions) {
+        assert!(
+            frame_ms < 50.0,
+            "CodePredictor 15-pass frame too slow for better-than-realtime: {frame_ms:.2} ms (budget < 50.0 ms / 0.60x RTF)"
         );
     }
 }

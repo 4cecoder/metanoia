@@ -211,10 +211,16 @@ impl Engine for QwenEngine {
         params.language = language_name(&req.language);
         let mut stats = SynthStats::default();
         for unit in split_units(&req.text, DEFAULT_MAX_CHARS) {
+            // Dynamic runaway guard: bound max_new proportionally to unit length (~12 Hz frames,
+            // ~14 chars/sec speech -> ~0.85 frames/char, with generous 2.5x safety margin + 72f floor)
+            // so a missed EOS on any voice can never burn minutes generating 120s of silence/gibberish.
+            let mut unit_params = params.clone();
+            let est_frames = (unit.chars().count() * 2 + 72).clamp(96, 480);
+            unit_params.max_new = unit_params.max_new.min(est_frames);
             let mut stopped = false;
             let s = self
                 .tts
-                .synthesize(&unit, &voice, &params, |c: QChunk| {
+                .synthesize(&unit, &voice, &unit_params, |c: QChunk| {
                     let n = c.samples.len();
                     let ok = sink(AudioChunk {
                         samples: c.samples,

@@ -464,7 +464,8 @@ impl Q4Matrix {
             return;
         }
 
-        let chunk = (out / (rayon::current_num_threads() * 4)).clamp(16, 128) & !3;
+        let threads = rayon::current_num_threads().max(1);
+        let chunk = (out.div_ceil(threads)).clamp(64, 512) & !3;
         let chunk = chunk.max(4);
         y[..out]
             .par_chunks_mut(chunk)
@@ -933,32 +934,58 @@ mod neon_dotprod {
         x: &[super::Q8Block],
     ) -> [f32; 4] {
         use std::arch::aarch64::{
-            float32x4_t, vandq_u8, vcvtq_f32_s32, vdotq_s32, vdupq_n_f32, vdupq_n_s8, vdupq_n_u8,
-            vfmaq_f32, vgetq_lane_f32, vld1q_u8, vreinterpretq_s8_u8, vshrq_n_u8, vsubq_s8,
+            float32x4_t, vandq_u8, vcvtq_f32_s32, vdotq_s32, vdupq_n_f32, vdupq_n_s32, vdupq_n_s8,
+            vdupq_n_u8, vfmaq_f32, vgetq_lane_f32, vld1q_s8, vld1q_u8, vnegq_s32,
+            vreinterpretq_s8_u8, vshlq_n_s32, vshrq_n_u8,
         };
         let nb = x.len();
         if scales.iter().any(|s| s.len() < nb) || qs.iter().any(|q| q.len() < nb) {
             return [0.0; 4];
         }
+        let pairs = nb / 2;
         unsafe {
             let zero = vdupq_n_s32(0);
+            let ones = vdupq_n_s8(1);
             let mask = vdupq_n_u8(0x0F);
-            let bias = vdupq_n_s8(8);
-            let mut acc: [float32x4_t; 4] = [vdupq_n_f32(0.0); 4];
-            for ib in 0..nb {
-                let xb = x.get_unchecked(ib);
-                let x_lo = vld1q_s8(xb.qs.as_ptr());
-                let x_hi = vld1q_s8(xb.qs.as_ptr().add(16));
-                let xd = xb.d;
+            let mut even: [float32x4_t; 4] = [vdupq_n_f32(0.0); 4];
+            let mut odd: [float32x4_t; 4] = [vdupq_n_f32(0.0); 4];
+            for p in 0..pairs {
+                let i0 = 2 * p;
+                let i1 = i0 + 1;
+                let xb0 = x.get_unchecked(i0);
+                let x0_lo = vld1q_s8(xb0.qs.as_ptr());
+                let x0_hi = vld1q_s8(xb0.qs.as_ptr().add(16));
+                let xd0 = xb0.d;
+                // Share -8 * sum(x) across all 4 weight rows (eliminates 8 vsubq_s8 per block!)
+                let x0_sum = vdotq_s32(vdotq_s32(zero, ones, x0_lo), ones, x0_hi);
+                let neg8_x0 = vnegq_s32(vshlq_n_s32::<3>(x0_sum));
+
+                let xb1 = x.get_unchecked(i1);
+                let x1_lo = vld1q_s8(xb1.qs.as_ptr());
+                let x1_hi = vld1q_s8(xb1.qs.as_ptr().add(16));
+                let xd1 = xb1.d;
+                let x1_sum = vdotq_s32(vdotq_s32(zero, ones, x1_lo), ones, x1_hi);
+                let neg8_x1 = vnegq_s32(vshlq_n_s32::<3>(x1_sum));
+
                 for r in 0..4 {
-                    let p = vld1q_u8(qs[r].get_unchecked(ib).as_ptr());
-                    let w_lo = vsubq_s8(vreinterpretq_s8_u8(vandq_u8(p, mask)), bias);
-                    let w_hi = vsubq_s8(vreinterpretq_s8_u8(vshrq_n_u8::<4>(p)), bias);
-                    let l = vdotq_s32(vdotq_s32(zero, w_lo, x_lo), w_hi, x_hi);
-                    acc[r] = vfmaq_f32(
-                        acc[r],
-                        vcvtq_f32_s32(l),
-                        vdupq_n_f32(*scales[r].get_unchecked(ib) * xd),
+                    let p0 = vld1q_u8(qs[r].get_unchecked(i0).as_ptr());
+                    let w0_lo = vreinterpretq_s8_u8(vandq_u8(p0, mask));
+                    let w0_hi = vreinterpretq_s8_u8(vshrq_n_u8::<4>(p0));
+                    let l0 = vdotq_s32(vdotq_s32(neg8_x0, w0_lo, x0_lo), w0_hi, x0_hi);
+                    even[r] = vfmaq_f32(
+                        even[r],
+                        vcvtq_f32_s32(l0),
+                        vdupq_n_f32(*scales[r].get_unchecked(i0) * xd0),
+                    );
+
+                    let p1 = vld1q_u8(qs[r].get_unchecked(i1).as_ptr());
+                    let w1_lo = vreinterpretq_s8_u8(vandq_u8(p1, mask));
+                    let w1_hi = vreinterpretq_s8_u8(vshrq_n_u8::<4>(p1));
+                    let l1 = vdotq_s32(vdotq_s32(neg8_x1, w1_lo, x1_lo), w1_hi, x1_hi);
+                    odd[r] = vfmaq_f32(
+                        odd[r],
+                        vcvtq_f32_s32(l1),
+                        vdupq_n_f32(*scales[r].get_unchecked(i1) * xd1),
                     );
                 }
             }
@@ -966,7 +993,25 @@ mod neon_dotprod {
                 (vgetq_lane_f32::<0>(v) + vgetq_lane_f32::<1>(v))
                     + (vgetq_lane_f32::<2>(v) + vgetq_lane_f32::<3>(v))
             };
-            [hsum(acc[0]), hsum(acc[1]), hsum(acc[2]), hsum(acc[3])]
+            let mut out = [0f32; 4];
+            for r in 0..4 {
+                let mut sumf = hsum(even[r]) + hsum(odd[r]);
+                if nb & 1 == 1 {
+                    let ib = nb - 1;
+                    let xb = x.get_unchecked(ib);
+                    let x_lo = vld1q_s8(xb.qs.as_ptr());
+                    let x_hi = vld1q_s8(xb.qs.as_ptr().add(16));
+                    let x_sum = vdotq_s32(vdotq_s32(zero, ones, x_lo), ones, x_hi);
+                    let neg8_x = vnegq_s32(vshlq_n_s32::<3>(x_sum));
+                    let p = vld1q_u8(qs[r].get_unchecked(ib).as_ptr());
+                    let w_lo = vreinterpretq_s8_u8(vandq_u8(p, mask));
+                    let w_hi = vreinterpretq_s8_u8(vshrq_n_u8::<4>(p));
+                    let l = vdotq_s32(vdotq_s32(neg8_x, w_lo, x_lo), w_hi, x_hi);
+                    sumf += hsum(vcvtq_f32_s32(l)) * (*scales[r].get_unchecked(ib) * xb.d);
+                }
+                out[r] = sumf;
+            }
+            out
         }
     }
 

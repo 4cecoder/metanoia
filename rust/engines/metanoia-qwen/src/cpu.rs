@@ -296,6 +296,102 @@ pub fn fast_core_ids(cpus: &[(usize, u64)]) -> Vec<usize> {
     ids
 }
 
+/// System resource headroom tier computed at preflight to protect UI smoothness, battery, and RAM.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HeadroomTier {
+    /// Plugged in / full P-core clock with plenty of RAM: maximum prefetch & throughput.
+    Full,
+    /// Moderate core count or RAM: reserve 1 core for UI/audio, single-verse lookahead.
+    Balanced,
+    /// Low Power Mode or constrained cores: conservative threads & queue depth to avoid stutter.
+    Saver,
+}
+
+/// Preflight hardware & resource headroom budget used by TTS worker, call stage, and prefetch queue.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PreflightHeadroom {
+    pub tier: HeadroomTier,
+    pub low_power_mode: bool,
+    pub total_cores: usize,
+    pub perf_cores: usize,
+    pub recommended_threads: usize,
+    /// Maximum verses allowed in the background prefetch queue ahead of active playback.
+    pub max_prefetch_verses: usize,
+    pub recommended_quant: String,
+    pub advisory: String,
+}
+
+/// Detects macOS Low Power Mode (`pmset -g` -> `lowpowermode 1`). Returns `false` elsewhere.
+pub fn detect_low_power_mode() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("pmset")
+            .arg("-g")
+            .output()
+            .ok()
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .is_some_and(|s| {
+                s.lines().any(|line| {
+                    let trimmed = line.trim();
+                    trimmed.starts_with("lowpowermode") && trimmed.ends_with('1')
+                })
+            })
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
+/// Computes a safe, adaptive preflight resource budget so TTS + Edge LLM never starve UI or audio.
+pub fn preflight_headroom() -> PreflightHeadroom {
+    let total_cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let perf_cores = performance_cores().clamp(1, total_cores);
+    let low_power_mode = detect_low_power_mode();
+
+    let (tier, recommended_threads, max_prefetch_verses, recommended_quant, advisory) =
+        if low_power_mode {
+            (
+                HeadroomTier::Saver,
+                perf_cores.clamp(1, 4),
+                1,
+                "Q4_K_M".to_owned(),
+                "Low Power Mode active: using Q4_K_M and bounded 1-verse prefetch for smooth audio."
+                    .to_owned(),
+            )
+        } else if perf_cores >= 4 && !cfg!(target_os = "android") {
+            (
+                HeadroomTier::Full,
+                perf_cores,
+                2,
+                "Q4_K_M".to_owned(),
+                format!(
+                    "Full headroom ({perf_cores} P-cores): pipelined 2-verse prefetch enabled."
+                ),
+            )
+        } else {
+            (
+                HeadroomTier::Balanced,
+                perf_cores.max(1),
+                1,
+                "Q4_K_M".to_owned(),
+                format!("Balanced headroom ({perf_cores} P-cores): 1-verse lookahead queue."),
+            )
+        };
+
+    PreflightHeadroom {
+        tier,
+        low_power_mode,
+        total_cores,
+        perf_cores,
+        recommended_threads,
+        max_prefetch_verses,
+        recommended_quant,
+        advisory,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
