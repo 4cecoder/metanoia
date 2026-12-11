@@ -3114,7 +3114,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-asr"
-version = "2026.12.9"
+version = "2026.12.12"
 dependencies = [
  "candle-core",
  "hound",
@@ -3126,7 +3126,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-assets"
-version = "2026.12.9"
+version = "2026.12.12"
 dependencies = [
  "hex",
  "serde",
@@ -3139,7 +3139,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-chibi"
-version = "2026.12.9"
+version = "2026.12.12"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -3152,7 +3152,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-content"
-version = "2026.12.9"
+version = "2026.12.12"
 dependencies = [
  "clap",
  "hex",
@@ -3173,7 +3173,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-control"
-version = "2026.12.9"
+version = "2026.12.12"
 dependencies = [
  "crossbeam-channel",
  "metanoia-protocol",
@@ -3184,7 +3184,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-core"
-version = "2026.12.9"
+version = "2026.12.12"
 dependencies = [
  "serde",
  "serde_json",
@@ -3193,7 +3193,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-db"
-version = "2026.12.9"
+version = "2026.12.12"
 dependencies = [
  "regex",
  "rusqlite",
@@ -3204,7 +3204,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-desktop"
-version = "2026.12.9"
+version = "2026.12.12"
 dependencies = [
  "base64 0.22.1",
  "cpal",
@@ -3221,6 +3221,7 @@ dependencies = [
  "metanoia-llm",
  "metanoia-media",
  "metanoia-protocol",
+ "metanoia-qwen",
  "metanoia-runtime",
  "metanoia-state",
  "metanoia-telemetry",
@@ -3235,7 +3236,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-glass"
-version = "2026.12.9"
+version = "2026.12.12"
 dependencies = [
  "bytemuck",
  "eframe",
@@ -3246,7 +3247,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-harness"
-version = "2026.12.9"
+version = "2026.12.12"
 dependencies = [
  "clap",
  "flate2",
@@ -3266,7 +3267,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-insights"
-version = "2026.12.9"
+version = "2026.12.12"
 dependencies = [
  "metanoia-core",
  "metanoia-telemetry",
@@ -3280,7 +3281,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-jni"
-version = "2026.12.9"
+version = "2026.12.12"
 dependencies = [
  "jni 0.21.1",
  "metanoia-asr",
@@ -3301,7 +3302,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-llm"
-version = "2026.12.9"
+version = "2026.12.12"
 dependencies = [
  "reqwest",
  "serde_json",
@@ -3310,7 +3311,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-media"
-version = "2026.12.9"
+version = "2026.12.12"
 dependencies = [
  "hex",
  "hound",
@@ -3326,7 +3327,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-protocol"
-version = "2026.12.9"
+version = "2026.12.12"
 dependencies = [
  "serde",
  "serde_json",
@@ -3336,7 +3337,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-qwen"
-version = "2026.12.9"
+version = "2026.12.12"
 dependencies = [
  "bytemuck",
  "candle-core",
@@ -3352,7 +3353,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-runtime"
-version = "2026.12.9"
+version = "2026.12.12"
 dependencies = [
  "crossbeam-channel",
  "metanoia-core",
@@ -3367,7 +3368,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-scrape"
-version = "2026.12.9"
+version = "2026.12.12"
 dependencies = [
  "reqwest",
  "scraper",
@@ -3377,7 +3378,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-state"
-version = "2026.12.9"
+version = "2026.12.12"
 dependencies = [
  "serde",
  "serde_json",
@@ -3385,7 +3386,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-sync"
-version = "2026.12.9"
+version = "2026.12.12"
 dependencies = [
  "proptest",
  "rusqlite",
@@ -3397,7 +3398,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-telemetry"
-version = "2026.12.9"
+version = "2026.12.12"
 dependencies = [
  "serde",
  "serde_json",
@@ -3409,7 +3410,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-tts"
-version = "2026.12.9"
+version = "2026.12.12"
 dependencies = [
  "hound",
  "reqwest",
@@ -3421,7 +3422,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-tts-worker"
-version = "2026.12.9"
+version = "2026.12.12"
 dependencies = [
  "metanoia-qwen",
  "metanoia-tts",
@@ -3431,7 +3432,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-tutor"
-version = "2026.12.9"
+version = "2026.12.12"
 dependencies = [
  "candle-core",
  "candle-transformers",
@@ -3443,7 +3444,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-ui"
-version = "2026.12.9"
+version = "2026.12.12"
 dependencies = [
  "egui",
  "egui_extras",
@@ -3453,7 +3454,7 @@ dependencies = [
 
 [[package]]
 name = "metanoia-update"
-version = "2026.12.9"
+version = "2026.12.12"
 dependencies = [
  "hex",
  "reqwest",

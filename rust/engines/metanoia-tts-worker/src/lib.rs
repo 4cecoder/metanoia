@@ -212,10 +212,10 @@ impl Engine for QwenEngine {
         let mut stats = SynthStats::default();
         for unit in split_units(&req.text, DEFAULT_MAX_CHARS) {
             // Dynamic runaway guard: bound max_new proportionally to unit length (~12 Hz frames,
-            // ~14 chars/sec speech -> ~0.85 frames/char, with generous 2.5x safety margin + 72f floor)
-            // so a missed EOS on any voice can never burn minutes generating 120s of silence/gibberish.
+            // ~15 chars/sec speech -> ~0.80 frames/char, bounded to 1.5x + 48f margin) so a missed
+            // EOS on any voice can never burn minutes or exceed ~11s on a single-sentence verse.
             let mut unit_params = params.clone();
-            let est_frames = (unit.chars().count() * 2 + 72).clamp(96, 480);
+            let est_frames = (unit.chars().count() * 3 / 2 + 48).clamp(72, 420);
             unit_params.max_new = unit_params.max_new.min(est_frames);
             let mut stopped = false;
             let s = self

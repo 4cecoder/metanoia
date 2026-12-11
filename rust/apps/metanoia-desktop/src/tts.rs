@@ -1034,6 +1034,16 @@ impl AudioSink for DesktopAudioSink {
         // Pipeline: verse N+1 synthesizes while verse N plays, so a chapter reads without a
         // synthesis pause at every verse boundary (founder: "it pauses in between each verse").
         // Each verse's start position is remembered; its highlight fires when playback gets there.
+        let headroom = metanoia_qwen::cpu::preflight_headroom();
+        let adaptive_lookahead_secs = match headroom.tier {
+            metanoia_qwen::cpu::HeadroomTier::Full => MAX_LOOKAHEAD_SECS,
+            metanoia_qwen::cpu::HeadroomTier::Balanced => MAX_LOOKAHEAD_SECS.min(12.0),
+            metanoia_qwen::cpu::HeadroomTier::Saver => MAX_LOOKAHEAD_SECS.min(6.0),
+        };
+        let adaptive_plan_window = match headroom.tier {
+            metanoia_qwen::cpu::HeadroomTier::Saver => headroom.max_prefetch_verses.max(1),
+            _ => PLAN_WINDOW_VERSES,
+        };
         let mut marks: VecDeque<(u16, u64)> = VecDeque::new();
         // Playback is held until the speed estimator says the queued verses cover the predicted
         // render time of what follows: one short wait up front, then no stalls.
@@ -1044,9 +1054,9 @@ impl AudioSink for DesktopAudioSink {
             if !self.wait_while_paused(gen) {
                 return;
             }
-            // Bound the lookahead so Stop/Pause stay instant.
+            // Bound the lookahead so Stop/Pause stay instant and constrained hosts keep headroom.
             while self.generation.load(Ordering::SeqCst) == gen
-                && self.lookahead_secs() > MAX_LOOKAHEAD_SECS
+                && self.lookahead_secs() > adaptive_lookahead_secs
             {
                 self.emit_due(&mut marks, &emit);
                 std::thread::sleep(Duration::from_millis(20));
@@ -1126,7 +1136,7 @@ impl AudioSink for DesktopAudioSink {
                                 let upcoming: Vec<&str> = verses
                                     .iter()
                                     .skip(index + 1)
-                                    .take(PLAN_WINDOW_VERSES)
+                                    .take(adaptive_plan_window)
                                     .map(|v| v.text.as_str())
                                     .collect();
                                 let go = self

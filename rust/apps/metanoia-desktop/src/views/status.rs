@@ -2,7 +2,11 @@
 //! (inspired by the classic Zig Metanoia status bar): passage & selection on the left, live TTS
 //! narrator telemetry, LAN cache indicator, and build version on the right.
 
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
 use egui::{Color32, CornerRadius, Rect, RichText, Stroke, Ui};
+use metanoia_qwen::cpu::{preflight_headroom, HeadroomTier, PreflightHeadroom};
 use metanoia_state::{Job, State, TtsStatus};
 use metanoia_ui::tokens::size;
 use metanoia_ui::{current_palette, toast};
@@ -13,6 +17,20 @@ use crate::glass::GlassPanels;
 
 const DISCORD_GREEN: Color32 = Color32::from_rgb(0x23, 0xA5, 0x5A);
 const GOLD_ACCENT: Color32 = Color32::from_rgb(0xD4, 0xAF, 0x37);
+const AMBER_WARN: Color32 = Color32::from_rgb(0xF5, 0x9E, 0x0B);
+
+fn cached_headroom() -> PreflightHeadroom {
+    static CACHE: OnceLock<Mutex<(Instant, PreflightHeadroom)>> = OnceLock::new();
+    let lock = CACHE.get_or_init(|| Mutex::new((Instant::now(), preflight_headroom())));
+    if let Ok(mut guard) = lock.lock() {
+        if guard.0.elapsed() >= Duration::from_secs(10) {
+            *guard = (Instant::now(), preflight_headroom());
+        }
+        guard.1.clone()
+    } else {
+        preflight_headroom()
+    }
+}
 
 pub fn show(
     ui: &mut Ui,
@@ -86,13 +104,68 @@ pub fn show(
                     bar_sep(ui);
 
                     // LAN cache indicator
-                    ui.label(
-                        RichText::new("LAN :8788")
-                            .size(size::XS)
-                            .monospace()
-                            .color(p.fg_muted),
+                    if rect.width() >= 640.0 {
+                        ui.label(
+                            RichText::new("LAN :8788")
+                                .size(size::XS)
+                                .monospace()
+                                .color(p.fg_muted),
+                        );
+                        status_dot(ui, DISCORD_GREEN);
+                        bar_sep(ui);
+                    }
+
+                    // Adaptive Preflight Headroom indicator (morphs cleanly with window width)
+                    let headroom = cached_headroom();
+                    let (hr_dot, hr_text) = match headroom.tier {
+                        HeadroomTier::Full => (
+                            DISCORD_GREEN,
+                            if rect.width() >= 760.0 {
+                                format!("Full · {}T", headroom.recommended_threads)
+                            } else {
+                                format!("{}T", headroom.recommended_threads)
+                            },
+                        ),
+                        HeadroomTier::Balanced => (
+                            GOLD_ACCENT,
+                            if rect.width() >= 760.0 {
+                                format!("Balanced · {}T", headroom.recommended_threads)
+                            } else {
+                                format!("{}T", headroom.recommended_threads)
+                            },
+                        ),
+                        HeadroomTier::Saver => (
+                            AMBER_WARN,
+                            if rect.width() >= 760.0 {
+                                if headroom.low_power_mode {
+                                    format!("Low Power · {}T", headroom.recommended_threads)
+                                } else {
+                                    format!("Saver · {}T", headroom.recommended_threads)
+                                }
+                            } else if headroom.low_power_mode {
+                                "LP".to_owned()
+                            } else {
+                                format!("{}T", headroom.recommended_threads)
+                            },
+                        ),
+                    };
+                    let hr_resp =
+                        ui.label(RichText::new(hr_text).size(size::XS).monospace().color(
+                            if headroom.tier == HeadroomTier::Saver {
+                                AMBER_WARN
+                            } else {
+                                p.fg_muted
+                            },
+                        ));
+                    let hr_tip = format!(
+                        "{} (cores: {}, threads: {}, prefetch cap: {} verse(s))",
+                        headroom.advisory,
+                        headroom.total_cores,
+                        headroom.recommended_threads,
+                        headroom.max_prefetch_verses
                     );
-                    status_dot(ui, DISCORD_GREEN);
+                    hr_resp.on_hover_text(hr_tip);
+                    status_dot(ui, hr_dot);
                     bar_sep(ui);
 
                     // Live Voice / TTS telemetry

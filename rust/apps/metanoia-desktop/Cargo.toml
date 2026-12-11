@@ -19,6 +19,7 @@ metanoia-runtime = { workspace = true }
 metanoia-telemetry = { workspace = true }
 metanoia-media = { workspace = true, features = ["net"] }
 metanoia-llm = { workspace = true }
+metanoia-qwen = { workspace = true }
 metanoia-tutor = { workspace = true }
 metanoia-update = { workspace = true }
 # Local time for reminders and labels (chrono is unmaintained: RUSTSEC-2026-0543).

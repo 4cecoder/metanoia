@@ -18,6 +18,8 @@ pre-push:
     rust-speed-gate:
       root: rust/
       run: RAYON_NUM_THREADS=4 cargo test --release -p metanoia-qwen --test perf_tdd -- --test-threads=1
+    all-voices-speed-gate:
+      run: uv run --no-project python3 scripts/gate_all_voices.py
     rust-realtime-gate:
       root: rust/
       run: cargo test -p metanoia-tutor --test realtime_call_tdd && cargo test -p metanoia-desktop --test realtime_call_kittest
