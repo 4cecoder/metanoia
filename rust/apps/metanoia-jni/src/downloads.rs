@@ -520,6 +520,14 @@ pub fn catalog_json(models_dir: &Path) -> String {
             QWEN3_EDGE_LLM_1_7B_Q4_K_M.size,
         ),
         (
+            "qwen4_35b_a3b_iq2_s",
+            "Qwen4 35B-A3B MoE · Mobile Split (IQ2_S, 11.88 GB · <=3.5 GB RSS)",
+            metanoia_media::QWEN4_35B_A3B_IQ2_S.name,
+            metanoia_media::QWEN4_35B_A3B_IQ2_S.url,
+            metanoia_media::QWEN4_35B_A3B_IQ2_S.sha256,
+            metanoia_media::QWEN4_35B_A3B_IQ2_S.size,
+        ),
+        (
             "chibi_avatar_sdxs",
             "Chibi Avatar Gen · 256px Fast 1-Step UNet (Optional, 330 MB)",
             "sdxs-512-0.9-unet-q4.gguf",

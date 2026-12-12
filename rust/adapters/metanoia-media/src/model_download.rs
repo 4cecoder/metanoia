@@ -68,12 +68,27 @@ pub const QWEN3_EDGE_LLM_1_7B_Q4_K_M: ModelFile = ModelFile {
     size: 1_107_409_472,
 };
 
+/// Flagship MoE Edge LLM: Qwen4 35B-A3B IQ2_S (11.88 GB core; streams in <= 3.5 GB RSS via `.mmoe`).
+pub const QWEN4_35B_A3B_IQ2_S: ModelFile = ModelFile {
+    name: "Qwen4-35B-A3B-IQ2_S.gguf",
+    url: "https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF/resolve/main/Qwen4-35B-A3B-IQ2_S.gguf",
+    sha256: "",
+    size: 12_756_052_992,
+};
+
 /// All supported Qwen3-TTS GGUF files (fast Q4_K_M + studio Q8_0).
 pub const QWEN3_MODELS: &[ModelFile] = &[
     QWEN3_TALKER_Q4_K_M,
     QWEN3_TALKER_Q8_0,
     QWEN3_CODEC_Q4_K_M,
     QWEN3_CODEC_Q8_0,
+];
+
+/// All supported on-device Edge LLM presets (dense Qwen3 + streaming Qwen4-35B-A3B MoE).
+pub const EDGE_LLM_MODELS: &[ModelFile] = &[
+    QWEN3_EDGE_LLM_0_6B_Q4_K_M,
+    QWEN3_EDGE_LLM_1_7B_Q4_K_M,
+    QWEN4_35B_A3B_IQ2_S,
 ];
 
 /// Download failures.
@@ -102,7 +117,28 @@ pub fn model_path(dir: &Path, file: &ModelFile) -> PathBuf {
 
 /// `true` when `file` is fully present (size check only; hashing happens at download time).
 pub fn is_present(dir: &Path, file: &ModelFile) -> bool {
-    fs::metadata(model_path(dir, file)).is_ok_and(|m| m.len() == file.size)
+    fs::metadata(model_path(dir, file))
+        .is_ok_and(|m| m.len() == file.size || (file.sha256.is_empty() && m.len() > 0))
+}
+
+/// Bytes already fetched into `<name>.part` for resumable download display.
+pub fn partial_bytes(dir: &Path, file: &ModelFile) -> u64 {
+    fs::metadata(dir.join(format!("{}.part", file.name))).map_or(0, |m| m.len())
+}
+
+/// Total installed bytes across `files` inside `dir`.
+pub fn total_installed_bytes(dir: &Path, files: &[ModelFile]) -> (usize, u64) {
+    let mut count = 0usize;
+    let mut bytes = 0u64;
+    for f in files {
+        if let Ok(m) = fs::metadata(model_path(dir, f)) {
+            if m.len() > 0 {
+                count += 1;
+                bytes = bytes.saturating_add(m.len());
+            }
+        }
+    }
+    (count, bytes)
 }
 
 /// SHA-256 of the file at `path` as lowercase hex.

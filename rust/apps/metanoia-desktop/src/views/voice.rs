@@ -724,48 +724,81 @@ fn model_download_section(ui: &mut Ui, ctx: &egui::Context, custom_dir: &str) {
         .unwrap_or_default();
 
     ui.add_space(space::XS);
-    section_header(ui, "Voice Engine Models (GGUF)");
+    section_header(ui, "Model Manager & Storage");
     ui.add_space(space::XS);
-    ui.label(
-        RichText::new("Download Fast (Q4_K_M) for lower RAM & speed, or Studio (Q8_0) for peak fidelity. Resumable & SHA-256 verified.")
+
+    // Storage & active Edge LLM summary bar
+    let (tts_cnt, tts_bytes) =
+        metanoia_media::models_installed_summary(&dir, metanoia_media::QWEN3_MODELS);
+    let (llm_cnt, llm_bytes) =
+        metanoia_media::models_installed_summary(&dir, metanoia_media::EDGE_LLM_MODELS);
+    let total_gb = (tts_bytes.saturating_add(llm_bytes)) as f64 / 1_073_741_824.0;
+    let active_llm = match metanoia_tutor::qwen4_adapter::detect_edge_backend(&dir) {
+        metanoia_tutor::qwen4_adapter::EdgeModelBackend::Qwen4Moe { .. } => {
+            "Active LLM: Qwen4-35B-A3B (.mmoe streaming)"
+        }
+        metanoia_tutor::qwen4_adapter::EdgeModelBackend::DenseQwen3(p) => {
+            if p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.contains("1.7B"))
+            {
+                "Active LLM: Qwen3-1.7B (Q4_K_M)"
+            } else {
+                "Active LLM: Qwen3-0.6B (Q4_K_M)"
+            }
+        }
+        metanoia_tutor::qwen4_adapter::EdgeModelBackend::OfflineFallback => {
+            "Active LLM: Built-in Offline Greek Tutor (download an Edge LLM below)"
+        }
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.label(
+            RichText::new(format!(
+                "Installed: {} model(s) · {total_gb:.2} GB on disk",
+                tts_cnt + llm_cnt
+            ))
             .size(size::SM)
-            .color(p.fg_muted),
-    );
+            .color(p.fg_primary),
+        );
+        ui.label(
+            RichText::new(format!("· {active_llm}"))
+                .size(size::SM)
+                .color(p.accent_teal),
+        );
+        let trim_btn = pill_button(ui, "Trim LLM Cache", false);
+        super::set_label(&trim_btn, Role::Button, "Trim Qwen4 LRU Expert Cache");
+        if trim_btn.clicked() {
+            metanoia_tutor::qwen4_adapter::trim_qwen4_cache(
+                metanoia_qwen::qwen4_moe::TrimLevel::Background,
+            );
+            if let Ok(mut st) = desktop_model_dl().lock() {
+                st.finished_msg = Some("Trimmed Qwen4 expert LRU cache (freed RAM)".to_owned());
+                st.error = None;
+            }
+        }
+    });
     ui.label(
         RichText::new("LAN cache active (UDP :8788 / HTTP :8789) - peers on Wi-Fi pull cached models automatically.")
             .size(size::SM)
-            .color(p.accent_teal),
+            .color(p.fg_muted),
     );
-    ui.add_space(space::XS);
+    ui.add_space(space::SM);
 
-    let items = [
-        (
-            "Fast Talker 0.6B (Q4_K_M · 629 MB)",
-            metanoia_media::QWEN3_TALKER_Q4_K_M,
-        ),
-        (
-            "Studio Talker 0.6B (Q8_0 · 993 MB)",
-            metanoia_media::QWEN3_TALKER_Q8_0,
-        ),
-        (
-            "Compact 12 Hz Codec (Q4_K_M · 255 MB)",
-            metanoia_media::QWEN3_CODEC_Q4_K_M,
-        ),
-        (
-            "Studio 12 Hz Codec (Q8_0 · 291 MB)",
-            metanoia_media::QWEN3_CODEC_Q8_0,
-        ),
-    ];
-
-    for (label, spec) in items {
+    let render_model_row = |ui: &mut Ui,
+                            label: &str,
+                            spec: metanoia_media::ModelFile,
+                            active_name: &Option<String>| {
         let present = metanoia_media::model_is_present(&dir, &spec);
+        let part_bytes = metanoia_media::model_partial_bytes(&dir, &spec);
         let is_this = active_name.as_deref() == Some(spec.name);
         ui.horizontal_wrapped(|ui| {
             let status_color = if present { p.accent_teal } else { p.fg_primary };
             let tag = if present {
-                "Installed"
+                "Installed".to_owned()
+            } else if part_bytes > 0 {
+                format!("Partial ({:.1} MB)", part_bytes as f64 / 1_048_576.0)
             } else {
-                "Not installed"
+                "Not installed".to_owned()
             };
             ui.label(RichText::new(label).size(size::SM).color(status_color));
             ui.label(
@@ -797,22 +830,72 @@ fn model_download_section(ui: &mut Ui, ctx: &egui::Context, custom_dir: &str) {
                 });
             } else {
                 ui.add_enabled_ui(active_name.is_none(), |ui| {
-                    let btn = pill_button(
-                        ui,
-                        if is_this {
-                            "Downloading..."
-                        } else {
-                            "Download"
-                        },
-                        false,
-                    );
-                    super::set_label(&btn, Role::Button, &format!("Download {label}"));
+                    let action_text = if is_this {
+                        "Downloading..."
+                    } else if part_bytes > 0 {
+                        "Resume"
+                    } else {
+                        "Download"
+                    };
+                    let btn = pill_button(ui, action_text, false);
+                    super::set_label(&btn, Role::Button, &format!("{action_text} {label}"));
                     if btn.clicked() {
                         start_desktop_model_download(spec, dir.clone(), ctx.clone());
+                    }
+                    if part_bytes > 0 && !is_this {
+                        let clean = pill_button(ui, "Discard .part", false);
+                        if clean.clicked() {
+                            let _ = std::fs::remove_file(dir.join(format!("{}.part", spec.name)));
+                        }
                     }
                 });
             }
         });
+    };
+
+    section_header(ui, "Voice Engine Models (Qwen3-TTS GGUF)");
+    ui.add_space(space::XS);
+    let voice_items = [
+        (
+            "Fast Talker 0.6B (Q4_K_M · 629 MB)",
+            metanoia_media::QWEN3_TALKER_Q4_K_M,
+        ),
+        (
+            "Studio Talker 0.6B (Q8_0 · 993 MB)",
+            metanoia_media::QWEN3_TALKER_Q8_0,
+        ),
+        (
+            "Compact 12 Hz Codec (Q4_K_M · 255 MB)",
+            metanoia_media::QWEN3_CODEC_Q4_K_M,
+        ),
+        (
+            "Studio 12 Hz Codec (Q8_0 · 291 MB)",
+            metanoia_media::QWEN3_CODEC_Q8_0,
+        ),
+    ];
+    for (label, spec) in voice_items {
+        render_model_row(ui, label, spec, &active_name);
+    }
+
+    ui.add_space(space::SM);
+    section_header(ui, "Edge LLM Models (Offline Greek Tutor & Voice Call)");
+    ui.add_space(space::XS);
+    let llm_items = [
+        (
+            "Qwen3 0.6B · Fast Voice Call (Q4_K_M · 378 MB)",
+            metanoia_media::QWEN3_EDGE_LLM_0_6B_Q4_K_M,
+        ),
+        (
+            "Qwen3 1.7B · Deep Study (Q4_K_M · 1.03 GB)",
+            metanoia_media::QWEN3_EDGE_LLM_1_7B_Q4_K_M,
+        ),
+        (
+            "Qwen4 35B-A3B MoE · Mobile Split (IQ2_S · 11.88 GB · <= 3.5 GB RSS)",
+            metanoia_media::QWEN4_35B_A3B_IQ2_S,
+        ),
+    ];
+    for (label, spec) in llm_items {
+        render_model_row(ui, label, spec, &active_name);
     }
 
     if let Some(name) = active_name {
