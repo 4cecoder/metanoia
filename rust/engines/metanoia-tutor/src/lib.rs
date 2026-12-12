@@ -6,6 +6,7 @@
 //! any local OpenAI-compatible / edge LLM via `metanoia-llm` when configured.
 
 pub mod edge_llm;
+pub mod qwen4_adapter;
 pub mod realtime;
 
 use metanoia_llm::LlmClient;

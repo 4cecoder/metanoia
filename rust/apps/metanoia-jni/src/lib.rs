@@ -25,6 +25,7 @@ pub mod handles;
 mod jni_api;
 pub mod lan_diag;
 pub mod packs;
+pub mod qwen4_jni;
 pub mod qwen_tts;
 pub mod speech;
 pub mod update;

@@ -64,4 +64,5 @@ pub mod audio;
 pub mod code_predictor;
 pub mod codec;
 pub mod mel;
+pub mod qwen4_moe;
 pub mod speaker;
