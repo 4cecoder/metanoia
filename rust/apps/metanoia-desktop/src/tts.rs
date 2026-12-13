@@ -1139,11 +1139,15 @@ impl AudioSink for DesktopAudioSink {
                                     .take(adaptive_plan_window)
                                     .map(|v| v.text.as_str())
                                     .collect();
-                                let go = self
-                                    .speed
-                                    .lock()
-                                    .map(|s| s.ready_to_play(buffered, &upcoming))
-                                    .unwrap_or(true);
+                                // Never hold Verse 1 silently behind later verses (e.g. short
+                                // Habakkuk 1:1 followed by long 1:2-1:7): start speaking the
+                                // instant Verse 1 is ready, then pipeline Verse 2+ behind it.
+                                let go = index == 0
+                                    || self
+                                        .speed
+                                        .lock()
+                                        .map(|s| s.ready_to_play(buffered, &upcoming))
+                                        .unwrap_or(true);
                                 if go {
                                     self.flush_held(&mut held_verses, &mut marks);
                                     released = true;
@@ -1555,6 +1559,102 @@ done
         assert_eq!(
             *events.lock().unwrap(),
             vec![Action::TtsVerseStarted { number: 1 }, Action::TtsFinished]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn habakkuk_short_verse_one_releases_immediately_without_holding_for_long_chapter() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let v2_done_marker = dir.path().join("v2_done");
+        let script = dir.path().join("mock-habakkuk-tts.sh");
+        // Verse 1 returns immediately; Verses 2+ sleep 0.35s then touch v2_done_marker.
+        // Verse 1 MUST emit TtsVerseStarted BEFORE v2_done_marker exists.
+        std::fs::write(
+            &script,
+            format!(
+                r#"#!/bin/sh
+echo '{{"event":"hello","name":"mock","version":"0.1","protocol":1,"sample_rate":24000}}'
+while IFS= read -r line; do
+  case "$line" in
+    *'"op":"shutdown"'*)
+      echo '{{"event":"bye"}}'
+      exit 0
+      ;;
+    *'"op":"synthesize"'*)
+      id=$(printf '%s' "$line" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+      case "$id" in
+        *-v1) ;;
+        *)
+          sleep 0.35
+          touch "{}"
+          ;;
+      esac
+      echo "{{\"event\":\"chunk\",\"id\":\"$id\",\"seq\":0,\"sample_rate\":24000,\"pcm_b64\":\"AAAAAA==\"}}"
+      echo "{{\"event\":\"done\",\"id\":\"$id\",\"ok\":true,\"sample_rate\":24000,\"samples\":24000,\"chunks\":1,\"cancelled\":false}}"
+      ;;
+  esac
+done
+"#,
+                v2_done_marker.display()
+            ),
+        )
+        .unwrap();
+        let mut perms = std::fs::metadata(&script).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&script, perms).unwrap();
+
+        let sink = DesktopAudioSink::new(WorkerConfig {
+            binary: Some(script),
+            voices_json: None,
+            base_dir: None,
+            model_dir: None,
+            use_metal: false,
+            headless_audio: true,
+            speed_file: None,
+        });
+
+        let v1_started_before_v2: Arc<Mutex<Option<bool>>> = Arc::new(Mutex::new(None));
+        let v1_clone = v1_started_before_v2.clone();
+        let marker_clone = v2_done_marker.clone();
+        let emit: Emitter = Arc::new(move |a| {
+            if a == (Action::TtsVerseStarted { number: 1 }) {
+                let mut g = v1_clone.lock().unwrap();
+                if g.is_none() {
+                    *g = Some(!marker_clone.exists());
+                }
+            }
+        });
+
+        let habakkuk = vec![
+            Verse {
+                number: 1,
+                text: "The burden which Habakkuk the prophet did see.".into(),
+            },
+            Verse {
+                number: 2,
+                text: "O LORD, how long shall I cry, and thou wilt not hear! even cry out unto thee of violence, and thou wilt not save!".into(),
+            },
+            Verse {
+                number: 3,
+                text: "Why dost thou shew me iniquity, and cause me to behold grievance? for spoiling and violence are before me.".into(),
+            },
+            Verse {
+                number: 4,
+                text: "Therefore the law is slacked, and judgment doth never go forth: for the wicked doth compass about the righteous.".into(),
+            },
+        ];
+
+        sink.synthesize(habakkuk, "tommy".into(), emit);
+        let started_early = v1_started_before_v2
+            .lock()
+            .unwrap()
+            .expect("Verse 1 must emit TtsVerseStarted");
+        assert!(
+            started_early,
+            "Verse 1 was held silently until Verse 2 finished instead of releasing immediately!"
         );
     }
 }
