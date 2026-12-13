@@ -13,9 +13,14 @@ metal = ["metanoia-qwen/metal"]
 name = "metanoia-tts"
 path = "src/main.rs"
 
+[[bin]]
+name = "metanoia-server"
+path = "src/bin/metanoia-server.rs"
+
 [dependencies]
 metanoia-qwen = { workspace = true }
 metanoia-tts = { workspace = true }
+metanoia-tutor = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]

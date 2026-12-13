@@ -1,6 +1,7 @@
 package com.bytecats.metanoia.reader
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import androidx.compose.ui.graphics.asImageBitmap
@@ -54,6 +55,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -81,6 +83,8 @@ import com.bytecats.metanoia.core.HardwareInfo
 import com.bytecats.metanoia.core.NativeCore
 import com.bytecats.metanoia.core.Settings
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -505,6 +509,9 @@ internal fun CustomTtsControls(
             hw?.let { HardwareCard(it) }
         }
     }
+
+    Spacer(Modifier.height(14.dp))
+    RemoteServerDeepSettingsCard()
 
     if (showAddDialog) {
         AddVoiceCloneDialog(
@@ -1233,4 +1240,170 @@ private fun AddVoiceCloneDialog(
             }) { Text("Cancel") }
         },
     )
+}
+
+@Composable
+private fun RemoteServerDeepSettingsCard() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val prefs = remember(context) {
+        context.getSharedPreferences("metanoia_deep_settings", Context.MODE_PRIVATE)
+    }
+
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    var remoteEnabled by remember {
+        mutableStateOf(prefs.getBoolean("remote_server_enabled", false))
+    }
+    var remoteUrl by remember {
+        mutableStateOf(prefs.getString("remote_server_url", "") ?: "")
+    }
+    var testing by remember { mutableStateOf(false) }
+    var testMessage by remember { mutableStateOf<String?>(null) }
+    var testOnline by remember { mutableStateOf<Boolean?>(null) }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable { expanded = !expanded },
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "Deep Settings: Remote Home GPU / Tailnet Server",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                val summary = if (remoteEnabled && remoteUrl.isNotBlank()) {
+                    "Enabled · ${remoteUrl.trim()}"
+                } else {
+                    "Off · On-device inference"
+                }
+                Text(
+                    summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                if (expanded) "Hide" else "Configure",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+    }
+
+    if (expanded) {
+        Spacer(Modifier.height(10.dp))
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    "Connect to a standalone metanoia-server binary running on a home GPU machine over Tailscale MagicDNS (e.g. http://home-gpu.tailnet.ts.net:8790) or local LAN IP (http://192.168.1.42:8790).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        "Enable remote server",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Switch(
+                        checked = remoteEnabled,
+                        onCheckedChange = { checked ->
+                            remoteEnabled = checked
+                            prefs.edit().putBoolean("remote_server_enabled", checked).apply()
+                        },
+                    )
+                }
+                OutlinedTextField(
+                    value = remoteUrl,
+                    onValueChange = { updated ->
+                        remoteUrl = updated
+                        prefs.edit().putString("remote_server_url", updated).apply()
+                    },
+                    label = { Text("Tailnet MagicDNS / LAN IP URL") },
+                    placeholder = { Text("http://home-gpu.tailnet.ts.net:8790") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OutlinedButton(
+                        enabled = !testing && remoteUrl.isNotBlank(),
+                        onClick = {
+                            val trimmed = remoteUrl.trim().trimEnd('/')
+                            if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
+                                testOnline = false
+                                testMessage = "URL must start with http:// or https://"
+                                return@OutlinedButton
+                            }
+                            testing = true
+                            testOnline = null
+                            testMessage = "Checking /health..."
+                            scope.launch {
+                                val (online, msg) = withContext(Dispatchers.IO) {
+                                    var conn: HttpURLConnection? = null
+                                    try {
+                                        conn = (URL("$trimmed/health").openConnection() as HttpURLConnection).apply {
+                                            requestMethod = "GET"
+                                            connectTimeout = 5_000
+                                            readTimeout = 5_000
+                                        }
+                                        val code = conn.responseCode
+                                        if (code in 200..299) {
+                                            true to "Online (HTTP $code)"
+                                        } else {
+                                            false to "Offline (HTTP $code)"
+                                        }
+                                    } catch (e: Exception) {
+                                        false to "Offline (${e.message ?: e.javaClass.simpleName})"
+                                    } finally {
+                                        conn?.disconnect()
+                                    }
+                                }
+                                testing = false
+                                testOnline = online
+                                testMessage = msg
+                            }
+                        },
+                    ) {
+                        Text(if (testing) "Testing..." else "Test Server")
+                    }
+                    testMessage?.let { msg ->
+                        Text(
+                            msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = when (testOnline) {
+                                true -> MaterialTheme.colorScheme.primary
+                                false -> MaterialTheme.colorScheme.error
+                                null -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        }
+    }
 }

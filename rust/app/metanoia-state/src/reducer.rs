@@ -156,6 +156,11 @@ pub fn reduce(state: &mut State, action: Action, canon: &dyn Canon) -> Vec<Effec
             }
             effects
         }
+        Action::SetRemoteServer { enabled, url } => {
+            state.settings.remote_server_enabled = enabled;
+            state.settings.remote_server_url = url;
+            vec![Effect::PersistSettings(state.settings.clone())]
+        }
         Action::RunLlm { kind } => crate::integrations::run_llm(state, kind),
         Action::LlmFinished { id, result } => {
             crate::integrations::llm_finished(state, id, result);
@@ -1080,4 +1085,53 @@ fn definition_speech(entry: &LexiconView) -> Option<String> {
     } else {
         format!("{lemma}: {definition}")
     })
+}
+
+#[cfg(test)]
+mod remote_server_tests {
+    #![allow(clippy::expect_used)]
+    use super::*;
+    use crate::settings::Settings;
+
+    struct DummyCanon;
+    impl Canon for DummyCanon {
+        fn chapter_count(&self, _book: &str) -> Option<u16> {
+            None
+        }
+        fn next_book(&self, _book: &str) -> Option<String> {
+            None
+        }
+        fn prev_book(&self, _book: &str) -> Option<String> {
+            None
+        }
+    }
+
+    #[test]
+    fn set_remote_server_updates_settings_and_persists() {
+        let mut state = State::default();
+        assert!(!state.settings.remote_server_enabled);
+        assert!(state.settings.remote_server_url.is_empty());
+
+        let effects = reduce(
+            &mut state,
+            Action::SetRemoteServer {
+                enabled: true,
+                url: "http://home-gpu.tailnet.ts.net:8790".to_string(),
+            },
+            &DummyCanon,
+        );
+        assert!(state.settings.remote_server_enabled);
+        assert_eq!(
+            state.settings.remote_server_url,
+            "http://home-gpu.tailnet.ts.net:8790"
+        );
+        assert_eq!(
+            effects,
+            vec![Effect::PersistSettings(state.settings.clone())]
+        );
+
+        let decoded: Settings = serde_json::from_str("{}").expect("default settings json");
+        assert!(!decoded.remote_server_enabled);
+        assert!(decoded.remote_server_url.is_empty());
+    }
 }

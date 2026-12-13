@@ -70,6 +70,12 @@ pub struct Settings {
     pub window: Option<WindowGeometry>,
     /// Sidebar divider as a fraction of the content width (0.2..=0.8).
     pub divider_fraction: f32,
+    /// Offload inference to a standalone `metanoia-server` over Tailscale MagicDNS or LAN.
+    #[serde(default)]
+    pub remote_server_enabled: bool,
+    /// Base URL for remote `metanoia-server` (e.g. `http://home-gpu.tailnet.ts.net:8790`).
+    #[serde(default)]
+    pub remote_server_url: String,
 }
 
 /// Window position and size in logical points.
@@ -140,6 +146,8 @@ impl Default for Settings {
             line_spacing: 1.5,
             window: None,
             divider_fraction: 0.27,
+            remote_server_enabled: false,
+            remote_server_url: String::new(),
         }
     }
 }
@@ -194,6 +202,8 @@ pub struct SettingsPatch {
     pub line_spacing: Option<f32>,
     pub window: Option<WindowGeometry>,
     pub divider_fraction: Option<f32>,
+    pub remote_server_enabled: Option<bool>,
+    pub remote_server_url: Option<String>,
 }
 
 impl Settings {
@@ -250,6 +260,8 @@ impl Settings {
             show_chapter_numbers,
             line_spacing,
             divider_fraction,
+            remote_server_enabled,
+            remote_server_url,
         );
         if let Some(geometry) = patch.window {
             self.window = Some(geometry);

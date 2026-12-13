@@ -3426,6 +3426,7 @@ version = "2026.12.13"
 dependencies = [
  "metanoia-qwen",
  "metanoia-tts",
+ "metanoia-tutor",
  "serde_json",
  "tempfile",
 ]

@@ -96,6 +96,11 @@ pub enum Action {
     UpdateSettings {
         patch: SettingsPatch,
     },
+    /// Configures the remote home GPU / Tailnet `metanoia-server` offload target.
+    SetRemoteServer {
+        enabled: bool,
+        url: String,
+    },
     /// Runs one study prompt against the configured LLM endpoint.
     RunLlm {
         kind: crate::model::LlmKind,

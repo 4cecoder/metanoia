@@ -535,6 +535,22 @@ pub fn catalog_json(models_dir: &Path) -> String {
             "",
             346_030_080u64,
         ),
+        (
+            "voice_pack_2_legends",
+            "Voice Pack 2 (Legends) · Morgan Freeman, Arnold Schwarzenegger, Sir David Attenborough, Michael Jackson (2.00 MB)",
+            "metanoia-voices-pack2-2026.12.13.obb",
+            "https://github.com/4cecoder/metanoia/releases/download/2026.12.13/metanoia-voices-pack2-2026.12.13.obb",
+            "",
+            2_097_152u64,
+        ),
+        (
+            "voice_pack_3_wwe",
+            "Voice Pack 3 (WWE) · The Rock, Stone Cold Steve Austin, Macho Man Randy Savage, The Undertaker (2.02 MB)",
+            "metanoia-voices-pack3-wwe-2026.12.13.obb",
+            "https://github.com/4cecoder/metanoia/releases/download/2026.12.13/metanoia-voices-pack3-wwe-2026.12.13.obb",
+            "",
+            2_118_124u64,
+        ),
     ];
 
     let entries: Vec<ModelPreset> = presets
@@ -784,5 +800,17 @@ mod tests {
             .unwrap();
         assert_eq!(whisper["installed"], false);
         assert_eq!(whisper["partial_bytes"], 1024);
+
+        let pack2 = list
+            .iter()
+            .find(|v| v["id"] == "voice_pack_2_legends")
+            .unwrap();
+        assert_eq!(pack2["file_name"], "metanoia-voices-pack2-2026.12.13.obb");
+
+        let pack3 = list.iter().find(|v| v["id"] == "voice_pack_3_wwe").unwrap();
+        assert_eq!(
+            pack3["file_name"],
+            "metanoia-voices-pack3-wwe-2026.12.13.obb"
+        );
     }
 }

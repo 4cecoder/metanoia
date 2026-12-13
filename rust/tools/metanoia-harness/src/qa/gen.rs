@@ -555,6 +555,7 @@ pub fn action_tag(action: &Action) -> &'static str {
         Action::TtsVerseStarted { .. } => "tts_verse_started",
         Action::TtsFinished => "tts_finished",
         Action::UpdateSettings { .. } => "update_settings",
+        Action::SetRemoteServer { .. } => "set_remote_server",
         Action::TogglePanel { .. } => "toggle_panel",
         Action::SwitchTab { .. } => "switch_tab",
         Action::ToggleInspector => "toggle_inspector",

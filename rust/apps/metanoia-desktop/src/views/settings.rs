@@ -2,8 +2,11 @@
 //! Every control dispatches `UpdateSettings`; Done keeps the edits and Cancel discards the
 //! ones made since the tab was opened.
 
+use std::sync::{LazyLock, Mutex};
+
 use egui::{Button, Checkbox, ComboBox, DragValue, RichText, Role, Slider, TextEdit, Ui};
 use metanoia_db::corpus::{ENGLISH_BIBLE, GREEK_BIBLE};
+use metanoia_media::{HttpClient, ReqwestHttpClient};
 use metanoia_state::{Action, GlassQuality, SettingsPatch, State, Tab};
 use metanoia_ui::dialog::{self, ConfirmText};
 use metanoia_ui::section_header;
@@ -191,7 +194,7 @@ fn summary(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
         (
             Page::Advanced,
             "Advanced",
-            "Model folder, haptics, restore".to_string(),
+            "Model folder, remote GPU server, haptics, restore".to_string(),
         ),
     ];
     for (page, title, detail) in cards {
@@ -796,11 +799,146 @@ fn advanced(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
             .size(size::XS),
     );
     ui.add_space(space::MD);
+    ui.separator();
+    ui.add_space(space::SM);
+    remote_server_section(ui, state, actions);
+    ui.add_space(space::MD);
+    ui.separator();
+    ui.add_space(space::SM);
     let restore = ui.button("Restore defaults");
     set_label(&restore, Role::Button, "Restore defaults");
     if restore.clicked() {
         dialog::open(ui.ctx(), restore_id());
     }
+}
+
+#[derive(Debug, Clone, Default)]
+enum RemoteHealthStatus {
+    #[default]
+    Idle,
+    Testing,
+    Online(String),
+    Offline(String),
+}
+
+static REMOTE_HEALTH: LazyLock<Mutex<RemoteHealthStatus>> =
+    LazyLock::new(|| Mutex::new(RemoteHealthStatus::Idle));
+
+fn remote_health_url(raw: &str) -> Result<String, &'static str> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Err("Enter a server URL first");
+    }
+    if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
+        return Err("URL must start with http:// or https://");
+    }
+    Ok(format!("{trimmed}/health"))
+}
+
+fn trigger_remote_health_check(ctx: egui::Context, raw_url: String) {
+    let health_url = match remote_health_url(&raw_url) {
+        Ok(url) => url,
+        Err(msg) => {
+            if let Ok(mut guard) = REMOTE_HEALTH.lock() {
+                *guard = RemoteHealthStatus::Offline(msg.to_string());
+            }
+            return;
+        }
+    };
+    if let Ok(mut guard) = REMOTE_HEALTH.lock() {
+        *guard = RemoteHealthStatus::Testing;
+    }
+    let _ = std::thread::Builder::new()
+        .name("metanoia-remote-health".to_string())
+        .spawn(move || {
+            let next = match ReqwestHttpClient::new(5) {
+                Ok(http) => match http.get(&health_url, &[]) {
+                    Ok(resp) if (200..300).contains(&resp.status) => {
+                        RemoteHealthStatus::Online(format!("Online (HTTP {})", resp.status))
+                    }
+                    Ok(resp) => {
+                        RemoteHealthStatus::Offline(format!("Offline (HTTP {})", resp.status))
+                    }
+                    Err(err) => RemoteHealthStatus::Offline(format!("Offline ({err})")),
+                },
+                Err(err) => RemoteHealthStatus::Offline(format!("Offline ({err})")),
+            };
+            if let Ok(mut guard) = REMOTE_HEALTH.lock() {
+                *guard = next;
+            }
+            ctx.request_repaint();
+        });
+}
+
+fn remote_server_section(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
+    let s = &state.settings;
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(RichText::new("Remote Home GPU / Tailnet Server").strong());
+        ui.add_space(space::XS);
+        ui.label(
+            RichText::new(
+                "Connect to a standalone `metanoia-server` binary running on a home GPU machine \
+                 over Tailscale MagicDNS (e.g. `http://home-gpu.tailnet.ts.net:8790`) or local \
+                 LAN IP (`http://192.168.1.42:8790`).",
+            )
+            .size(size::XS),
+        );
+        ui.add_space(space::SM);
+
+        let mut enabled = s.remote_server_enabled;
+        let check = ui.add(Checkbox::new(&mut enabled, "Enable remote server"));
+        set_label(&check, Role::CheckBox, "Enable remote server");
+        if check.changed() {
+            actions.push(Action::SetRemoteServer {
+                enabled,
+                url: s.remote_server_url.clone(),
+            });
+        }
+
+        ui.add_space(space::XS);
+        ui.label("Server URL");
+        let mut url = s.remote_server_url.clone();
+        let field = ui.add(
+            TextEdit::singleline(&mut url)
+                .hint_text("http://home-gpu.tailnet.ts.net:8790")
+                .desired_width(f32::INFINITY),
+        );
+        set_label(&field, Role::TextInput, "Remote server URL");
+        if field.changed() {
+            actions.push(Action::SetRemoteServer {
+                enabled: s.remote_server_enabled,
+                url: url.clone(),
+            });
+        }
+
+        ui.add_space(space::SM);
+        let status = REMOTE_HEALTH.lock().map(|g| g.clone()).unwrap_or_default();
+        let is_testing = matches!(status, RemoteHealthStatus::Testing);
+        ui.horizontal(|ui| {
+            let can_test = !is_testing && !url.trim().is_empty();
+            let btn = ui.add_enabled(can_test, Button::new("Test Connection"));
+            set_label(&btn, Role::Button, "Test Connection");
+            if btn.clicked() {
+                trigger_remote_health_check(ui.ctx().clone(), url.clone());
+            }
+            match &status {
+                RemoteHealthStatus::Idle => {}
+                RemoteHealthStatus::Testing => {
+                    ui.spinner();
+                    ui.label(RichText::new("Checking /health...").size(size::XS));
+                }
+                RemoteHealthStatus::Online(msg) => {
+                    let p = metanoia_ui::current_palette(ui.ctx());
+                    ui.label(RichText::new(msg).size(size::XS).color(p.accent));
+                }
+                RemoteHealthStatus::Offline(msg) => {
+                    let p = metanoia_ui::current_palette(ui.ctx());
+                    ui.label(RichText::new(msg).size(size::XS).color(p.danger));
+                }
+            }
+        });
+    });
 }
 
 fn on_off(on: bool) -> &'static str {
@@ -850,5 +988,17 @@ mod tests {
     #[test]
     fn defaults_leave_study_ai_off() {
         assert!(Settings::default().llm_endpoint.is_empty());
+        assert!(!Settings::default().remote_server_enabled);
+        assert!(Settings::default().remote_server_url.is_empty());
+    }
+
+    #[test]
+    fn remote_health_url_normalizes_and_validates() {
+        assert_eq!(
+            remote_health_url("http://home-gpu.tailnet.ts.net:8790/"),
+            Ok("http://home-gpu.tailnet.ts.net:8790/health".to_string())
+        );
+        assert!(remote_health_url("").is_err());
+        assert!(remote_health_url("home-gpu.tailnet.ts.net:8790").is_err());
     }
 }
