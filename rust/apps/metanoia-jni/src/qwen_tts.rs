@@ -565,8 +565,14 @@ impl QwenSynth {
             };
         });
 
+        // Ensure rayon's global pool is pinned to performance cores with 8 MiB stacks
+        // before spawning synthesis (prevents Android bionic 1 MiB stack crashes and
+        // eliminates 3-5x slowdowns from little A520 E-cores stalling matmul barriers).
+        let _ = metanoia_qwen::cpu::init_performance_rayon_pool();
+
         let _ = std::thread::Builder::new()
             .name("metanoia-qwen-tts".into())
+            .stack_size(8 * 1024 * 1024)
             .spawn(move || {
                 let _ = metanoia_qwen::cpu::pin_current_thread_to_performance_cores();
                 if let Ok(mut err) = last_error.lock() {
@@ -847,6 +853,9 @@ fn run_synthesis(
 
             let mut first_chunk_of_seg = true;
             let mut last_chunk: Option<Vec<i16>> = None;
+            // Buffer the segment cleanly before pushing to AudioTrack so a slower-than-realtime
+            // or thermally throttled phone never underruns and stutters mid-word.
+            let mut seg_pcm: Vec<i16> = Vec::new();
 
             let synth_res = loaded.engine.synthesize(&req, &mut |chunk| {
                 while paused.load(Ordering::SeqCst) {
@@ -859,10 +868,6 @@ fn run_synthesis(
                     return false;
                 }
                 verse_sr = chunk.sample_rate;
-                if opened_rate != Some(chunk.sample_rate) {
-                    pcm.open(chunk.sample_rate);
-                    opened_rate = Some(chunk.sample_rate);
-                }
                 chunk_count += 1;
                 if first_chunk_ms.is_none() {
                     first_chunk_ms = Some(verse_started.elapsed().as_millis() as u64);
@@ -879,14 +884,9 @@ fn run_synthesis(
                     p.audio_secs = audio_secs;
                     p.elapsed_secs = elapsed_secs;
                     p.chunks = chunk_count;
-                    if audio_secs < 2.0 {
-                        p.stage = "Buffering audio".into();
-                        p.detail = format!("{audio_secs:.1}s / 2.0s cushion · chunk {chunk_count}");
-                    } else {
-                        p.stage = "Streaming voice".into();
-                        p.detail =
-                            format!("{audio_secs:.1}s audio · {rtf:.1}x RTF · chunk {chunk_count}");
-                    }
+                    p.stage = "Generating voice".into();
+                    p.detail =
+                        format!("{audio_secs:.1}s audio · {rtf:.2}x RTF · chunk {chunk_count}");
                 });
 
                 let mut i16_buf = f32_to_i16(&chunk.samples);
@@ -894,11 +894,8 @@ fn run_synthesis(
                     apply_fade_in(&mut i16_buf, 120);
                     first_chunk_of_seg = false;
                 }
-                // Hold back the latest chunk by 1 step so we can apply a clean fade-out to the
-                // final chunk without ever clipping mid-word.
                 if let Some(prev) = last_chunk.replace(i16_buf) {
-                    rendered_verse.extend_from_slice(&prev);
-                    pcm.write(&prev);
+                    seg_pcm.extend_from_slice(&prev);
                 }
                 generation.load(Ordering::SeqCst) == gen
             });
@@ -906,14 +903,27 @@ fn run_synthesis(
             if let Some(mut tail) = last_chunk {
                 if generation.load(Ordering::SeqCst) == gen {
                     apply_fade_out(&mut tail, 160);
-                    rendered_verse.extend_from_slice(&tail);
-                    pcm.write(&tail);
-                    if seg_idx + 1 < segments.len() {
-                        let micro_pause = (verse_sr as usize * 80) / 1000;
-                        let silence = vec![0i16; micro_pause];
-                        rendered_verse.extend_from_slice(&silence);
-                        pcm.write(&silence);
+                    seg_pcm.extend_from_slice(&tail);
+                }
+            }
+
+            if generation.load(Ordering::SeqCst) == gen && !seg_pcm.is_empty() {
+                if opened_rate != Some(verse_sr) {
+                    pcm.open(verse_sr);
+                    opened_rate = Some(verse_sr);
+                }
+                rendered_verse.extend_from_slice(&seg_pcm);
+                for block in seg_pcm.chunks(4096) {
+                    if generation.load(Ordering::SeqCst) != gen {
+                        break;
                     }
+                    pcm.write(block);
+                }
+                if seg_idx + 1 < segments.len() && generation.load(Ordering::SeqCst) == gen {
+                    let micro_pause = (verse_sr as usize * 80) / 1000;
+                    let silence = vec![0i16; micro_pause];
+                    rendered_verse.extend_from_slice(&silence);
+                    pcm.write(&silence);
                 }
             }
 

@@ -392,6 +392,28 @@ pub fn preflight_headroom() -> PreflightHeadroom {
     }
 }
 
+/// Initializes rayon's global thread pool once for in-process inference (Android JNI & desktop):
+/// - Limits threads to performance cores (`recommended_threads`) so big.LITTLE efficiency cores
+///   never stall parallel matvec barriers (3-5x speedup on Tensor G4).
+/// - Uses an 8 MiB stack per worker thread to prevent Android `bionic` 1 MiB stack overflows.
+/// - Pins every rayon worker thread to the performance-core CPU mask via `sched_setaffinity`.
+pub fn init_performance_rayon_pool() -> PreflightHeadroom {
+    static INIT: std::sync::OnceLock<PreflightHeadroom> = std::sync::OnceLock::new();
+    INIT.get_or_init(|| {
+        let headroom = preflight_headroom();
+        let _ = rayon::ThreadPoolBuilder::new()
+            .num_threads(headroom.recommended_threads)
+            .stack_size(8 * 1024 * 1024)
+            .thread_name(|idx| format!("metanoia-pcore-{idx}"))
+            .start_handler(|_| {
+                let _ = pin_current_thread_to_performance_cores();
+            })
+            .build_global();
+        headroom
+    })
+    .clone()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

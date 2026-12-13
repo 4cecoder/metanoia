@@ -147,9 +147,9 @@ class PcmAudioPlayer : PcmSink {
                     if (!playing) {
                         pending.addLast(cmd.samples)
                         pendingSamples += cmd.samples.size
-                        // Pre-buffer 2.0s of audio before starting playback so Tensor G4 has
-                        // a smooth cushion and never stutters on frame jitter.
-                        val threshold = (currentRate.coerceAtLeast(24_000) * 2).toLong()
+                        // Segments are already smoothly assembled on Rust side; start quickly once
+                        // 0.35s is buffered so playback begins immediately without stutter.
+                        val threshold = (currentRate.coerceAtLeast(24_000) * 35 / 100).toLong()
                         if (pendingSamples >= threshold) {
                             startTrack()
                             playing = true
@@ -244,10 +244,17 @@ class PcmAudioPlayer : PcmSink {
                 }
             }
             if (gen != generation.get()) break
-            val t = synchronized(trackLock) { track } ?: break
-            val n = runCatching {
-                t.write(samples, offset, samples.size - offset, AudioTrack.WRITE_BLOCKING)
-            }.getOrDefault(-1)
+            val n = synchronized(trackLock) {
+                val t = track
+                if (t == null || t.state != AudioTrack.STATE_INITIALIZED) {
+                    -1
+                } else {
+                    runCatching {
+                        val step = (samples.size - offset).coerceAtMost(2048)
+                        t.write(samples, offset, step, AudioTrack.WRITE_BLOCKING)
+                    }.getOrDefault(-1)
+                }
+            }
             if (n <= 0) break
             offset += n
             writtenTotal += n
