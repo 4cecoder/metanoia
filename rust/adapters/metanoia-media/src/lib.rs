@@ -8,6 +8,7 @@
 pub mod clip;
 pub mod lan_cache;
 pub mod model_download;
+pub mod voice_pack;
 pub mod voice_share;
 
 use std::path::{Path, PathBuf};
@@ -29,8 +30,10 @@ pub use model_download::{
     partial_bytes as model_partial_bytes, total_installed_bytes as models_installed_summary,
     ModelDownloadError, ModelFile, EDGE_LLM_MODELS, QWEN3_CODEC_Q4_K_M, QWEN3_CODEC_Q8_0,
     QWEN3_EDGE_LLM_0_6B_Q4_K_M, QWEN3_EDGE_LLM_1_7B_Q4_K_M, QWEN3_MODELS, QWEN3_TALKER_Q4_K_M,
-    QWEN3_TALKER_Q8_0, QWEN4_35B_A3B_IQ2_S,
+    QWEN3_TALKER_Q8_0, QWEN4_35B_A3B_IQ2_S, VOICE_PACK_1_OBB, VOICE_PACK_2_LEGENDS_OBB,
+    VOICE_PACK_3_WWE_OBB, VOICE_PACK_OBBS,
 };
+pub use voice_pack::{install_voice_pack_obb, VoicePackEntry, VoicePackManifest};
 
 use mediagrab::error::GrabError;
 use mediagrab::js_eval::{JsEvaluator, MiniJsEvaluator};

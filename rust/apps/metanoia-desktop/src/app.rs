@@ -193,6 +193,22 @@ impl DesktopApp {
     pub fn attach_voice(&mut self, voices: VoiceCatalog, sink: Arc<DesktopAudioSink>) {
         self.voices = voices;
         self.audio_sink = Some(sink);
+        self.sync_remote_server();
+    }
+
+    /// Syncs the configured remote Home GPU / Tailnet TTS server URL to `audio_sink`.
+    fn sync_remote_server(&self) {
+        if let Some(sink) = &self.audio_sink {
+            let settings = &self.runtime.state().settings;
+            let url = if settings.remote_server_enabled
+                && !settings.remote_server_url.trim().is_empty()
+            {
+                Some(settings.remote_server_url.clone())
+            } else {
+                None
+            };
+            sink.set_remote_server(url);
+        }
     }
 
     /// Configures the directory where voice capture caches clips and saves cloned WAVs.
@@ -245,6 +261,14 @@ impl DesktopApp {
         let state = self.runtime.state();
         if let Some(sink) = &self.audio_sink {
             sink.set_pitch(state.settings.speech_pitch);
+            let url = if state.settings.remote_server_enabled
+                && !state.settings.remote_server_url.trim().is_empty()
+            {
+                Some(state.settings.remote_server_url.clone())
+            } else {
+                None
+            };
+            sink.set_remote_server(url);
         }
         if let Some(telemetry) = &self.telemetry {
             let passage = (state.passage.book.clone(), state.passage.chapter);
@@ -361,7 +385,14 @@ impl DesktopApp {
 
     /// Sends an action through the runtime. The only way the UI changes state.
     pub fn dispatch(&mut self, action: Action) {
+        let sync_remote = matches!(
+            action,
+            Action::SetRemoteServer { .. } | Action::UpdateSettings { .. }
+        );
         self.runtime.dispatch(action);
+        if sync_remote {
+            self.sync_remote_server();
+        }
     }
 
     pub fn state(&self) -> &State {

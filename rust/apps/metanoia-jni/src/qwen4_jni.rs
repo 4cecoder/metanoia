@@ -7,7 +7,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
 use jni::objects::{JClass, JString};
-use jni::sys::{jint, jstring};
+use jni::sys::{jboolean, jint, jstring};
 use jni::JNIEnv;
 use metanoia_qwen::qwen4_moe::TrimLevel;
 use metanoia_tutor::qwen4_adapter::{
@@ -113,6 +113,27 @@ pub extern "system" fn Java_com_bytecats_metanoia_bridge_NativeCore_nativeEdgeLl
         let reply = edge_llm_reply_for_context(&dir, &ctx, &q);
         new_jstring(env, &reply)
     })
+}
+
+/// Configures or disables the optional remote Home GPU / Tailnet TTS server (`POST /v1/tts`).
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeSetRemoteServer(
+    mut env: JNIEnv,
+    _class: JClass,
+    enabled: jboolean,
+    url: JString,
+) {
+    guarded(&mut env, (), |env| {
+        let url_str = read_string(env, &url)?;
+        let target = if enabled != 0 && !url_str.trim().is_empty() {
+            Some(url_str)
+        } else {
+            None
+        };
+        crate::qwen_tts::set_global_remote_server(target);
+        Ok(())
+    });
 }
 
 #[cfg(test)]

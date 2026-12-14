@@ -219,6 +219,12 @@ object NativeCore {
         return nativeCompareVerseJson(contentDir, work, chapter, verse)
     }
 
+    /** Configures or clears the optional remote Home GPU / Tailnet TTS server (`POST /v1/tts`). */
+    fun setRemoteServer(enabled: Boolean, url: String) {
+        check(loaded)
+        nativeSetRemoteServer(enabled, url)
+    }
+
     @JvmStatic
     private external fun nativeTranscribeClip(
         modelsDir: String,
@@ -361,6 +367,9 @@ object NativeCore {
 
     @JvmStatic
     private external fun nativeResolvePacks(obbDir: String, filesDir: String, packageName: String): String
+
+    @JvmStatic
+    private external fun nativeSetRemoteServer(enabled: Boolean, url: String)
 
     /**
      * One open core. Owns a native thread and a runtime. Call [close] exactly once

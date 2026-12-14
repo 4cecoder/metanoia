@@ -5,6 +5,8 @@
 //! Kotlin `AudioTrack` sink (`PcmSink`).
 
 use std::collections::BTreeMap;
+use std::io::{Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -36,6 +38,25 @@ pub struct CustomTtsConfig {
     pub enabled: bool,
     pub models_dir: PathBuf,
     pub voices_dir: PathBuf,
+    pub remote_server_url: Option<String>,
+}
+
+/// Process-wide remote Home GPU / Tailnet TTS server URL configured from Android JNI.
+static GLOBAL_REMOTE_SERVER_URL: Mutex<Option<String>> = Mutex::new(None);
+
+/// Updates the process-wide remote TTS server URL (used by `NativeCore.nativeSetRemoteServer`).
+pub fn set_global_remote_server(url: Option<String>) {
+    let normalized = url
+        .map(|u| u.trim().trim_end_matches('/').to_owned())
+        .filter(|u| !u.is_empty());
+    if let Ok(mut slot) = GLOBAL_REMOTE_SERVER_URL.lock() {
+        *slot = normalized;
+    }
+}
+
+/// Returns the currently configured process-wide remote TTS server URL, if any.
+pub fn global_remote_server() -> Option<String> {
+    GLOBAL_REMOTE_SERVER_URL.lock().ok().and_then(|u| u.clone())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -509,6 +530,15 @@ impl QwenSynth {
         self.config.lock().map(|c| c.enabled).unwrap_or(false)
     }
 
+    pub fn set_remote_server(&self, url: Option<String>) {
+        let normalized = url
+            .map(|u| u.trim().trim_end_matches('/').to_owned())
+            .filter(|u| !u.is_empty());
+        if let Ok(mut cfg) = self.config.lock() {
+            cfg.remote_server_url = normalized;
+        }
+    }
+
     pub fn set_pcm_sink(&self, sink: Option<Arc<dyn PcmSink>>) {
         if let Ok(mut slot) = self.pcm.lock() {
             *slot = sink;
@@ -676,6 +706,156 @@ fn run_synthesis(
     progress: &Mutex<TtsProgress>,
     emit: &Emitter,
 ) -> Result<(), String> {
+    let total_verses = verses.len();
+    let mut fallback_start_idx = 0usize;
+
+    if let Some(base_url) = cfg.remote_server_url.clone().or_else(global_remote_server) {
+        let remote_voice = {
+            let trimmed = voice.trim().to_ascii_lowercase();
+            if trimmed.is_empty() {
+                "default".to_owned()
+            } else {
+                trimmed
+            }
+        };
+        let mut opened_rate: Option<u32> = None;
+        let mut remote_failed = false;
+
+        for (idx, verse) in verses.iter().enumerate() {
+            while paused.load(Ordering::SeqCst) {
+                if generation.load(Ordering::SeqCst) != gen {
+                    return Ok(());
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            if generation.load(Ordering::SeqCst) != gen {
+                return Ok(());
+            }
+
+            let spoken_text = normalize_for_speech(&verse.text);
+            if spoken_text.is_empty() {
+                continue;
+            }
+
+            let cache_file = voice_pcm_cache_dir(&cfg.voices_dir, &remote_voice)
+                .join(verse_cache_key(&remote_voice, &spoken_text));
+            if let Some((sr, cached)) = read_cached_pcm(&cache_file) {
+                emit(Action::TtsVerseStarted {
+                    number: verse.number,
+                });
+                let secs = cached.len() as f32 / sr.max(1) as f32;
+                set_progress(progress, |p| {
+                    p.voice = remote_voice.clone();
+                    p.stage = "Playing (cached)".into();
+                    p.detail = format!("Instant replay · {secs:.1}s audio");
+                    p.verse_number = verse.number;
+                    p.verse_index = idx + 1;
+                    p.verse_total = total_verses;
+                    p.audio_secs = secs;
+                    p.elapsed_secs = 0.0;
+                    p.cached = true;
+                    p.chunks = 1;
+                });
+                if opened_rate != Some(sr) {
+                    pcm.open(sr);
+                    opened_rate = Some(sr);
+                }
+                for block in cached.chunks(4096) {
+                    while paused.load(Ordering::SeqCst) {
+                        if generation.load(Ordering::SeqCst) != gen {
+                            return Ok(());
+                        }
+                        std::thread::sleep(Duration::from_millis(25));
+                    }
+                    if generation.load(Ordering::SeqCst) != gen {
+                        return Ok(());
+                    }
+                    pcm.write(block);
+                }
+                let pause_samples = (sr as usize * 180) / 1000;
+                pcm.write(&vec![0i16; pause_samples]);
+                continue;
+            }
+
+            let verse_started = Instant::now();
+            set_progress(progress, |p| {
+                p.voice = remote_voice.clone();
+                p.stage = "Remote GPU TTS".into();
+                p.detail = format!("Streaming from {base_url}…");
+                p.verse_number = verse.number;
+                p.verse_index = idx + 1;
+                p.verse_total = total_verses;
+                p.audio_secs = 0.0;
+                p.elapsed_secs = 0.0;
+                p.cached = false;
+                p.chunks = 0;
+            });
+
+            match fetch_remote_tts_wav(&base_url, &remote_voice, &spoken_text, "en") {
+                Ok((sr, mut samples)) => {
+                    if generation.load(Ordering::SeqCst) != gen {
+                        return Ok(());
+                    }
+                    emit(Action::TtsVerseStarted {
+                        number: verse.number,
+                    });
+                    if !samples.is_empty() {
+                        apply_fade_in(&mut samples, 120);
+                        apply_fade_out(&mut samples, 160);
+                        if opened_rate != Some(sr) {
+                            pcm.open(sr);
+                            opened_rate = Some(sr);
+                        }
+                        let audio_secs = samples.len() as f32 / sr.max(1) as f32;
+                        let elapsed_secs = verse_started.elapsed().as_secs_f32();
+                        set_progress(progress, |p| {
+                            p.audio_secs = audio_secs;
+                            p.elapsed_secs = elapsed_secs;
+                            p.chunks = 1;
+                            p.stage = "Playing (Remote GPU)".into();
+                            p.detail = format!("{audio_secs:.1}s audio · {elapsed_secs:.2}s fetch");
+                        });
+                        for block in samples.chunks(4096) {
+                            while paused.load(Ordering::SeqCst) {
+                                if generation.load(Ordering::SeqCst) != gen {
+                                    return Ok(());
+                                }
+                                std::thread::sleep(Duration::from_millis(25));
+                            }
+                            if generation.load(Ordering::SeqCst) != gen {
+                                return Ok(());
+                            }
+                            pcm.write(block);
+                        }
+                        write_cached_pcm(&cache_file, sr, &samples);
+                        let pause_samples = (sr as usize * 180) / 1000;
+                        pcm.write(&vec![0i16; pause_samples]);
+                    }
+                }
+                Err(err) => {
+                    set_progress(progress, |p| {
+                        p.stage = "Local Qwen3 fallback".into();
+                        p.detail = format!("Remote unavailable ({err}); switching to on-device…");
+                    });
+                    fallback_start_idx = idx;
+                    remote_failed = true;
+                    break;
+                }
+            }
+        }
+
+        if !remote_failed {
+            if generation.load(Ordering::SeqCst) == gen {
+                set_progress(progress, |p| {
+                    p.stage = "Finishing audio".into();
+                    p.detail = "Playing final audio buffer…".into();
+                });
+                pcm.drain();
+            }
+            return Ok(());
+        }
+    }
+
     let voices_json_path = cfg.voices_dir.join("voices.json");
     let voices_snapshot = std::fs::read_to_string(&voices_json_path).unwrap_or_default();
 
@@ -753,9 +933,9 @@ fn run_synthesis(
     };
 
     let mut opened_rate: Option<u32> = None;
-    let total_verses = verses.len();
 
-    for (idx, verse) in verses.iter().enumerate() {
+    for (offset, verse) in verses[fallback_start_idx..].iter().enumerate() {
+        let idx = fallback_start_idx + offset;
         while paused.load(Ordering::SeqCst) {
             if generation.load(Ordering::SeqCst) != gen {
                 return Ok(());
@@ -999,6 +1179,230 @@ fn run_synthesis(
     Ok(())
 }
 
+/// Parses an `http://host[:port][/prefix]` base URL into `(addr_string, host_header, path_prefix)`.
+fn parse_http_base_url(base_url: &str) -> Result<(String, String, String), String> {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    let rest = trimmed
+        .strip_prefix("http://")
+        .ok_or_else(|| format!("remote TTS URL must start with http:// (got '{trimmed}')"))?;
+    let (authority, prefix) = match rest.find('/') {
+        Some(idx) => (&rest[..idx], rest[idx..].trim_end_matches('/')),
+        None => (rest, ""),
+    };
+    if authority.is_empty() {
+        return Err("remote TTS URL is missing host".to_owned());
+    }
+    let addr = if authority.starts_with('[') {
+        if authority.contains("]:") {
+            authority.to_owned()
+        } else {
+            format!("{authority}:80")
+        }
+    } else if authority.contains(':') {
+        authority.to_owned()
+    } else {
+        format!("{authority}:80")
+    };
+    Ok((addr, authority.to_owned(), prefix.to_owned()))
+}
+
+/// Sends `POST <base_url>/v1/tts` (`{"voice":..,"text":..,"language":..}`) and decodes the
+/// returned PCM16 WAV into `(sample_rate, mono_i16_samples)`.
+pub fn fetch_remote_tts_wav(
+    base_url: &str,
+    voice: &str,
+    text: &str,
+    language: &str,
+) -> Result<(u32, Vec<i16>), String> {
+    let (addr, host_header, prefix) = parse_http_base_url(base_url)?;
+    let sock_addr = addr
+        .to_socket_addrs()
+        .map_err(|e| format!("resolve {addr}: {e}"))?
+        .next()
+        .ok_or_else(|| format!("no socket address resolved for {addr}"))?;
+
+    let mut stream = TcpStream::connect_timeout(&sock_addr, Duration::from_secs(5))
+        .map_err(|e| format!("connect {addr}: {e}"))?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+
+    let body = serde_json::json!({
+        "voice": voice,
+        "text": text,
+        "language": language,
+    })
+    .to_string();
+    let path = format!("{prefix}/v1/tts");
+    let request = format!(
+        "POST {path} HTTP/1.1\r\n\
+         Host: {host_header}\r\n\
+         Content-Type: application/json\r\n\
+         Content-Length: {}\r\n\
+         Connection: close\r\n\
+         \r\n\
+         {body}",
+        body.len()
+    );
+    stream
+        .write_all(request.as_bytes())
+        .and_then(|()| stream.flush())
+        .map_err(|e| format!("write request: {e}"))?;
+
+    let wav_bytes = read_http_response(&mut stream)?;
+    decode_wav_pcm16_i16(&wav_bytes)
+}
+
+fn read_http_response(stream: &mut impl Read) -> Result<Vec<u8>, String> {
+    let mut raw = Vec::new();
+    let mut buf = [0u8; 4096];
+    let header_end = loop {
+        let n = stream
+            .read(&mut buf)
+            .map_err(|e| format!("read response headers: {e}"))?;
+        if n == 0 {
+            return Err("remote TTS closed connection before HTTP headers".to_owned());
+        }
+        raw.extend_from_slice(&buf[..n]);
+        if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+            break pos + 4;
+        }
+        if raw.len() > 64 * 1024 {
+            return Err("remote TTS HTTP headers too large".to_owned());
+        }
+    };
+
+    let header_text = String::from_utf8_lossy(&raw[..header_end]);
+    let mut lines = header_text.split("\r\n");
+    let status_line = lines
+        .next()
+        .ok_or_else(|| "empty HTTP status line".to_owned())?;
+    let status_code: u16 = status_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|code| code.parse().ok())
+        .ok_or_else(|| format!("malformed HTTP status line: {status_line}"))?;
+    if !(200..=299).contains(&status_code) {
+        return Err(format!("remote TTS returned HTTP {status_code}"));
+    }
+
+    let mut content_length: Option<usize> = None;
+    let mut is_chunked = false;
+    for line in lines {
+        if let Some((name, val)) = line.split_once(':') {
+            let key = name.trim().to_ascii_lowercase();
+            let val = val.trim();
+            if key == "content-length" {
+                content_length = val.parse().ok();
+            } else if key == "transfer-encoding" && val.to_ascii_lowercase().contains("chunked") {
+                is_chunked = true;
+            }
+        }
+    }
+
+    let mut body = raw[header_end..].to_vec();
+    if let Some(expected) = content_length {
+        while body.len() < expected {
+            let n = stream
+                .read(&mut buf)
+                .map_err(|e| format!("read response body: {e}"))?;
+            if n == 0 {
+                break;
+            }
+            body.extend_from_slice(&buf[..n]);
+        }
+        body.truncate(expected);
+        Ok(body)
+    } else {
+        stream
+            .read_to_end(&mut body)
+            .map_err(|e| format!("read response body: {e}"))?;
+        if is_chunked {
+            decode_chunked_body(&body)
+        } else {
+            Ok(body)
+        }
+    }
+}
+
+fn decode_chunked_body(data: &[u8]) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    while pos < data.len() {
+        let Some(crlf) = data[pos..].windows(2).position(|w| w == b"\r\n") else {
+            break;
+        };
+        let size_str = std::str::from_utf8(&data[pos..pos + crlf])
+            .map_err(|_| "invalid chunk size header".to_owned())?
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim();
+        let chunk_len = usize::from_str_radix(size_str, 16)
+            .map_err(|_| format!("invalid hex chunk size: {size_str}"))?;
+        pos += crlf + 2;
+        if chunk_len == 0 {
+            break;
+        }
+        let end = pos.saturating_add(chunk_len);
+        if end > data.len() {
+            return Err("truncated HTTP chunked body".to_owned());
+        }
+        out.extend_from_slice(&data[pos..end]);
+        pos = end.saturating_add(2);
+    }
+    Ok(out)
+}
+
+/// Decodes a RIFF/WAVE PCM16 buffer into `(sample_rate, mono_i16_samples)`.
+fn decode_wav_pcm16_i16(wav: &[u8]) -> Result<(u32, Vec<i16>), String> {
+    if wav.len() < 44 || &wav[0..4] != b"RIFF" || &wav[8..12] != b"WAVE" {
+        return Err(format!("invalid WAV response ({} bytes)", wav.len()));
+    }
+    let mut sample_rate = 24_000u32;
+    let mut channels = 1u16;
+    let mut bits_per_sample = 16u16;
+    let mut pos = 12usize;
+    let mut pcm_data: Option<&[u8]> = None;
+
+    while pos + 8 <= wav.len() {
+        let id = &wav[pos..pos + 4];
+        let size =
+            u32::from_le_bytes([wav[pos + 4], wav[pos + 5], wav[pos + 6], wav[pos + 7]]) as usize;
+        let data_start = pos + 8;
+        let data_end = data_start.saturating_add(size).min(wav.len());
+        if id == b"fmt " && data_end - data_start >= 16 {
+            let fmt = &wav[data_start..data_end];
+            let audio_format = u16::from_le_bytes([fmt[0], fmt[1]]);
+            if audio_format != 1 {
+                return Err(format!(
+                    "unsupported WAV format {audio_format} (expected PCM)"
+                ));
+            }
+            channels = u16::from_le_bytes([fmt[2], fmt[3]]).max(1);
+            sample_rate = u32::from_le_bytes([fmt[4], fmt[5], fmt[6], fmt[7]]).max(1);
+            bits_per_sample = u16::from_le_bytes([fmt[14], fmt[15]]);
+        } else if id == b"data" {
+            pcm_data = Some(&wav[data_start..data_end]);
+            break;
+        }
+        let step = size + (size % 2);
+        pos = data_start.saturating_add(step);
+    }
+
+    if bits_per_sample != 16 {
+        return Err(format!(
+            "unsupported WAV bit depth {bits_per_sample} (expected 16)"
+        ));
+    }
+    let data = pcm_data.ok_or_else(|| "WAV response missing data chunk".to_owned())?;
+    let ch = usize::from(channels);
+    let mut out = Vec::with_capacity(data.len() / (2 * ch));
+    for frame in data.chunks_exact(2 * ch) {
+        out.push(i16::from_le_bytes([frame[0], frame[1]]));
+    }
+    Ok((sample_rate, out))
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -1123,5 +1527,65 @@ mod tests {
         std::fs::write(&bad, b"hello world").unwrap();
         let err = register_voice(&voices, "bad", &bad, None).unwrap_err();
         assert!(err.contains("invalid WAV"));
+    }
+
+    #[test]
+    fn fetch_remote_tts_wav_parses_mock_http_wav_response() {
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let expected_samples: Vec<i16> = vec![0, 4096, -4096, 16384, -16384, 32767];
+        let data_size = (expected_samples.len() * 2) as u32;
+        let mut wav = Vec::with_capacity(44 + data_size as usize);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data_size).to_le_bytes());
+        wav.extend_from_slice(b"WAVE");
+        wav.extend_from_slice(b"fmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&24_000u32.to_le_bytes());
+        wav.extend_from_slice(&48_000u32.to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_size.to_le_bytes());
+        for &s in &expected_samples {
+            wav.extend_from_slice(&s.to_le_bytes());
+        }
+
+        let wav_srv = wav.clone();
+        let captured = Arc::new(Mutex::new(String::new()));
+        let cap_srv = captured.clone();
+
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut req_buf = [0u8; 4096];
+            let n = stream.read(&mut req_buf).unwrap();
+            *cap_srv.lock().unwrap() = String::from_utf8_lossy(&req_buf[..n]).to_string();
+
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                wav_srv.len()
+            );
+            stream.write_all(header.as_bytes()).unwrap();
+            stream.write_all(&wav_srv).unwrap();
+            stream.flush().unwrap();
+        });
+
+        let (sr, samples) =
+            fetch_remote_tts_wav(&format!("http://{addr}"), "scourby", "Jesus wept.", "en")
+                .unwrap();
+        server.join().unwrap();
+
+        assert_eq!(sr, 24_000);
+        assert_eq!(samples, expected_samples);
+        let req = captured.lock().unwrap();
+        assert!(req.starts_with("POST /v1/tts HTTP/1.1"));
+        assert!(req.contains("\"voice\":\"scourby\""));
+        assert!(req.contains("\"text\":\"Jesus wept.\""));
+        assert!(req.contains("\"language\":\"en\""));
     }
 }

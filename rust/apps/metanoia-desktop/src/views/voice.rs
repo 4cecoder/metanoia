@@ -465,7 +465,7 @@ pub fn content(
                     .inner_margin(egui::Margin::same(12))
                     .corner_radius(egui::CornerRadius::same(12))
                     .show(ui, |ui| {
-                        model_download_section(ui, &ctx, &state.settings.custom_model_dir);
+                        model_download_section(ui, &ctx, &state.settings.custom_model_dir, voices);
                     });
                 ui.add_space(space::SM);
                 egui::Frame::group(ui.style())
@@ -635,6 +635,7 @@ struct DesktopModelDl {
     total: u64,
     error: Option<String>,
     finished_msg: Option<String>,
+    newly_installed_voices: Vec<String>,
 }
 
 fn desktop_model_dl() -> &'static std::sync::Mutex<DesktopModelDl> {
@@ -704,24 +705,87 @@ fn start_desktop_model_download(
     });
 }
 
+fn start_desktop_voice_pack_install(
+    file: metanoia_media::ModelFile,
+    dir: std::path::PathBuf,
+    base_dir: std::path::PathBuf,
+    ctx: egui::Context,
+) {
+    if let Ok(mut st) = desktop_model_dl().lock() {
+        if st.active_name.is_some() {
+            return;
+        }
+        st.active_name = Some(file.name.to_owned());
+        st.done = 0;
+        st.total = file.size;
+        st.error = None;
+        st.finished_msg = None;
+    }
+    std::thread::spawn(move || {
+        let res: Result<Vec<String>, String> = match metanoia_media::ReqwestHttpClient::new(60) {
+            Ok(http) => {
+                metanoia_media::ensure_model_file(&http, &dir, &file, &mut |done, total| {
+                    if let Ok(mut st) = desktop_model_dl().lock() {
+                        st.done = done;
+                        st.total = total;
+                    }
+                    ctx.request_repaint();
+                })
+                .map_err(|e| e.to_string())
+                .and_then(|obb_path| metanoia_media::install_voice_pack_obb(&obb_path, &base_dir))
+            }
+            Err(e) => Err(e.to_string()),
+        };
+        if let Ok(mut st) = desktop_model_dl().lock() {
+            st.active_name = None;
+            match res {
+                Ok(ids) => {
+                    st.finished_msg = Some(format!(
+                        "Installed {} voice(s) from {}: {}",
+                        ids.len(),
+                        file.name,
+                        ids.join(", ")
+                    ));
+                    st.newly_installed_voices.extend(ids);
+                }
+                Err(e) => st.error = Some(format!("{}: {e}", file.name)),
+            }
+        }
+        ctx.request_repaint();
+    });
+}
+
 /// Self-contained Desktop GGUF Model Manager (Fast Q4_K_M + Studio Q8_0) with resumable
 /// HTTP Range + SHA-256 verification and Steam-style LAN cache.
-fn model_download_section(ui: &mut Ui, ctx: &egui::Context, custom_dir: &str) {
+fn model_download_section(
+    ui: &mut Ui,
+    ctx: &egui::Context,
+    custom_dir: &str,
+    voices: &mut VoiceCatalog,
+) {
     let p = current_palette(ui.ctx());
     let dir = resolve_qwen_model_dir(custom_dir);
     metanoia_media::start_lan_cache_server(dir.clone());
-    let (active_name, done, total, error, finished_msg) = desktop_model_dl()
+    let (active_name, done, total, error, finished_msg, installed_ids) = desktop_model_dl()
         .lock()
-        .map(|s| {
+        .map(|mut s| {
+            let ids = std::mem::take(&mut s.newly_installed_voices);
             (
                 s.active_name.clone(),
                 s.done,
                 s.total,
                 s.error.clone(),
                 s.finished_msg.clone(),
+                ids,
             )
         })
         .unwrap_or_default();
+    if !installed_ids.is_empty() {
+        for id in &installed_ids {
+            super::avatar::invalidate_avatar_cache(ctx, id);
+        }
+        voices.reload_if_changed();
+    }
 
     ui.add_space(space::XS);
     section_header(ui, "Model Manager & Storage");
@@ -896,6 +960,64 @@ fn model_download_section(ui: &mut Ui, ctx: &egui::Context, custom_dir: &str) {
     ];
     for (label, spec) in llm_items {
         render_model_row(ui, label, spec, &active_name);
+    }
+
+    ui.add_space(space::SM);
+    section_header(ui, "Downloadable Voice Packs (OBB Add-Ons)");
+    ui.add_space(space::XS);
+    let voice_pack_items = [
+        (
+            "Voice Pack 1 · 10 Scholars & Icons + Tommy chibi (6.5 MB)",
+            metanoia_media::VOICE_PACK_1_OBB,
+        ),
+        (
+            "Voice Pack 2 · Legends: Morgan Freeman, Arnold Schwarzenegger, Sir David Attenborough, Michael Jackson (2.0 MB)",
+            metanoia_media::VOICE_PACK_2_LEGENDS_OBB,
+        ),
+        (
+            "Voice Pack 3 · WWE: The Rock, Stone Cold, Macho Man, Undertaker (2.0 MB)",
+            metanoia_media::VOICE_PACK_3_WWE_OBB,
+        ),
+    ];
+    for (label, spec) in voice_pack_items {
+        let present = metanoia_media::model_is_present(&dir, &spec);
+        let part_bytes = metanoia_media::model_partial_bytes(&dir, &spec);
+        let is_this = active_name.as_deref() == Some(spec.name);
+        ui.horizontal_wrapped(|ui| {
+            let status_color = if present { p.accent_teal } else { p.fg_primary };
+            let tag = if present {
+                "Cached".to_owned()
+            } else if part_bytes > 0 {
+                format!("Partial ({:.1} MB)", part_bytes as f64 / 1_048_576.0)
+            } else {
+                "Not installed".to_owned()
+            };
+            ui.label(RichText::new(label).size(size::SM).color(status_color));
+            ui.label(
+                RichText::new(format!("· {tag}"))
+                    .size(size::SM)
+                    .color(p.fg_muted),
+            );
+            ui.add_enabled_ui(active_name.is_none(), |ui| {
+                let action_text = if is_this {
+                    "Installing..."
+                } else if present {
+                    "Reinstall Pack"
+                } else {
+                    "Install Pack"
+                };
+                let btn = pill_button(ui, action_text, !present);
+                super::set_label(&btn, Role::Button, &format!("{action_text} {label}"));
+                if btn.clicked() {
+                    start_desktop_voice_pack_install(
+                        spec,
+                        dir.clone(),
+                        crate::paths::default_data_dir(),
+                        ctx.clone(),
+                    );
+                }
+            });
+        });
     }
 
     if let Some(name) = active_name {

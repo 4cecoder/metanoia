@@ -1261,6 +1261,10 @@ private fun RemoteServerDeepSettingsCard() {
     var testMessage by remember { mutableStateOf<String?>(null) }
     var testOnline by remember { mutableStateOf<Boolean?>(null) }
 
+    LaunchedEffect(Unit) {
+        runCatching { NativeCore.setRemoteServer(remoteEnabled, remoteUrl) }
+    }
+
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1330,6 +1334,7 @@ private fun RemoteServerDeepSettingsCard() {
                         onCheckedChange = { checked ->
                             remoteEnabled = checked
                             prefs.edit().putBoolean("remote_server_enabled", checked).apply()
+                            runCatching { NativeCore.setRemoteServer(checked, remoteUrl) }
                         },
                     )
                 }
@@ -1338,6 +1343,7 @@ private fun RemoteServerDeepSettingsCard() {
                     onValueChange = { updated ->
                         remoteUrl = updated
                         prefs.edit().putString("remote_server_url", updated).apply()
+                        runCatching { NativeCore.setRemoteServer(remoteEnabled, updated) }
                     },
                     label = { Text("Tailnet MagicDNS / LAN IP URL") },
                     placeholder = { Text("http://home-gpu.tailnet.ts.net:8790") },

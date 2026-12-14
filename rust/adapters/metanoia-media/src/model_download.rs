@@ -91,6 +91,37 @@ pub const EDGE_LLM_MODELS: &[ModelFile] = &[
     QWEN4_35B_A3B_IQ2_S,
 ];
 
+/// Voice Pack 1 OBB: 10 Scholars & Icons + Tommy chibi (~6.5 MB).
+pub const VOICE_PACK_1_OBB: ModelFile = ModelFile {
+    name: "metanoia-voices-2026.12.13.obb",
+    url: "https://github.com/4cecoder/metanoia/releases/download/2026.12.13/metanoia-voices-2026.12.13.obb",
+    sha256: "33cc009a62ae85471dfd4b62581c3dd21e675556272bd3a19556927ded0687bf",
+    size: 6_838_095,
+};
+
+/// Voice Pack 2 OBB: Legends (Morgan Freeman, Arnold Schwarzenegger, Sir David Attenborough, Michael Jackson; ~2.0 MB).
+pub const VOICE_PACK_2_LEGENDS_OBB: ModelFile = ModelFile {
+    name: "metanoia-voices-pack2-2026.12.13.obb",
+    url: "https://github.com/4cecoder/metanoia/releases/download/2026.12.13/metanoia-voices-pack2-2026.12.13.obb",
+    sha256: "7e1c606c4e0fe75451351a28740ab904d758e56e5e740fa3184817fd7802c70e",
+    size: 2_095_813,
+};
+
+/// Voice Pack 3 OBB: WWE (The Rock, Stone Cold, Macho Man, Undertaker; ~2.0 MB).
+pub const VOICE_PACK_3_WWE_OBB: ModelFile = ModelFile {
+    name: "metanoia-voices-pack3-wwe-2026.12.13.obb",
+    url: "https://github.com/4cecoder/metanoia/releases/download/2026.12.13/metanoia-voices-pack3-wwe-2026.12.13.obb",
+    sha256: "19e6ac5a95b906f3cf73d05f50ad4e83df445edc8100bbd681488ba19e89afa2",
+    size: 2_117_685,
+};
+
+/// All downloadable Voice Pack OBB add-ons.
+pub const VOICE_PACK_OBBS: &[ModelFile] = &[
+    VOICE_PACK_1_OBB,
+    VOICE_PACK_2_LEGENDS_OBB,
+    VOICE_PACK_3_WWE_OBB,
+];
+
 /// Download failures.
 #[derive(Debug, thiserror::Error)]
 pub enum ModelDownloadError {
