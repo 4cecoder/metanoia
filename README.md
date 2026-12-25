@@ -1,77 +1,33 @@
 # Metanoia
 
-A fast, private Bible study app: reader, search, interlinear and lexicon study, notes and highlights, reading stats, and on-device narration with voice cloning.
+Read the Bible in English, open the Greek New Testament beside it, and keep your questions with the verses that prompted them. Metanoia includes the text on your device, so you can keep reading offline.
 
-**2027 revamp in progress:** everything moves to pure Rust. Desktop uses egui + wgpu with a "Tokyo Night Glass" liquid-glass UI. Android keeps a Compose/Material 3 UI over a thin JNI layer. TTS and voice cloning run on-device through a pure-Rust Qwen3-TTS engine. See [docs/RUST_MIGRATION.md](docs/RUST_MIGRATION.md).
+## Download Metanoia
 
-## Quick start (desktop, any OS)
+| Your device | Download | First launch |
+| --- | --- | --- |
+| Windows, 64-bit | [Windows ZIP](https://github.com/4cecoder/metanoia/releases/download/2026.12.01/Metanoia-2026.12.01-windows-x64.zip) | Choose **Extract All**, then open **metanoia.exe** in the extracted folder. |
+| Mac with Apple silicon | [Mac ZIP](https://github.com/4cecoder/metanoia/releases/download/2026.12.01/Metanoia-2026.12.01-macos-arm64.zip) | Unzip, move **Metanoia** to Applications, then open it. |
+| Linux, 64-bit Intel or AMD | [Linux archive](https://github.com/4cecoder/metanoia/releases/download/2026.12.01/Metanoia-2026.12.01-linux-x64.tar.gz) | Extract the folder and follow the [first launch instructions](docs/LINUX.md). |
+| Android | [Android APK](https://github.com/4cecoder/metanoia/releases/download/2026.12.13/metanoia-android-2026.12.13.apk) | Open the downloaded APK on your phone and choose **Install**. |
 
-```bash
-cd rust
-cargo app                     # launch the reader (egui/wgpu)
-cargo mh status               # migration/parity dashboard
-cargo test --workspace        # all tests
-```
+The desktop downloads are from [2026.12.01](https://github.com/4cecoder/metanoia/releases/tag/2026.12.01). The [2026.12.13 release](https://github.com/4cecoder/metanoia/releases/tag/2026.12.13) includes the Android app and optional voices.
 
-Linux needs the usual windowing/audio dev packages: `libx11-dev libxcursor-dev libxrandr-dev libxi-dev libasound2-dev` (see `.github/workflows/rust.yml`).
+## Spend five minutes in John 1
 
-## The harness (`mh`)
+1. **Read the first five verses.** Choose **John** and chapter **1** at the top of the reader. If you prefer English, choose **English Bible**. Notice how John moves from *the Word* to *life* to *light*.
+2. **Look at one word.** Turn on **Parallel** (the overlapping squares on desktop) and put Greek and English side by side. Find **λόγος** in verse 1. Can you spot it all three times? Each time, the English reads *Word*.
+3. **Save a question.** Right-click verse 5 on desktop or tap it on Android. Add a note such as “Where else does John talk about light and darkness?” Bookmark the verse so you can come back to it.
+4. **Follow the thought.** Open **Search** and try `light` in English. Read John 8:12 alongside your note. What does Jesus say about light there?
 
-`mh` = **metanoia harness**, one CLI for building, testing, inspecting and driving the app:
+<img src="docs/images/john-1-parallel.png" width="680" alt="John 1 in Metanoia with Greek on the left and English on the right, aligned verse by verse">
 
-| Command | Does |
-| --- | --- |
-| `cargo mh status` | feature parity table, legacy LOC remaining, % migrated |
-| `cargo mh test` | run every crate's tests and record results |
-| `cargo mh ui <scenario>` | replay a headed UI scenario from `rust/scenarios/` |
-| `cargo mh app launch` then `cargo mh app click "Next chapter"` / `state passage` / `tree` / `screenshot x` / `repl` | drive the running app (agents and humans) |
-| `cargo mh zig` | legacy Zig code still to port |
+## What would you like to do next?
 
-## Content shards (dev data)
+- **Find a passage you half remember.** Try `living water` in English and compare the conversation at the well in John 4 with the invitation in John 7.
+- **Explore a Greek word.** Choose **Study** on a New Testament verse and select a word to read its dictionary entry.
+- **Listen as you read.** Tap the headphones on Android or open **Voice** on desktop. The [reading guide](docs/READING.md) explains the options for each version.
 
-The app reads the volatility-split shards (`core.db`, `witness-<id>.db`, `index.db`,
-`lexicon-<id>.db`), not `data/bible.db`. The reader opens the **Greek Bible** (Greek LXX
-for the OT once `grc-swete` ships, Brenton until then, plus Robinson-Pierpont for the NT)
-in Orthodox order; English (Brenton OT, WEB NT) is the optional parallel pane.
+The Old Testament uses Brenton’s English translation of the Septuagint, even when **Greek Bible** is selected. The [guide to editions and Psalm numbers](docs/READING.md#texts-and-psalm-numbers) explains why the shepherd psalm is numbered 22 here.
 
-The desktop app finds shards in this order: `--content-dir DIR`, env `METANOIA_CONTENT_DIR`,
-`<app-support>/Metanoia/content`, then `rust/target/content`. To build the last one from
-the sources (eBible USFM zips, the RP2018 edition, OpenScriptures Strong's Greek), from `rust/`:
-
-```
-M="cargo run -q -p metanoia-content --"
-$M import-usfm-witness --usfm-dir <eng-web_usfm> --witness web --db target/corpus.db
-$M import-usfm-witness --usfm-dir <eng-Brenton_usfm> --witness brenton --db target/corpus.db
-$M import-rp --src <rp2018-2023> --db target/corpus.db
-$M shard --corpus target/corpus.db --out target/content
-$M import-lexicon --strongs-js <strongs-greek-dictionary.js> --out target/content
-$M reindex --shards target/content
-cargo run -p metanoia-desktop --bin metanoia -- --content-dir target/content
-```
-
-Tests never need these files: they build tiny shards with `metanoia_db::corpus::fixture`.
-Notes, highlights and bookmarks from an old NKJV-keyed `user.db` are moved to canonical LXX
-keys on first start (Psalm 23 becomes Psalm 22); pass `--legacy-db data/bible.db` once to
-import the user tables of the old single-file database the same way.
-
-## Layout
-
-```
-rust/
-  foundation/  core (canon, refs, stats), assets (packs/OBB), protocol (control + scenarios)
-  data/        db (content + user DB)
-  app/         state (reducer), runtime (effects), telemetry, control (app-control server)
-  adapters/    scrape (BibleHub, BibleGateway, Wikisource)
-  engines/     tts (voices, wav, chunking, remote), qwen (pure-Rust Qwen3-TTS)
-  apps/        desktop (egui), glass (Navier-Stokes liquid glass), ui (design system), jni (Android)
-  tools/       harness (mh), qwen-oracle (parity goldens)
-mobile/        Android Compose UI (Kotlin), bridging to rust/apps/metanoia-jni
-data/          bible.db + reference voices (content pack sources)
-docs/          current docs; docs/legacy/ for the Zig/GTK era
-```
-
-Legacy code still in the tree while parity is reached: `src/` + `build.zig` (Zig/GTK desktop), `aikit/`, Python tools. Don't extend it.
-
-## Downloads
-
-Prebuilt legacy (Zig/GTK) builds remain on the [Latest release](https://github.com/4cecoder/metanoia/releases/tag/latest) until the Rust desktop replaces them.
+[Reading guide](docs/READING.md) · [All documentation](docs/index.md) · [Contributing and building from source](docs/DEVELOPMENT.md)

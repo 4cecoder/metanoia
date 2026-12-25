@@ -1,5 +1,7 @@
 # Metanoia roadmap
 
+> **Historical record.** The milestones and counts below describe the November 2026 plan. [Documentation index](index.md)
+
 Updated 2026-11-29. The source of truth for task detail is `rust/migration/tasks.toml` (`cargo mh tasks`).
 Feature parity is in `rust/migration/parity.toml` (`cargo mh status`: 89 of 138 rows ported or verified).
 

@@ -1,5 +1,7 @@
 # Android ↔ Rust bridge
 
+> **Historical record.** This document describes the bridge before the Android cutover. The Android release now uses the Rust core. [Documentation index](index.md)
+
 **Status:** scaffolded, not wired. `rust/apps/metanoia-jni` and `mobile/app/src/main/java/com/bytecats/metanoia/core/` compile and are tested on the host. Existing Kotlin (`viewmodel/MainViewModel.kt`, `bible/`, `tts/`, …) is untouched. The cutover happens in a later wave (see "Cutover plan").
 
 Related: `docs/RUST_MIGRATION.md` (v2 decisions, split binaries, OBB tiers, telemetry).
