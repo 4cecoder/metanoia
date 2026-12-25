@@ -133,7 +133,15 @@ pub fn content(ui: &mut Ui, state: &State, catalog: &Catalog, actions: &mut Vec<
 }
 
 fn summary(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
-    section_header(ui, "Settings");
+    ui.horizontal_wrapped(|ui| {
+        section_header(ui, "Settings");
+        let packs = metanoia_ui::pill_button(ui, "Download voice packs", false);
+        set_label(&packs, Role::Button, "Download voice packs");
+        if packs.clicked() {
+            super::voice::open_subpage(ui.ctx(), super::voice::PACKS);
+            actions.push(Action::SwitchTab { tab: Tab::Voice });
+        }
+    });
     ui.add_space(space::SM);
     let s = &state.settings;
     let cards: [(Page, &str, String); 7] = [

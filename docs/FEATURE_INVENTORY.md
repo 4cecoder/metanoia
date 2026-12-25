@@ -1,5 +1,7 @@
 # Feature inventory: Metanoia apps vs desktop (egui) parity
 
+> **Historical record.** This is a migration snapshot. Consult the [parity table](../rust/migration/parity.toml) for the tracked state. [Documentation index](index.md)
+
 Generated from `docs/RUST_MIGRATION.md` scope. Every user-facing function of the GTK app (Zig), the Android app (Kotlin) and the iOS app (Swift), plus the docs, consolidated into one row per function. Row ids match `rust/migration/parity.toml` (column "Parity id" when the function maps to an existing feature). Paths are repo-relative with line numbers from the readers.
 
 ## Status legend

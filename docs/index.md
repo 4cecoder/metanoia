@@ -1,25 +1,37 @@
-# Metanoia docs
+# Metanoia documentation index
 
-## Current (pure-Rust revamp)
+[Back to Metanoia](../README.md) · [Download the app](../README.md#download-metanoia)
 
-| Doc | What it covers |
+## Using the app
+
+- [Read John 1](../README.md#spend-five-minutes-in-john-1) with Greek and English side by side.
+- [Reading guide](READING.md) covers search, study, notes, Psalm numbers and [narration by release](READING.md#listen-to-a-chapter).
+- [Linux installation](LINUX.md) covers the published archive, the Gentoo launcher and future releases with an installer.
+- [Desktop 2026.12.01](https://github.com/4cecoder/metanoia/releases/tag/2026.12.01) and [Android 2026.12.13](https://github.com/4cecoder/metanoia/releases/tag/2026.12.13) have separate downloads. A later Android release can appear in the desktop update banner.
+
+## Working on Metanoia
+
+| Task | Reference |
 | --- | --- |
-| [RUST_MIGRATION.md](RUST_MIGRATION.md) | Architecture, volatility tiers, split binaries, asset packs, state model, Qwen port plan, control protocol, telemetry, harness |
-| [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) | "Tokyo Night Glass" tokens, type, motion, liquid glass renderer, layout and accessible-label contract |
-| [FEATURE_INVENTORY.md](FEATURE_INVENTORY.md) | Every user-facing function from GTK/Android/iOS mapped to desktop tabs and parity ids |
-| [ANDROID_RUST_BRIDGE.md](ANDROID_RUST_BRIDGE.md) | JNI surface, threading, OBB packs, Kotlin cutover plan, remote inspection |
-| [HANDOFF-2026-11-26.md](HANDOFF-2026-11-26.md) | **Start here when resuming**: state, parked tasks, artifacts, next steps |
-| [HYGIENE.md](HYGIENE.md) | Hooks, CI, lint policy, repo audit |
-| [DEEP_LINKING_GUIDE.md](DEEP_LINKING_GUIDE.md), [ANDROID_DEEP_LINKS.md](ANDROID_DEEP_LINKS.md) | URL formats (ported to `metanoia-core::deeplink`) |
-| [PACKAGING.md](PACKAGING.md) | Release packaging (to be updated for Rust binaries + packs) |
+| Run the app and tests | [Developer guide](DEVELOPMENT.md), [test harness](DEVELOPMENT.md#the-metanoia-harness), [UI scenarios](../rust/scenarios/) |
+| Understand the architecture | [Rust migration decisions](RUST_MIGRATION.md), [visual design and accessibility](DESIGN_SYSTEM.md) |
+| Find work in progress | [Tasks](../rust/migration/tasks.toml), [feature parity](../rust/migration/parity.toml), [acceptance scenarios](USE_CASES.md) |
+| Prepare a contribution or release | [Repository hygiene](HYGIENE.md), [Rust CI](../.github/workflows/rust.yml), [desktop release workflow](../.github/workflows/release.yml) |
+| Prepare the texts | [Build content from source](DEVELOPMENT.md#build-content-from-source), [edition research](CONTENT_SOURCES.md), [Swete transcription project](SWETE_OCR.md) |
+| Open a passage from another app | [Android links](ANDROID_DEEP_LINKS.md), [link formats](DEEP_LINKING_GUIDE.md) |
+| Investigate narration | [Speech parity tests](../rust/tools/qwen-oracle/README.md), [media import](MEDIAGRAB.md) |
 
-Machine-readable tracking:
+## Research and design proposals
 
-- `rust/migration/tasks.toml`: task ledger (waves, owners, deps, acceptance)
-- `rust/migration/parity.toml`: feature parity rows, rendered by `mh status`
-- `rust/scenarios/*.json`: headed UI scenarios, run by `mh ui`
-- `rust/tools/qwen-oracle/README.md`: TTS parity oracle and goldens
+These documents describe experiments and proposed work. For the features included in a download, follow the release links above.
 
-## Legacy (Zig/GTK + Python era)
+- [Mobile inference plan](QWEN4_35B_A3B_MOBILE_FORWARD_PASS_PLAN.md)
+- [Fluid simulation](research/fluid_simulation_agsl.md) and [lighting](research/pbr_lighting_agsl.md) for Android graphics
 
-`legacy/zig-gtk/` holds the docs for the code being removed: the GTK kit, signal safety, Zig nightly notes, the Zig split-binary plan, the old roadmap, gateway deprecation, DB sharding, maintenance postmortems, and research. They stay for reference until `mh zig` reports zero remaining lines.
+## Historical records
+
+Keep these documents for context when tracing a decision. Their commands and progress estimates reflect the time they were written.
+
+- [November 26 handoff](HANDOFF-2026-11-26.md), [November roadmap](ROADMAP.md) and [release planning](RELEASE_PLAN.md)
+- [Feature inventory](FEATURE_INVENTORY.md) and [Android bridge plan](ANDROID_RUST_BRIDGE.md)
+- [Earlier packaging](PACKAGING.md), [migration lessons](legacy/LESSONS.md) and [Zig, GTK and Python archive](legacy/zig-gtk/)

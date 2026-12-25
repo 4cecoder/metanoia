@@ -36,7 +36,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
-            libxkbcommon-dev libwayland-dev libasound2-dev
+            libxkbcommon-dev libwayland-dev libasound2-dev desktop-file-utils
+
+      - name: Test Linux installer with temporary homes
+        run: packaging/test-install-linux.sh
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -143,9 +146,15 @@ jobs:
           D="Metanoia-$TAG-${{ matrix.name }}"
           mkdir -p "$D"
           cp "$BIN/metanoia" "$BIN/metanoia-tts" "$D/"
+          install -m755 packaging/install-linux.sh "$D/"
+          install -m644 assets/metanoia.png "$D/"
           cp -R content "$D/content"
           cp LICENSE "$D/" 2>/dev/null || true
           tar czf "$D.tar.gz" "$D"
+          check=$(mktemp -d "$RUNNER_TEMP/metanoia-release.XXXXXXXX")
+          tar xzf "$D.tar.gz" -C "$check"
+          test -x "$check/$D/install-linux.sh"
+          packaging/test-install-linux.sh "$check/$D"
 
       - name: Package (Windows)
         if: runner.os == 'Windows'

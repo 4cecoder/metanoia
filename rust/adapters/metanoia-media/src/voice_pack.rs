@@ -72,7 +72,8 @@ fn extract_zip_entry_atomic(
 /// - `icons/<id>.png` -> `<base_dir>/voices/<id>.png`
 /// - Merges each voice into `<base_dir>/voices.json` without deleting existing user voices.
 ///
-/// Returns the list of installed voice IDs.
+/// Returns installed IDs, excluding collisions with an existing user voice.
+/// Reinstalling an unchanged pack can restore missing media.
 pub fn install_voice_pack_obb(obb_path: &Path, base_dir: &Path) -> Result<Vec<String>, String> {
     let file = File::open(obb_path)
         .map_err(|e| format!("failed to open OBB '{}': {e}", obb_path.display()))?;
@@ -113,12 +114,29 @@ pub fn install_voice_pack_obb(obb_path: &Path, base_dir: &Path) -> Result<Vec<St
     for voice in &manifest.voices {
         let id = sanitize_voice_id(&voice.id)?;
 
+        let record = json!({
+            "audio": format!("voices/{id}.wav"),
+            "text": voice.text,
+            "mode": "custom"
+        });
+        let wav_dest = voices_dir.join(format!("{id}.wav"));
+        let icon_dest = voices_dir.join(format!("{id}.png"));
+        // The desktop catalog folds IDs to lowercase. A user recording with
+        // the same ID takes precedence, as do unregistered local assets.
+        let existing = catalog
+            .iter()
+            .find(|(key, _)| key.trim().eq_ignore_ascii_case(&id));
+        match existing {
+            Some((key, value)) if key != &id || value != &record => continue,
+            None if wav_dest.exists() || icon_dest.exists() => continue,
+            _ => {}
+        }
+
         let wav_zip = if voice.wav.trim().is_empty() {
             format!("voices/{id}.wav")
         } else {
             voice.wav.trim().to_owned()
         };
-        let wav_dest = voices_dir.join(format!("{id}.wav"));
         extract_zip_entry_atomic(&mut archive, &wav_zip, &wav_dest)?;
 
         let icon_zip = voice
@@ -128,20 +146,12 @@ pub fn install_voice_pack_obb(obb_path: &Path, base_dir: &Path) -> Result<Vec<St
             .filter(|s| !s.is_empty())
             .map(ToOwned::to_owned)
             .unwrap_or_else(|| format!("icons/{id}.png"));
-        let icon_dest = voices_dir.join(format!("{id}.png"));
         // Icon is optional if an archive omits it, but extract whenever present.
         if archive.by_name(&icon_zip).is_ok() {
             extract_zip_entry_atomic(&mut archive, &icon_zip, &icon_dest)?;
         }
 
-        catalog.insert(
-            id.clone(),
-            json!({
-                "audio": format!("voices/{id}.wav"),
-                "text": voice.text,
-                "mode": "custom"
-            }),
-        );
+        catalog.insert(id.clone(), record);
         installed.push(id);
     }
 
@@ -271,5 +281,29 @@ mod tests {
             Some("voices/arnold.wav")
         );
         assert_eq!(merged["arnold"]["mode"].as_str(), Some("custom"));
+
+        // A user may replace one narrator, then reinstall to repair another.
+        let mut updated = merged;
+        updated.get_mut("arnold").unwrap()["text"] = json!("My own recording");
+        fs::write(
+            base_dir.join("voices.json"),
+            serde_json::to_vec(&updated).unwrap(),
+        )
+        .unwrap();
+        fs::write(base_dir.join("voices/arnold.wav"), b"mine").unwrap();
+        fs::remove_file(base_dir.join("voices/freeman.wav")).unwrap();
+        let repaired = install_voice_pack_obb(&obb_path, base_dir).unwrap();
+        assert_eq!(repaired, ["freeman"]);
+        assert_eq!(
+            fs::read(base_dir.join("voices/arnold.wav")).unwrap(),
+            b"mine"
+        );
+        assert_eq!(
+            fs::read(base_dir.join("voices/freeman.wav")).unwrap(),
+            b"RIFF_FREEMAN_WAV"
+        );
+        let catalog: Value =
+            serde_json::from_slice(&fs::read(base_dir.join("voices.json")).unwrap()).unwrap();
+        assert_eq!(catalog["arnold"]["text"], "My own recording");
     }
 }

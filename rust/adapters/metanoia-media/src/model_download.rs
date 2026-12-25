@@ -198,7 +198,10 @@ pub fn ensure_model_file<H: HttpClient>(
 ) -> Result<PathBuf, ModelDownloadError> {
     fs::create_dir_all(dir)?;
     let dest = model_path(dir, file);
-    if is_present(dir, file) {
+    // OBBs are extracted directly into the user's catalog, including on reinstall.
+    // Verify the cached archive here on the worker, never on each UI frame.
+    if is_present(dir, file) && (!file.name.ends_with(".obb") || sha256_file(&dest)? == file.sha256)
+    {
         progress(file.size, file.size);
         return Ok(dest);
     }
@@ -381,6 +384,27 @@ mod tests {
         };
         ensure_model_file(&http, dir.path(), &spec(&data), &mut |_, _| {}).unwrap();
         assert_eq!(http.gets.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn corrupted_same_length_cached_obb_is_refetched() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = payload(128);
+        let file = ModelFile {
+            name: "pack.obb",
+            ..spec(&data)
+        };
+        fs::write(dir.path().join(file.name), vec![0; data.len()]).unwrap();
+        let http = RangeHttp {
+            data: data.clone(),
+            gets: 0.into(),
+            fail_first: 0.into(),
+        };
+        let path = ensure_model_file(&http, dir.path(), &file, &mut |_, _| {}).unwrap();
+        assert_eq!(http.gets.load(Ordering::SeqCst), 1);
+        assert_eq!(fs::read(path).unwrap(), data);
+        ensure_model_file(&http, dir.path(), &file, &mut |_, _| {}).unwrap();
+        assert_eq!(http.gets.load(Ordering::SeqCst), 1);
     }
 
     #[test]

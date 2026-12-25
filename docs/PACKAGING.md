@@ -1,5 +1,7 @@
 # Packaging & Release (macOS / Linux / Android)
 
+> **Historical record.** These earlier platform packaging instructions predate the [Rust desktop workflow](../.github/workflows/release.yml). Use the [Linux installation guide](LINUX.md) for the current download. [Documentation index](index.md)
+
 This covers the packaging added in `packaging/*.sh` and
 `.github/workflows/release-unix.yml`. Windows has its own separate, working
 pipeline at `.github/workflows/release.yml` — not covered here, not touched

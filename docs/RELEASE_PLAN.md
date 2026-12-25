@@ -1,5 +1,7 @@
 # Release plan and feature lock (from 2026-11-30)
 
+> **Historical record.** This plan records release scope decisions. Published downloads are listed in the [reader guide](../README.md#download-metanoia). [Documentation index](index.md)
+
 Goal: ship the **essentials**, done to an industry-standard bar on desktop and Android,
 then add features one locked release at a time. Logic lives in Rust (`rust/`); Kotlin
 and egui only draw state and send actions.

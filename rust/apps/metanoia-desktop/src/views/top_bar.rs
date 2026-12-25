@@ -203,7 +203,16 @@ pub fn show(
                         quick_jump(ui, density, state, actions);
                         books_button(ui, density);
                     }
-                    search_field(ui, density, state, actions);
+                    // Cmd/Ctrl+K also requests the compact popup. An inline field already
+                    // handles that focus request, so don't reopen a popup on later tabs.
+                    if state.active_tab == Tab::Search
+                        || matches!(density, Density::Full | Density::Compact)
+                    {
+                        ui.data_mut(|d| d.remove::<bool>(search_open_id()));
+                    }
+                    if state.active_tab != Tab::Search {
+                        search_field(ui, density, state, actions);
+                    }
                     narration(ui, density, state, actions);
                 });
             });
@@ -838,12 +847,21 @@ fn search_field(ui: &mut Ui, density: Density, state: &State, actions: &mut Vec<
 }
 
 /// The text field. Returns true when a search was submitted.
-fn search_box(ui: &mut Ui, state: &State, actions: &mut Vec<Action>, width: f32) -> bool {
+pub(super) fn search_box(
+    ui: &mut Ui,
+    state: &State,
+    actions: &mut Vec<Action>,
+    width: f32,
+) -> bool {
     let mut query = state.search_query.clone();
     let search = ui.add(
         TextEdit::singleline(&mut query)
             .id(search_id())
-            .hint_text("Search")
+            .hint_text(if cfg!(target_os = "macos") {
+                "Search  ⌘K"
+            } else {
+                "Search  Ctrl+K"
+            })
             .desired_width(width),
     );
     set_label(&search, Role::SearchInput, "Search");
@@ -853,7 +871,9 @@ fn search_box(ui: &mut Ui, state: &State, actions: &mut Vec<Action>, width: f32)
     let submitted = search.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
     if submitted {
         actions.push(Action::SubmitSearch);
-        actions.push(Action::SwitchTab { tab: Tab::Search });
+        if state.active_tab != Tab::Search {
+            actions.push(Action::SwitchTab { tab: Tab::Search });
+        }
     }
     submitted
 }
