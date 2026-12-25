@@ -58,8 +58,9 @@ fn show_full(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
             );
         });
         ui.add_space(space::LG);
-        for (tab, label, icon) in TABS {
-            let response = rail_tab(ui, icon, label, state.active_tab == tab);
+        for (index, (tab, label, icon)) in TABS.into_iter().enumerate() {
+            let response = rail_tab(ui, icon, label, state.active_tab == tab)
+                .on_hover_text(shortcut(label, index));
             record(&response, Role::Tab, label, None);
             if response.clicked() {
                 actions.push(Action::SwitchTab { tab });
@@ -79,10 +80,11 @@ fn show_compact(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
     let cell = egui::vec2(cell_w, cell_h);
 
     ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
-    for row in TABS.chunks(2) {
+    for (row_index, row) in TABS.chunks(2).enumerate() {
         ui.horizontal(|ui| {
-            for &(tab, label, icon) in row {
-                let response = compact_rail_tab(ui, icon, label, state.active_tab == tab, cell);
+            for (column, &(tab, label, icon)) in row.iter().enumerate() {
+                let response = compact_rail_tab(ui, icon, label, state.active_tab == tab, cell)
+                    .on_hover_text(shortcut(label, row_index * 2 + column));
                 record(&response, Role::Tab, label, None);
                 if response.clicked() {
                     actions.push(Action::SwitchTab { tab });
@@ -101,9 +103,7 @@ fn compact_rail_tab(
 ) -> Response {
     let p = metanoia_ui::current_palette(ui.ctx());
     let (rect, response) = ui.allocate_exact_size(cell, Sense::click());
-    let response = response
-        .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text(label);
+    let response = response.on_hover_cursor(CursorIcon::PointingHand);
     let painter = ui.painter();
     let corner = CornerRadius::same(radius::CONTROL as u8);
     if selected {
@@ -118,4 +118,13 @@ fn compact_rail_tab(
     let name = label.to_string();
     response.widget_info(move || WidgetInfo::selected(Role::Tab, true, selected, name.clone()));
     response
+}
+
+fn shortcut(label: &str, index: usize) -> String {
+    let modifier = if cfg!(target_os = "macos") {
+        "⌘"
+    } else {
+        "Ctrl+"
+    };
+    format!("{label}  {modifier}{}", index + 1)
 }

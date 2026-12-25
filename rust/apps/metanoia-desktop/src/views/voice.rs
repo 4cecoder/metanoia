@@ -17,7 +17,9 @@ use crate::voice_capture::VoiceCaptureState;
 
 const VOICE_SUBPAGE_KEY: &str = "metanoia.voice.subpage";
 
-/// Switches the Voice Hub to a specific subpage (0=Narrate, 1=Narrators, 2=Studio, 3=Share LAN, 4=Models).
+pub(super) const PACKS: u8 = 5;
+
+/// Switches the Voice Hub to a specific subpage (0=Narrate, 1=Narrators, 2=Studio, 3=Share LAN, 4=Models, 5=Packs).
 pub fn open_subpage(ctx: &egui::Context, idx: u8) {
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique(VOICE_SUBPAGE_KEY), idx));
 }
@@ -42,15 +44,16 @@ pub fn content(
     }
     let p = current_palette(ui.ctx());
     let model_dir = resolve_qwen_model_dir(&state.settings.custom_model_dir);
-    metanoia_media::start_lan_cache_server(model_dir);
+    metanoia_media::start_lan_cache_server(model_dir.clone());
     let subpage_id = egui::Id::unique(VOICE_SUBPAGE_KEY);
     let mut subpage: u8 = ui.data(|d| d.get_temp::<u8>(subpage_id).unwrap_or(0));
 
-    // Top compartmentalized 5-page hub bar + quick Clone Studio launcher.
+    // Keep downloads visible even when the tab strip wraps.
     ui.horizontal_wrapped(|ui| {
         for (idx, label) in [
             (0u8, "Narrate"),
             (1u8, "Narrators"),
+            (PACKS, "Voice packs"),
             (2u8, "Voice Studio"),
             (3u8, "Share (LAN)"),
             (4u8, "Models & LAN"),
@@ -71,8 +74,14 @@ pub fn content(
     ui.data_mut(|d| d.insert_temp(subpage_id, subpage));
     ui.add_space(space::SM);
 
+    // Keep progress in view while browsing a long list on a small display.
+    let active = if matches!(subpage, PACKS | 4) {
+        download_status(ui, voices, audio_sink)
+    } else {
+        None
+    };
     ScrollArea::vertical()
-        .id_salt("metanoia.voice.scroll")
+        .id_salt(("metanoia.voice.scroll", subpage))
         .auto_shrink([false, false])
         .show(ui, |ui| match subpage {
             0 => {
@@ -310,10 +319,15 @@ pub fn content(
                         let clones = voices.clones();
                         if clones.is_empty() {
                             ui.label(
-                                RichText::new("No cloned voices yet. Open Voice Studio to clone a voice or install the Voice Pack.")
+                                RichText::new("No narrators yet. Download a pack or record a voice in Voice Studio.")
                                     .size(size::SM)
                                     .color(p.fg_muted),
                             );
+                            let packs = pill_button(ui, "Download voice packs", true);
+                            super::set_label(&packs, Role::Button, "Download voice packs");
+                            if packs.clicked() {
+                                open_subpage(ui.ctx(), PACKS);
+                            }
                         } else {
                             let is_speaking = state.tts.status == TtsStatus::Playing;
                             let is_thinking = state.tts.status == TtsStatus::Synthesizing;
@@ -458,6 +472,13 @@ pub fn content(
                 // Page 3: Bidirectional LAN + QR Voice Sharing (Send / Receive / Connect)
                 super::voice_share::show(ui, state, voices, actions);
             }
+            PACKS => {
+                if let Some(base) = capture.clones_dir().parent() {
+                    voice_packs(ui, &model_dir, base, active.as_deref());
+                } else {
+                    toast(ui, "Cannot locate the voice data directory.", true);
+                }
+            }
             _ => {
                 // Page 4: Models (Fast Q4_K_M + Studio Q8_0 + Delete) + Steam-style LAN cache + Telemetry
                 let ctx = ui.ctx().clone();
@@ -465,7 +486,7 @@ pub fn content(
                     .inner_margin(egui::Margin::same(12))
                     .corner_radius(egui::CornerRadius::same(12))
                     .show(ui, |ui| {
-                        model_download_section(ui, &ctx, &state.settings.custom_model_dir, voices);
+                        model_rows(ui, &ctx, &model_dir, &active);
                     });
                 ui.add_space(space::SM);
                 egui::Frame::group(ui.style())
@@ -755,17 +776,11 @@ fn start_desktop_voice_pack_install(
     });
 }
 
-/// Self-contained Desktop GGUF Model Manager (Fast Q4_K_M + Studio Q8_0) with resumable
-/// HTTP Range + SHA-256 verification and Steam-style LAN cache.
-fn model_download_section(
+fn download_status(
     ui: &mut Ui,
-    ctx: &egui::Context,
-    custom_dir: &str,
     voices: &mut VoiceCatalog,
-) {
-    let p = current_palette(ui.ctx());
-    let dir = resolve_qwen_model_dir(custom_dir);
-    metanoia_media::start_lan_cache_server(dir.clone());
+    audio_sink: Option<&DesktopAudioSink>,
+) -> Option<String> {
     let (active_name, done, total, error, finished_msg, installed_ids) = desktop_model_dl()
         .lock()
         .map(|mut s| {
@@ -782,22 +797,56 @@ fn model_download_section(
         .unwrap_or_default();
     if !installed_ids.is_empty() {
         for id in &installed_ids {
-            super::avatar::invalidate_avatar_cache(ctx, id);
+            super::avatar::invalidate_avatar_cache(ui.ctx(), id);
         }
-        voices.reload_if_changed();
+        // An immediate reload consumes the file change before the app's periodic check.
+        if voices.reload_if_changed() {
+            if let Some(sink) = audio_sink {
+                sink.seed_clones(voices);
+            }
+        }
     }
 
+    if let Some(name) = &active_name {
+        let frac = if total > 0 {
+            (done as f32 / total as f32).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let mb_done = done as f64 / 1_000_000.0;
+        let mb_total = total as f64 / 1_000_000.0;
+        ui.add(egui::ProgressBar::new(frac).text(format!("{mb_done:.1} / {mb_total:.1} MB")))
+            .on_hover_text(name);
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(250));
+    }
+    if let Some(msg) = finished_msg {
+        toast(ui, &msg, false);
+    }
+    if let Some(err) = error {
+        toast(ui, &err, true);
+    }
+    active_name
+}
+
+fn model_rows(
+    ui: &mut Ui,
+    ctx: &egui::Context,
+    dir: &std::path::Path,
+    active_name: &Option<String>,
+) {
+    let p = current_palette(ui.ctx());
     ui.add_space(space::XS);
     section_header(ui, "Model Manager & Storage");
     ui.add_space(space::XS);
 
     // Storage & active Edge LLM summary bar
     let (tts_cnt, tts_bytes) =
-        metanoia_media::models_installed_summary(&dir, metanoia_media::QWEN3_MODELS);
+        metanoia_media::models_installed_summary(dir, metanoia_media::QWEN3_MODELS);
     let (llm_cnt, llm_bytes) =
-        metanoia_media::models_installed_summary(&dir, metanoia_media::EDGE_LLM_MODELS);
+        metanoia_media::models_installed_summary(dir, metanoia_media::EDGE_LLM_MODELS);
     let total_gb = (tts_bytes.saturating_add(llm_bytes)) as f64 / 1_073_741_824.0;
-    let active_llm = match metanoia_tutor::qwen4_adapter::detect_edge_backend(&dir) {
+    let active_llm = match metanoia_tutor::qwen4_adapter::detect_edge_backend(dir) {
         metanoia_tutor::qwen4_adapter::EdgeModelBackend::Qwen4Moe { .. } => {
             "Active LLM: Qwen4-35B-A3B (.mmoe streaming)"
         }
@@ -852,8 +901,8 @@ fn model_download_section(
                             label: &str,
                             spec: metanoia_media::ModelFile,
                             active_name: &Option<String>| {
-        let present = metanoia_media::model_is_present(&dir, &spec);
-        let part_bytes = metanoia_media::model_partial_bytes(&dir, &spec);
+        let present = metanoia_media::model_is_present(dir, &spec);
+        let part_bytes = metanoia_media::model_partial_bytes(dir, &spec);
         let is_this = active_name.as_deref() == Some(spec.name);
         ui.horizontal_wrapped(|ui| {
             let status_color = if present { p.accent_teal } else { p.fg_primary };
@@ -904,7 +953,7 @@ fn model_download_section(
                     let btn = pill_button(ui, action_text, false);
                     super::set_label(&btn, Role::Button, &format!("{action_text} {label}"));
                     if btn.clicked() {
-                        start_desktop_model_download(spec, dir.clone(), ctx.clone());
+                        start_desktop_model_download(spec, dir.to_owned(), ctx.clone());
                     }
                     if part_bytes > 0 && !is_this {
                         let clean = pill_button(ui, "Discard .part", false);
@@ -938,7 +987,7 @@ fn model_download_section(
         ),
     ];
     for (label, spec) in voice_items {
-        render_model_row(ui, label, spec, &active_name);
+        render_model_row(ui, label, spec, active_name);
     }
 
     ui.add_space(space::SM);
@@ -959,84 +1008,73 @@ fn model_download_section(
         ),
     ];
     for (label, spec) in llm_items {
-        render_model_row(ui, label, spec, &active_name);
+        render_model_row(ui, label, spec, active_name);
     }
+}
 
+fn voice_packs(ui: &mut Ui, dir: &std::path::Path, base: &std::path::Path, active: Option<&str>) {
+    let p = current_palette(ui.ctx());
+    section_header(ui, "Download voice packs");
+    ui.label("Choose a pack to install from GitHub. Then select a voice in Narrators.");
     ui.add_space(space::SM);
-    section_header(ui, "Downloadable Voice Packs (OBB Add-Ons)");
-    ui.add_space(space::XS);
-    let voice_pack_items = [
+    for (title, detail, spec) in [
         (
-            "Voice Pack 1 · 10 Scholars & Icons + Tommy chibi (6.5 MB)",
+            "Scholars & Icons",
+            "10 voices and a bonus avatar",
             metanoia_media::VOICE_PACK_1_OBB,
         ),
         (
-            "Voice Pack 2 · Legends: Morgan Freeman, Arnold Schwarzenegger, Sir David Attenborough, Michael Jackson (2.0 MB)",
+            "Legends",
+            "Morgan Freeman, Arnold Schwarzenegger, David Attenborough and Michael Jackson",
             metanoia_media::VOICE_PACK_2_LEGENDS_OBB,
         ),
         (
-            "Voice Pack 3 · WWE: The Rock, Stone Cold, Macho Man, Undertaker (2.0 MB)",
+            "WWE",
+            "The Rock, Stone Cold, Macho Man and Undertaker",
             metanoia_media::VOICE_PACK_3_WWE_OBB,
         ),
-    ];
-    for (label, spec) in voice_pack_items {
-        let present = metanoia_media::model_is_present(&dir, &spec);
-        let part_bytes = metanoia_media::model_partial_bytes(&dir, &spec);
-        let is_this = active_name.as_deref() == Some(spec.name);
-        ui.horizontal_wrapped(|ui| {
-            let status_color = if present { p.accent_teal } else { p.fg_primary };
-            let tag = if present {
-                "Cached".to_owned()
-            } else if part_bytes > 0 {
-                format!("Partial ({:.1} MB)", part_bytes as f64 / 1_048_576.0)
-            } else {
-                "Not installed".to_owned()
-            };
-            ui.label(RichText::new(label).size(size::SM).color(status_color));
-            ui.label(
-                RichText::new(format!("· {tag}"))
-                    .size(size::SM)
-                    .color(p.fg_muted),
-            );
-            ui.add_enabled_ui(active_name.is_none(), |ui| {
-                let action_text = if is_this {
-                    "Installing..."
-                } else if present {
-                    "Reinstall Pack"
-                } else {
-                    "Install Pack"
-                };
-                let btn = pill_button(ui, action_text, !present);
-                super::set_label(&btn, Role::Button, &format!("{action_text} {label}"));
-                if btn.clicked() {
-                    start_desktop_voice_pack_install(
-                        spec,
-                        dir.clone(),
-                        crate::paths::default_data_dir(),
-                        ctx.clone(),
-                    );
-                }
-            });
-        });
-    }
-
-    if let Some(name) = active_name {
-        let frac = if total > 0 {
-            (done as f32 / total as f32).clamp(0.0, 1.0)
+    ] {
+        let cached = metanoia_media::model_is_present(dir, &spec);
+        let partial = metanoia_media::model_partial_bytes(dir, &spec);
+        let action = if active == Some(spec.name) {
+            "Installing…"
+        } else if cached {
+            "Install from cache"
+        } else if partial > 0 {
+            "Resume"
         } else {
-            0.0
+            "Download & install"
         };
-        let mb_done = done as f64 / 1_048_576.0;
-        let mb_total = total as f64 / 1_048_576.0;
-        ui.add(
-            egui::ProgressBar::new(frac).text(format!("{name}: {mb_done:.1} / {mb_total:.1} MB")),
-        );
-        ctx.request_repaint_after(std::time::Duration::from_millis(250));
-    }
-    if let Some(msg) = finished_msg {
-        toast(ui, &msg, false);
-    }
-    if let Some(err) = error {
-        toast(ui, &err, true);
+        ui.push_id(spec.name, |ui| {
+            egui::Frame::group(ui.style())
+                .inner_margin(egui::Margin::same(12))
+                .corner_radius(egui::CornerRadius::same(12))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(title).strong().color(p.fg_primary));
+                        ui.label(
+                            RichText::new(format!("{:.1} MB", spec.size as f64 / 1_000_000.0))
+                                .size(size::SM)
+                                .color(p.fg_muted),
+                        );
+                    });
+                    ui.label(RichText::new(detail).color(p.fg_primary));
+                    ui.add_space(space::XS);
+                    ui.add_enabled_ui(active.is_none(), |ui| {
+                        let btn = pill_button(ui, action, !cached);
+                        super::set_label(&btn, Role::Button, &format!("Install {title}"));
+                        if btn.clicked() {
+                            start_desktop_voice_pack_install(
+                                spec,
+                                dir.to_owned(),
+                                base.to_owned(),
+                                ui.ctx().clone(),
+                            );
+                        }
+                    });
+                });
+        });
+        ui.add_space(space::SM);
     }
 }
