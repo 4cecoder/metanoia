@@ -483,3 +483,25 @@ mod canonical {
         let _ = CANONICAL_KEYS_MARKER;
     }
 }
+
+#[test]
+fn first_launch_creates_missing_data_directory_and_reopens() {
+    let home = TempDir::new().unwrap();
+    let db = home.path().join(".local/share/Metanoia/user.db");
+    drop(UserDb::open(&db).unwrap());
+    assert!(db.is_file());
+    assert_eq!(
+        UserDb::open(&db).unwrap().schema_version().unwrap(),
+        SCHEMA_VERSION
+    );
+}
+
+#[test]
+fn first_launch_reports_a_blocked_directory() {
+    let home = TempDir::new().unwrap();
+    let path = home.path().join("Metanoia");
+    std::fs::write(&path, "untouched").unwrap();
+    let err = UserDb::open(path.join("user.db")).unwrap_err();
+    assert!(err.to_string().contains("create user data directory"));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "untouched");
+}

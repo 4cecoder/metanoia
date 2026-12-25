@@ -22,6 +22,11 @@ pub enum UserDbError {
     Db(#[from] DbError),
     #[error(transparent)]
     Sql(#[from] rusqlite::Error),
+    #[error("could not create user data directory {path}: {source}")]
+    CreateDirectory {
+        path: std::path::PathBuf,
+        source: std::io::Error,
+    },
     #[error("user.db schema version {found} is newer than supported {supported}")]
     NewerSchema { found: i64, supported: i64 },
 }
@@ -196,6 +201,12 @@ impl UserDb {
     /// schema to `SCHEMA_VERSION`. Refuses files written by a newer build.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, UserDbError> {
         let path = path.as_ref();
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent).map_err(|source| UserDbError::CreateDirectory {
+                path: parent.to_path_buf(),
+                source,
+            })?;
+        }
         let mut conn = Connection::open(path).map_err(|source| DbError::Open {
             path: path.to_path_buf(),
             source,
