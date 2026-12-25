@@ -8,10 +8,11 @@ Read the Bible in English, open the Greek New Testament beside it, and keep your
 | --- | --- | --- |
 | Windows, 64-bit | [Windows ZIP](https://github.com/4cecoder/metanoia/releases/download/2026.12.01/Metanoia-2026.12.01-windows-x64.zip) | Choose **Extract All**, then open **metanoia.exe** in the extracted folder. |
 | Mac with Apple silicon | [Mac ZIP](https://github.com/4cecoder/metanoia/releases/download/2026.12.01/Metanoia-2026.12.01-macos-arm64.zip) | Unzip, move **Metanoia** to Applications, then open it. |
-| Linux, 64-bit Intel or AMD | [Linux archive](https://github.com/4cecoder/metanoia/releases/download/2026.12.01/Metanoia-2026.12.01-linux-x64.tar.gz) | Extract the folder and follow the [first launch instructions](docs/LINUX.md). |
+| Gentoo Linux, 64-bit Intel or AMD (glibc 2.44+) | [Gentoo archive](https://github.com/4cecoder/metanoia/releases/download/gentoo-2026.12.25/Metanoia-2026.12.25-linux-x64.tar.gz) · [SHA256SUMS](https://github.com/4cecoder/metanoia/releases/download/gentoo-2026.12.25/SHA256SUMS) | [Verify and install](docs/LINUX.md#install-on-gentoo) with the included installer. |
+| Other Linux, 64-bit Intel or AMD | [Linux archive](https://github.com/4cecoder/metanoia/releases/download/2026.12.01/Metanoia-2026.12.01-linux-x64.tar.gz) | Extract the folder and follow the [first launch instructions](docs/LINUX.md#older-linux-archive). |
 | Android | [Android APK](https://github.com/4cecoder/metanoia/releases/download/2026.12.13/metanoia-android-2026.12.13.apk) | Open the downloaded APK on your phone and choose **Install**. |
 
-The desktop downloads are from [2026.12.01](https://github.com/4cecoder/metanoia/releases/tag/2026.12.01). The [2026.12.13 release](https://github.com/4cecoder/metanoia/releases/tag/2026.12.13) includes the Android app and optional voices.
+The [Gentoo build](https://github.com/4cecoder/metanoia/releases/tag/gentoo-2026.12.25) includes a launcher and guided speech setup. Windows, Mac and the older Linux archive are from [2026.12.01](https://github.com/4cecoder/metanoia/releases/tag/2026.12.01). The [2026.12.13 release](https://github.com/4cecoder/metanoia/releases/tag/2026.12.13) includes the Android app and optional voices.
 
 ## Spend five minutes in John 1
 
@@ -26,7 +27,7 @@ The desktop downloads are from [2026.12.01](https://github.com/4cecoder/metanoia
 
 - **Find a passage you half remember.** Try `living water` in English and compare the conversation at the well in John 4 with the invitation in John 7.
 - **Explore a Greek word.** Choose **Study** on a New Testament verse and select a word to read its dictionary entry.
-- **Listen as you read.** Tap the headphones on Android or open **Voice** on desktop. The [reading guide](docs/READING.md) explains the options for each version.
+- **Listen as you read.** Tap the headphones on Android or open **Voice** on desktop. On Gentoo, choose **Voice → Narrate → Install speech models** (884 MB on a fresh install). [Try a narrator, add a pack or record your own voice](docs/LINUX.md#listen-on-gentoo).
 
 The Old Testament uses Brenton’s English translation of the Septuagint, even when **Greek Bible** is selected. The [guide to editions and Psalm numbers](docs/READING.md#texts-and-psalm-numbers) explains why the shepherd psalm is numbered 22 here.
 

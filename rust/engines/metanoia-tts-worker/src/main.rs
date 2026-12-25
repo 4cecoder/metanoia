@@ -3,23 +3,38 @@
 //!
 //! Usage: `metanoia-tts [--model-dir DIR] [--voices voices.json] [--base-dir DIR]
 //! [--threads N] [--metal]`. The model dir defaults to `$METANOIA_MODEL_DIR`, else
-//! `~/Library/Application Support/Metanoia/models/qwen3`.
+//! the desktop model downloader’s platform-specific directory.
 
-use std::io::{self, BufReader};
+use std::io::{self, BufReader, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use metanoia_qwen::pipeline::{LoadOptions, QwenTts};
+use metanoia_qwen::pipeline::{resolve_codec_gguf, resolve_talker_gguf, LoadOptions, QwenTts};
 use metanoia_tts::voice::VoiceRegistry;
 use metanoia_tts::worker::{serve, WorkerInfo};
 use metanoia_tts_worker::QwenEngine;
 
 fn default_model_dir() -> PathBuf {
-    if let Ok(d) = std::env::var("METANOIA_MODEL_DIR") {
-        return PathBuf::from(d);
+    if let Some(dir) = std::env::var_os("METANOIA_MODEL_DIR")
+        .filter(|v| !v.as_encoded_bytes().trim_ascii().is_empty())
+    {
+        return PathBuf::from(dir);
     }
-    let home = std::env::var("HOME").unwrap_or_default();
-    PathBuf::from(home).join("Library/Application Support/Metanoia/models/qwen3")
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let legacy = home.join("Library/Application Support/Metanoia/models/qwen3");
+    if cfg!(target_os = "macos") {
+        return legacy;
+    }
+    let dir = home.join(".local/share/metanoia/models/qwen3");
+    // Keep working installations that used the old macOS location on Linux.
+    if !resolve_talker_gguf(&dir).is_file()
+        && !resolve_codec_gguf(&dir).is_file()
+        && resolve_talker_gguf(&legacy).is_file()
+        && resolve_codec_gguf(&legacy).is_file()
+    {
+        return legacy;
+    }
+    dir
 }
 
 fn run() -> Result<(), String> {
@@ -48,6 +63,21 @@ fn run() -> Result<(), String> {
             "--metal" => eprintln!("metanoia-tts: built without Metal; using the CPU"),
             other => return Err(format!("unknown argument {other}")),
         }
+    }
+    let missing = match (
+        resolve_talker_gguf(&model_dir).is_file(),
+        resolve_codec_gguf(&model_dir).is_file(),
+    ) {
+        (false, false) => Some("a Talker and a Codec"),
+        (false, true) => Some("a Talker"),
+        (true, false) => Some("a Codec"),
+        (true, true) => None,
+    };
+    if let Some(needed) = missing {
+        return Err(format!(
+            "Download {needed} in Voice > Models & LAN. Missing speech models in {}.",
+            model_dir.display()
+        ));
     }
     let registry = match &voices {
         Some(p) => Some(VoiceRegistry::load(p, &base).map_err(|e| e.to_string())?),
@@ -80,6 +110,11 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("metanoia-tts: {e}");
+            // The desktop reads NDJSON on stdout, including startup failures.
+            let event = serde_json::json!({"event":"error","id":null,"message":e});
+            if let Err(err) = writeln!(io::stdout().lock(), "{event}") {
+                eprintln!("metanoia-tts: reporting failure: {err}");
+            }
             ExitCode::FAILURE
         }
     }

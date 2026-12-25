@@ -6,8 +6,8 @@
 
 - [Read John 1](../README.md#spend-five-minutes-in-john-1) with Greek and English side by side.
 - [Reading guide](READING.md) covers search, study, notes, Psalm numbers and [narration by release](READING.md#listen-to-a-chapter).
-- [Linux installation](LINUX.md) covers the published archive, the Gentoo launcher and future releases with an installer.
-- [Desktop 2026.12.01](https://github.com/4cecoder/metanoia/releases/tag/2026.12.01) and [Android 2026.12.13](https://github.com/4cecoder/metanoia/releases/tag/2026.12.13) have separate downloads. A later Android release can appear in the desktop update banner.
+- [Install the Gentoo build](LINUX.md#install-on-gentoo), [set up narration and voice cloning](LINUX.md#listen-on-gentoo) or [open the older Linux archive](LINUX.md#older-linux-archive).
+- [Gentoo 2026.12.25](https://github.com/4cecoder/metanoia/releases/tag/gentoo-2026.12.25), [Windows, Mac and other Linux 2026.12.01](https://github.com/4cecoder/metanoia/releases/tag/2026.12.01) and [Android 2026.12.13](https://github.com/4cecoder/metanoia/releases/tag/2026.12.13) have separate downloads. A later Android release can appear in the desktop update banner.
 
 ## Working on Metanoia
 

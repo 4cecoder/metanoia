@@ -15,7 +15,7 @@ members = [
 
 [workspace.package]
 edition = "2021"
-version = "2026.12.13"
+version = "2026.12.25"
 license = "MIT"
 rust-version = "1.85"
 

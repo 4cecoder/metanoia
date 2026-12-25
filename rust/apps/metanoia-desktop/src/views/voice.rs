@@ -75,11 +75,27 @@ pub fn content(
     ui.add_space(space::SM);
 
     // Keep progress in view while browsing a long list on a small display.
-    let active = if matches!(subpage, PACKS | 4) {
-        download_status(ui, voices, audio_sink)
-    } else {
-        None
-    };
+    let active = download_status(ui, voices, audio_sink);
+    if matches!(subpage, 0 | 2 | PACKS | 4) {
+        let files = missing_speech_models(&model_dir);
+        if !files.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Local narration and voice cloning need speech models.");
+                let mb = files
+                    .iter()
+                    .map(|f| f.size)
+                    .sum::<u64>()
+                    .div_ceil(1_000_000);
+                ui.add_enabled_ui(active.is_none(), |ui| {
+                    let setup = pill_button(ui, &format!("Install speech models ({mb} MB)"), true);
+                    super::set_label(&setup, Role::Button, "Install speech models");
+                    if setup.clicked() {
+                        start_desktop_model_download(files, model_dir.clone(), ui.ctx().clone());
+                    }
+                });
+            });
+        }
+    }
     ScrollArea::vertical()
         .id_salt(("metanoia.voice.scroll", subpage))
         .auto_shrink([false, false])
@@ -685,41 +701,65 @@ fn resolve_qwen_model_dir(custom_dir: &str) -> std::path::PathBuf {
     }
 }
 
+fn missing_speech_models(dir: &std::path::Path) -> Vec<metanoia_media::ModelFile> {
+    use metanoia_media::{
+        model_is_present, QWEN3_CODEC_Q4_K_M, QWEN3_CODEC_Q8_0, QWEN3_TALKER_Q4_K_M,
+        QWEN3_TALKER_Q8_0,
+    };
+    [
+        (QWEN3_TALKER_Q4_K_M, QWEN3_TALKER_Q8_0),
+        (QWEN3_CODEC_Q4_K_M, QWEN3_CODEC_Q8_0),
+    ]
+    .into_iter()
+    .filter_map(|(fast, studio)| {
+        (!model_is_present(dir, &fast) && !model_is_present(dir, &studio)).then_some(fast)
+    })
+    .collect()
+}
+
 fn start_desktop_model_download(
-    file: metanoia_media::ModelFile,
+    files: Vec<metanoia_media::ModelFile>,
     dir: std::path::PathBuf,
     ctx: egui::Context,
 ) {
-    if let Ok(mut st) = desktop_model_dl().lock() {
-        if st.active_name.is_some() {
-            return;
-        }
-        st.active_name = Some(file.name.to_owned());
-        st.done = 0;
-        st.total = file.size;
-        st.error = None;
-        st.finished_msg = None;
+    let Some(first) = files.first() else { return };
+    let Ok(mut st) = desktop_model_dl().lock() else {
+        return;
+    };
+    if st.active_name.is_some() {
+        return;
     }
+    st.active_name = Some(first.name.to_owned());
+    st.done = 0;
+    st.total = first.size;
+    st.error = None;
+    st.finished_msg = None;
+    drop(st);
     std::thread::spawn(move || {
-        let res: Result<std::path::PathBuf, String> =
-            match metanoia_media::ReqwestHttpClient::new(60) {
-                Ok(http) => {
-                    metanoia_media::ensure_model_file(&http, &dir, &file, &mut |done, total| {
-                        if let Ok(mut st) = desktop_model_dl().lock() {
-                            st.done = done;
-                            st.total = total;
-                        }
-                        ctx.request_repaint();
-                    })
-                    .map_err(|e| e.to_string())
+        let result = (|| -> Result<(), String> {
+            let http = metanoia_media::ReqwestHttpClient::new(60).map_err(|e| e.to_string())?;
+            for file in &files {
+                if let Ok(mut st) = desktop_model_dl().lock() {
+                    st.active_name = Some(file.name.to_owned());
+                    st.done = 0;
+                    st.total = file.size;
                 }
-                Err(e) => Err(e.to_string()),
-            };
+                metanoia_media::ensure_model_file(&http, &dir, file, &mut |done, total| {
+                    if let Ok(mut st) = desktop_model_dl().lock() {
+                        st.done = done;
+                        st.total = total;
+                    }
+                    ctx.request_repaint();
+                })
+                .map_err(|e| format!("{}: {e}", file.name))?;
+            }
+            Ok(())
+        })();
         if let Ok(mut st) = desktop_model_dl().lock() {
             st.active_name = None;
-            match res {
-                Ok(_) => st.finished_msg = Some(format!("Installed {}", file.name)),
-                Err(e) => st.error = Some(format!("{}: {e}", file.name)),
+            match result {
+                Ok(()) => st.finished_msg = Some("Model download complete".into()),
+                Err(e) => st.error = Some(e),
             }
         }
         ctx.request_repaint();
@@ -953,7 +993,7 @@ fn model_rows(
                     let btn = pill_button(ui, action_text, false);
                     super::set_label(&btn, Role::Button, &format!("{action_text} {label}"));
                     if btn.clicked() {
-                        start_desktop_model_download(spec, dir.to_owned(), ctx.clone());
+                        start_desktop_model_download(vec![spec], dir.to_owned(), ctx.clone());
                     }
                     if part_bytes > 0 && !is_this {
                         let clean = pill_button(ui, "Discard .part", false);
@@ -1076,5 +1116,29 @@ fn voice_packs(ui: &mut Ui, dir: &std::path::Path, base: &std::path::Path, activ
                 });
         });
         ui.add_space(space::SM);
+    }
+}
+
+#[cfg(test)]
+mod speech_setup_tests {
+    use super::*;
+    use metanoia_media::{QWEN3_CODEC_Q4_K_M, QWEN3_TALKER_Q4_K_M, QWEN3_TALKER_Q8_0};
+
+    #[test]
+    fn offer_only_missing_speech_components() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        assert_eq!(
+            missing_speech_models(path),
+            vec![QWEN3_TALKER_Q4_K_M, QWEN3_CODEC_Q4_K_M]
+        );
+        for file in [QWEN3_TALKER_Q8_0, QWEN3_CODEC_Q4_K_M] {
+            let handle = std::fs::File::create(path.join(file.name)).unwrap();
+            handle.set_len(file.size).unwrap();
+            if file == QWEN3_TALKER_Q8_0 {
+                assert_eq!(missing_speech_models(path), vec![QWEN3_CODEC_Q4_K_M]);
+            }
+        }
+        assert!(missing_speech_models(path).is_empty());
     }
 }

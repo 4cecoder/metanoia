@@ -1278,17 +1278,25 @@ mod avx2_q8 {
 
     #[target_feature(enable = "avx2,fma")]
     #[inline]
-    unsafe fn block_lanes_avx2(w: *const i8, x: __m256i, ax: __m256i, ones: __m256i) -> __m128i {
-        // SAFETY: `w` points to 32 bytes (`[i8; QK8_0]`); `ax = abs(x)` where `x in [-127, 127]`.
-        unsafe {
-            let wv = _mm256_loadu_si256(w.cast::<__m256i>());
-            let sy = _mm256_sign_epi8(wv, x);
-            let p16 = _mm256_maddubs_epi16(ax, sy);
-            let p32 = _mm256_madd_epi16(p16, ones);
-            let lo = _mm256_castsi256_si128(p32);
-            let hi = _mm256_extracti128_si256::<1>(p32);
-            _mm_add_epi32(lo, hi)
-        }
+    unsafe fn block_lanes_avx2(w: *const i8, x: __m256i) -> __m128i {
+        // Sign-extend both inputs before multiplying. Negating -128 in i8 wraps,
+        // and a pair of (-128 * -128) products overflows a saturating i16 sum.
+        // SAFETY: callers provide a complete 32-byte weight block.
+        let wv = unsafe { _mm256_loadu_si256(w.cast::<__m256i>()) };
+        let lo = _mm256_madd_epi16(
+            _mm256_cvtepi8_epi16(_mm256_castsi256_si128(wv)),
+            _mm256_cvtepi8_epi16(_mm256_castsi256_si128(x)),
+        );
+        let hi = _mm256_madd_epi16(
+            _mm256_cvtepi8_epi16(_mm256_extracti128_si256::<1>(wv)),
+            _mm256_cvtepi8_epi16(_mm256_extracti128_si256::<1>(x)),
+        );
+        // Pair products 16 bytes apart, then combine adjacent pairs in order.
+        let pairs = _mm256_add_epi32(lo, hi);
+        _mm_hadd_epi32(
+            _mm256_castsi256_si128(pairs),
+            _mm256_extracti128_si256::<1>(pairs),
+        )
     }
 
     #[target_feature(enable = "avx2,fma")]
@@ -1306,7 +1314,6 @@ mod avx2_q8 {
         let pairs = nb / 2;
         // SAFETY: lengths bounded by `nb`; each block is 32 bytes.
         unsafe {
-            let ones = _mm256_set1_epi16(1);
             let mut even = _mm_setzero_ps();
             let mut odd = _mm_setzero_ps();
             for p in 0..pairs {
@@ -1314,8 +1321,7 @@ mod avx2_q8 {
                 let i1 = i0 + 1;
                 let xb0 = x.get_unchecked(i0);
                 let xv0 = _mm256_loadu_si256(xb0.qs.as_ptr().cast::<__m256i>());
-                let ax0 = _mm256_sign_epi8(xv0, xv0);
-                let l0 = block_lanes_avx2(w_qs.get_unchecked(i0).as_ptr(), xv0, ax0, ones);
+                let l0 = block_lanes_avx2(w_qs.get_unchecked(i0).as_ptr(), xv0);
                 even = _mm_fmadd_ps(
                     _mm_cvtepi32_ps(l0),
                     _mm_set1_ps(*w_scales.get_unchecked(i0) * xb0.d),
@@ -1324,8 +1330,7 @@ mod avx2_q8 {
 
                 let xb1 = x.get_unchecked(i1);
                 let xv1 = _mm256_loadu_si256(xb1.qs.as_ptr().cast::<__m256i>());
-                let ax1 = _mm256_sign_epi8(xv1, xv1);
-                let l1 = block_lanes_avx2(w_qs.get_unchecked(i1).as_ptr(), xv1, ax1, ones);
+                let l1 = block_lanes_avx2(w_qs.get_unchecked(i1).as_ptr(), xv1);
                 odd = _mm_fmadd_ps(
                     _mm_cvtepi32_ps(l1),
                     _mm_set1_ps(*w_scales.get_unchecked(i1) * xb1.d),
@@ -1358,7 +1363,6 @@ mod avx2_q8 {
         let pairs = nb / 2;
         // SAFETY: lengths checked above; each block is 32 bytes.
         unsafe {
-            let ones = _mm256_set1_epi16(1);
             let mut even = [_mm_setzero_ps(); 4];
             let mut odd = [_mm_setzero_ps(); 4];
             for p in 0..pairs {
@@ -1367,17 +1371,15 @@ mod avx2_q8 {
                 let xb0 = x.get_unchecked(i0);
                 let xb1 = x.get_unchecked(i1);
                 let xv0 = _mm256_loadu_si256(xb0.qs.as_ptr().cast::<__m256i>());
-                let ax0 = _mm256_sign_epi8(xv0, xv0);
                 let xv1 = _mm256_loadu_si256(xb1.qs.as_ptr().cast::<__m256i>());
-                let ax1 = _mm256_sign_epi8(xv1, xv1);
                 for r in 0..4 {
-                    let l0 = block_lanes_avx2(qs[r].get_unchecked(i0).as_ptr(), xv0, ax0, ones);
+                    let l0 = block_lanes_avx2(qs[r].get_unchecked(i0).as_ptr(), xv0);
                     even[r] = _mm_fmadd_ps(
                         _mm_cvtepi32_ps(l0),
                         _mm_set1_ps(*scales[r].get_unchecked(i0) * xb0.d),
                         even[r],
                     );
-                    let l1 = block_lanes_avx2(qs[r].get_unchecked(i1).as_ptr(), xv1, ax1, ones);
+                    let l1 = block_lanes_avx2(qs[r].get_unchecked(i1).as_ptr(), xv1);
                     odd[r] = _mm_fmadd_ps(
                         _mm_cvtepi32_ps(l1),
                         _mm_set1_ps(*scales[r].get_unchecked(i1) * xb1.d),
@@ -2317,6 +2319,29 @@ mod tests {
                 let got = y[c * 3 + r];
                 assert!((got - want).abs() < 0.05, "got {got}, want {want}");
             }
+        }
+    }
+
+    #[test]
+    fn q8_signed_minimum_is_exact_in_every_lane() {
+        // Adjacent -128 products add to 32768, beyond signed 16-bit range.
+        // Exercise paired SIMD blocks, with distinct input groups in both halves.
+        for weight in [i8::MIN, -1, 0, 1, i8::MAX] {
+            let weights = [[weight; QK8_0], [i8::MIN; QK8_0]];
+            let x = [
+                Q8Block {
+                    d: 1.0,
+                    qs: [i8::MIN; QK8_0],
+                },
+                Q8Block {
+                    d: 0.5,
+                    qs: std::array::from_fn(|k| k as i8 - 17),
+                },
+            ];
+            let scales = [0.125, 1.0];
+            let expected = vec_dot_q8_0_unpacked_portable(&scales, &weights, &x);
+            let actual = vec_dot_q8_0_unpacked(&scales, &weights, &x);
+            assert_eq!(actual.to_bits(), expected.to_bits(), "weight {weight}");
         }
     }
 

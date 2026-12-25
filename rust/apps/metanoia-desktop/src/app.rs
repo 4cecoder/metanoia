@@ -200,6 +200,7 @@ impl DesktopApp {
     fn sync_remote_server(&self) {
         if let Some(sink) = &self.audio_sink {
             let settings = &self.runtime.state().settings;
+            sink.set_custom_model_dir(&settings.custom_model_dir);
             let url = if settings.remote_server_enabled
                 && !settings.remote_server_url.trim().is_empty()
             {
@@ -261,6 +262,7 @@ impl DesktopApp {
         let state = self.runtime.state();
         if let Some(sink) = &self.audio_sink {
             sink.set_pitch(state.settings.speech_pitch);
+            sink.set_custom_model_dir(&state.settings.custom_model_dir);
             let url = if state.settings.remote_server_enabled
                 && !state.settings.remote_server_url.trim().is_empty()
             {

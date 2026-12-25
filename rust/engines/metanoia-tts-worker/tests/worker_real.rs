@@ -103,3 +103,23 @@ fn worker_end_to_end() {
     assert_eq!(read()["event"], "bye");
     assert!(child.wait().unwrap().success());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn missing_models_report_linux_download_directory_and_recovery() {
+    let home = tempfile::tempdir().unwrap();
+    let models = home.path().join(".local/share/metanoia/models/qwen3");
+    let result = Command::new(env!("CARGO_BIN_EXE_metanoia-tts"))
+        .env("HOME", home.path())
+        .env_remove("METANOIA_MODEL_DIR")
+        .args(["--threads", "1"])
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    let event: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(event["event"], "error");
+    let message = event["message"].as_str().unwrap();
+    assert!(message.contains(models.to_str().unwrap()));
+    assert!(message.contains("Talker") && message.contains("Codec"));
+    assert!(message.contains("Models & LAN"));
+}

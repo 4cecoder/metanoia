@@ -385,7 +385,9 @@ impl Default for WorkerConfig {
             binary: find_worker_binary(),
             voices_json: None,
             base_dir: None,
-            model_dir: std::env::var_os("METANOIA_MODEL_DIR").map(PathBuf::from),
+            model_dir: std::env::var_os("METANOIA_MODEL_DIR")
+                .filter(|v| !v.as_encoded_bytes().trim_ascii().is_empty())
+                .map(PathBuf::from),
             // CPU by default: Metal measured slower for this token-by-token decode (RTF 9.6 vs
             // 6.5 on CPU, 2026-11-29), and release workers are built without the feature.
             use_metal: false,
@@ -395,8 +397,16 @@ impl Default for WorkerConfig {
     }
 }
 
+#[derive(PartialEq)]
+struct CloneSpec {
+    audio: PathBuf,
+    text: Option<String>,
+}
+
 struct WorkerProcess {
+    registered: BTreeMap<String, Arc<CloneSpec>>,
     child: Child,
+    model_dir: Option<PathBuf>,
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
 }
@@ -695,9 +705,10 @@ const PLAN_WINDOW_VERSES: usize = 6;
 /// Desktop `AudioSink` backed by the resident `metanoia-tts` worker binary and `cpal`.
 pub struct DesktopAudioSink {
     config: WorkerConfig,
+    custom_model_dir: Mutex<Option<PathBuf>>,
     worker: Mutex<Option<WorkerProcess>>,
     audio: Mutex<Option<AudioOutput>>,
-    clones: Mutex<BTreeMap<String, (PathBuf, Option<String>)>>,
+    clones: Mutex<BTreeMap<String, Arc<CloneSpec>>>,
     generation: AtomicU64,
     paused: Arc<AtomicBool>,
     active_request: Mutex<Option<String>>,
@@ -753,6 +764,7 @@ impl DesktopAudioSink {
             .unwrap_or_default();
         Self {
             config,
+            custom_model_dir: Mutex::new(None),
             worker: Mutex::new(None),
             audio: Mutex::new(None),
             clones: Mutex::new(BTreeMap::new()),
@@ -763,6 +775,18 @@ impl DesktopAudioSink {
             pitch_bits: AtomicU32::new(1.0_f32.to_bits()),
             speed: Mutex::new(speed),
             remote_server_url: Mutex::new(None),
+        }
+    }
+
+    /// Apply a changed download directory on the next request, leaving current
+    /// narration alone. The UI never waits on the worker process mutex.
+    pub fn set_custom_model_dir(&self, dir: &str) {
+        let trimmed = dir.trim();
+        let selected = (!trimmed.is_empty()).then(|| Path::new(trimmed));
+        if let Ok(mut current) = self.custom_model_dir.lock() {
+            if current.as_deref() != selected {
+                *current = selected.map(Path::to_owned);
+            }
         }
     }
 
@@ -792,18 +816,24 @@ impl DesktopAudioSink {
         f32::from_bits(self.pitch_bits.load(Ordering::SeqCst))
     }
 
-    /// Seeds known voice clones from `catalog` so they are replayed to the worker
-    /// right after its `hello` handshake when it lazily spawns (or restarts).
+    /// Refresh available voices without preparing their audio on the UI thread.
     pub fn seed_clones(&self, catalog: &VoiceCatalog) {
         if let Ok(mut map) = self.clones.lock() {
+            let mut next = BTreeMap::new();
             for entry in catalog.clones() {
                 if let Some(audio) = &entry.reference_audio {
-                    map.insert(
+                    let spec = CloneSpec {
+                        audio: audio.clone(),
+                        text: entry.reference_text.clone(),
+                    };
+                    let current = map.get(&entry.id).filter(|old| old.as_ref() == &spec);
+                    next.insert(
                         entry.id.clone(),
-                        (audio.clone(), entry.reference_text.clone()),
+                        current.cloned().unwrap_or_else(|| Arc::new(spec)),
                     );
                 }
             }
+            *map = next;
         }
     }
 
@@ -823,8 +853,8 @@ impl DesktopAudioSink {
         }
     }
 
-    /// Records a voice clone for lazy replay on worker spawn, and registers it
-    /// immediately if the resident worker is already running.
+    /// Mark this recording as new even if the user reused its path and transcript.
+    /// Preparation happens only when narration selects it.
     pub fn register_voice(
         &self,
         name: &str,
@@ -832,23 +862,59 @@ impl DesktopAudioSink {
         text: Option<&str>,
     ) -> Result<(), String> {
         let key = name.trim().to_ascii_lowercase();
-        if let Ok(mut map) = self.clones.lock() {
-            map.insert(key.clone(), (audio.to_path_buf(), text.map(str::to_string)));
-        }
-        let mut guard = self.worker.lock().map_err(|_| "worker lock poisoned")?;
-        let Some(proc) = guard.as_mut() else {
+        let mut map = self
+            .clones
+            .lock()
+            .map_err(|_| "voice catalog lock poisoned")?;
+        map.insert(
+            key,
+            Arc::new(CloneSpec {
+                audio: audio.to_path_buf(),
+                text: text.map(str::to_string),
+            }),
+        );
+        Ok(())
+    }
+
+    fn prepare_selected_voice(&self, proc: &mut WorkerProcess, voice: &str) -> Result<(), String> {
+        let key = voice.trim().to_ascii_lowercase();
+        let selected = self
+            .clones
+            .lock()
+            .map_err(|_| "voice catalog lock poisoned")?
+            .get(&key)
+            .cloned();
+        let Some(spec) = selected else {
+            if proc.registered.contains_key(&key) {
+                return Err(format!("Voice '{key}' is no longer in the catalog"));
+            }
             return Ok(());
         };
-        send_register_voice(proc, &key, audio, text)
+        if proc
+            .registered
+            .get(&key)
+            .is_some_and(|old| Arc::ptr_eq(old, &spec))
+        {
+            return Ok(());
+        }
+        send_register_voice(proc, &key, &spec.audio, spec.text.as_deref())?;
+        proc.registered.insert(key, spec);
+        Ok(())
     }
 
     fn ensure_worker<'a>(
         &self,
         slot: &'a mut Option<WorkerProcess>,
     ) -> Result<&'a mut WorkerProcess, String> {
-        let alive = slot
-            .as_mut()
-            .is_some_and(|p| p.child.try_wait().ok().flatten().is_none());
+        let model_dir = self
+            .custom_model_dir
+            .lock()
+            .map_err(|_| "model directory lock poisoned")?
+            .clone()
+            .or_else(|| self.config.model_dir.clone());
+        let alive = slot.as_mut().is_some_and(|p| {
+            p.model_dir == model_dir && p.child.try_wait().ok().flatten().is_none()
+        });
         if !alive {
             *slot = None;
         }
@@ -859,7 +925,7 @@ impl DesktopAudioSink {
             "TTS worker 'metanoia-tts' not found. Build it with `cargo build -p metanoia-tts-worker` or set METANOIA_TTS_BIN.".to_string()
         })?;
         let mut cmd = Command::new(&bin);
-        if let Some(dir) = &self.config.model_dir {
+        if let Some(dir) = &model_dir {
             cmd.arg("--model-dir").arg(dir);
         }
         if let Some(voices) = &self.config.voices_json {
@@ -886,29 +952,22 @@ impl DesktopAudioSink {
             .take()
             .ok_or_else(|| "worker stdout unavailable".to_string())?;
         let mut proc = WorkerProcess {
+            registered: BTreeMap::new(),
             child,
+            model_dir,
             stdin,
             stdout: BufReader::new(stdout),
         };
         // Worker sends an initial `hello` event once loaded.
         let hello = read_json_line(&mut proc.stdout)?;
+        if hello["event"] == "error" {
+            return Err(hello["message"]
+                .as_str()
+                .unwrap_or("Speech engine failed to start")
+                .to_owned());
+        }
         if hello["event"] != "hello" {
             return Err(format!("unexpected worker hello: {hello}"));
-        }
-        // Replay any known/pending voice clones so they are available before synthesis.
-        let pending_clones: Vec<(String, PathBuf, Option<String>)> = self
-            .clones
-            .lock()
-            .map(|m| {
-                m.iter()
-                    .map(|(k, (p, t))| (k.clone(), p.clone(), t.clone()))
-                    .collect()
-            })
-            .unwrap_or_default();
-        for (name, audio, text) in &pending_clones {
-            if let Err(err) = send_register_voice(&mut proc, name, audio, text.as_deref()) {
-                self.set_error(format!("voice '{name}': {err}"));
-            }
         }
         *slot = Some(proc);
         slot.as_mut().ok_or_else(|| "worker slot empty".to_string())
@@ -1112,6 +1171,15 @@ impl AudioSink for DesktopAudioSink {
             }
         };
 
+        if self.generation.load(Ordering::SeqCst) != gen {
+            return;
+        }
+        if let Err(err) = self.prepare_selected_voice(proc, &voice) {
+            self.set_error(format!("voice '{voice}': {err}"));
+            emit(Action::TtsFinished);
+            return;
+        }
+
         // Pipeline: verse N+1 synthesizes while verse N plays, so a chapter reads without a
         // synthesis pause at every verse boundary (founder: "it pauses in between each verse").
         // Each verse's start position is remembered; its highlight fires when playback gets there.
@@ -1314,6 +1382,9 @@ fn send_register_voice(
             .as_str()
             .unwrap_or("voice registration failed");
         return Err(msg.to_string());
+    }
+    if line["event"] != "voice_registered" || line["name"] != name {
+        return Err("Unexpected worker response during voice registration".into());
     }
     Ok(())
 }
@@ -1758,6 +1829,45 @@ done
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn custom_model_dir_restarts_worker_and_surfaces_startup_error() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("mock-tts.sh");
+        std::fs::write(
+            &script,
+            r#"#!/bin/sh
+if [ "$1" = "--model-dir" ] && [ "$2" = "configured" ]; then
+  echo '{"event":"hello"}'
+  read -r line
+else
+  echo '{"event":"error","message":"Missing Codec"}'
+fi
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let sink = DesktopAudioSink::new(WorkerConfig {
+            binary: Some(script),
+            model_dir: Some("configured".into()),
+            headless_audio: true,
+            ..WorkerConfig::default()
+        });
+        let mut slot = None;
+        let first = sink.ensure_worker(&mut slot).unwrap().child.id();
+        sink.set_custom_model_dir("  configured  ");
+        assert_eq!(first, sink.ensure_worker(&mut slot).unwrap().child.id());
+        sink.set_custom_model_dir("another path");
+        assert_eq!(
+            sink.ensure_worker(&mut slot).err().as_deref(),
+            Some("Missing Codec")
+        );
+        sink.set_custom_model_dir("");
+        assert!(sink.ensure_worker(&mut slot).is_ok());
+    }
+
     #[test]
     fn missing_worker_binary_sets_error_and_finishes_cleanly() {
         let sink = DesktopAudioSink::new(WorkerConfig {
@@ -1788,7 +1898,7 @@ done
 
     #[cfg(unix)]
     #[test]
-    fn clone_registered_before_synthesize_is_replayed_to_worker() {
+    fn only_requested_clones_are_registered_and_catalog_updates_reach_live_worker() {
         use std::os::unix::fs::PermissionsExt;
 
         let dir = tempfile::tempdir().unwrap();
@@ -1809,6 +1919,7 @@ while IFS= read -r line; do
       ;;
     *'"op":"register_voice"'*)
       name=$(printf '%s' "$line" | sed -n 's/.*"name":"\([^"]*\)".*/\1/p')
+      echo "$name" >> "$0.registrations"
       registered="$registered $name "
       echo "{\"event\":\"voice_registered\",\"name\":\"$name\"}"
       ;;
@@ -1843,6 +1954,8 @@ done
             headless_audio: true,
             speed_file: None,
         });
+        let registrations = dir.path().join("mock-clone-tts.sh.registrations");
+        sink.register_voice("unused", &wav, None).unwrap();
         // Register before worker has spawned.
         sink.register_voice("frjohn", &wav, Some("In the beginning"))
             .unwrap();
@@ -1865,6 +1978,34 @@ done
             *events.lock().unwrap(),
             vec![Action::TtsVerseStarted { number: 1 }, Action::TtsFinished]
         );
+
+        let read_log = || std::fs::read_to_string(&registrations).unwrap();
+        assert_eq!(read_log(), "frjohn\n");
+        let play = |id: &str| {
+            sink.synthesize(
+                vec![Verse {
+                    number: 1,
+                    text: "Again".into(),
+                }],
+                id.into(),
+                Arc::new(|_| {}),
+            );
+            assert_eq!(sink.last_error(), None);
+        };
+        play("frjohn");
+        assert_eq!(read_log(), "frjohn\n");
+        let mut catalog = VoiceCatalog::default();
+        catalog
+            .register_clone("newvoice", wav.clone(), None)
+            .unwrap();
+        sink.seed_clones(&catalog);
+        play("newvoice");
+        assert_eq!(read_log(), "frjohn\nnewvoice\n");
+        sink.register_voice("newvoice", &wav, Some("New transcript"))
+            .unwrap();
+        assert_eq!(read_log(), "frjohn\nnewvoice\n");
+        play("newvoice");
+        assert_eq!(read_log(), "frjohn\nnewvoice\nnewvoice\n");
     }
 
     #[cfg(unix)]
