@@ -175,6 +175,21 @@ fn sub_top_k_one_and_greedy_are_argmax() {
 }
 
 #[test]
+fn sub_top_k_matches_full_sort_with_ties_and_masked_logits() {
+    // Keep the best logit and all ties at the second-largest value.
+    let full = [-1.0, 0.0, 1.0, -2.0, -0.0, 0.0, -3.0];
+    let masked = [NEG_INF, 0.0, 1.0, NEG_INF, -0.0, 0.0, NEG_INF];
+    for p in [1.0, 0.9, 0.7] {
+        for seed in 0..256 {
+            assert_eq!(
+                sample_sub(&full, &sub(0.9, 2, p), seed, 1),
+                sample_sub(&masked, &sub(0.9, 0, p), seed, 1),
+            );
+        }
+    }
+}
+
+#[test]
 fn sub_top_p_crossing_and_ties() {
     // Sorted probs [0.5, 0.3, 0.2]: top_p 0.4 keeps only the first entry.
     for seed in 0..64 {

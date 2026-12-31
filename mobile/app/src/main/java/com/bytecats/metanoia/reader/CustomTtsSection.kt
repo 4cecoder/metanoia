@@ -82,6 +82,7 @@ import com.bytecats.metanoia.core.CustomTtsStatus
 import com.bytecats.metanoia.core.HardwareInfo
 import com.bytecats.metanoia.core.NativeCore
 import com.bytecats.metanoia.core.Settings
+import com.bytecats.metanoia.core.VoiceTranscript
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -778,12 +779,23 @@ private fun EditVoiceTranscriptDialog(
 ) {
     val scope = rememberCoroutineScope()
     val wavFile = remember(voiceName, voicesDir) { File(voicesDir, "$voiceName.wav") }
-    val txtFile = remember(voiceName, voicesDir) { File(voicesDir, "$voiceName.txt") }
-    var transcript by remember(voiceName) {
-        mutableStateOf(runCatching { if (txtFile.isFile) txtFile.readText().trim() else "" }.getOrDefault(""))
-    }
+    var saved by remember(voiceName, voicesDir) { mutableStateOf<VoiceTranscript?>(null) }
+    var transcript by remember(voiceName, voicesDir) { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(voiceName, voicesDir) {
+        runCatching {
+            withContext(Dispatchers.IO) {
+                VoiceTranscript.fromRegistry(File(voicesDir, "voices.json").readText(), voiceName)
+            }
+        }.onSuccess {
+            saved = it
+            transcript = it.original
+        }.onFailure {
+            statusText = "Unable to read the stored transcript. Reopen the voice and try again."
+        }
+    }
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
@@ -796,6 +808,7 @@ private fun EditVoiceTranscriptDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 OutlinedTextField(
+                    enabled = !busy && saved != null,
                     value = transcript,
                     onValueChange = { transcript = it },
                     label = { Text("Reference transcript") },
@@ -804,7 +817,7 @@ private fun EditVoiceTranscriptDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedButton(
-                    enabled = !busy && wavFile.isFile,
+                    enabled = !busy && saved != null && wavFile.isFile,
                     onClick = {
                         busy = true
                         statusText = "Running Whisper Magic Transcribe..."
@@ -845,7 +858,7 @@ private fun EditVoiceTranscriptDialog(
         },
         confirmButton = {
             Button(
-                enabled = !busy && wavFile.isFile,
+                enabled = !busy && saved?.changed(transcript) == true && wavFile.isFile,
                 onClick = {
                     busy = true
                     scope.launch {

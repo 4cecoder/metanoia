@@ -8,6 +8,7 @@ use crate::ui_registry::record;
 
 pub mod avatar;
 pub mod context_menu;
+mod greek_school;
 pub mod inspector;
 pub mod library;
 pub mod notes;

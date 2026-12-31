@@ -278,9 +278,7 @@ impl CodePredictor {
         c0_subseq: i64,
         forced: Option<&[u32; ACOUSTIC_GROUPS]>,
     ) -> Result<[u32; ACOUSTIC_GROUPS]> {
-        Ok(self
-            .predict_frame_trace(talker_hidden, c0, params, seed, c0_subseq, forced)?
-            .0)
+        self.predict_frame_inner(talker_hidden, c0, params, seed, c0_subseq, forced, None)
     }
 
     /// Like [`Self::predict_frame`], also returning the raw logits of every group
@@ -294,6 +292,30 @@ impl CodePredictor {
         c0_subseq: i64,
         forced: Option<&[u32; ACOUSTIC_GROUPS]>,
     ) -> Result<([u32; ACOUSTIC_GROUPS], Vec<Vec<f32>>)> {
+        let mut trace = Vec::with_capacity(ACOUSTIC_GROUPS);
+        let out = self.predict_frame_inner(
+            talker_hidden,
+            c0,
+            params,
+            seed,
+            c0_subseq,
+            forced,
+            Some(&mut trace),
+        )?;
+        Ok((out, trace))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn predict_frame_inner(
+        &mut self,
+        talker_hidden: &[f32],
+        c0: u32,
+        params: &SubParams,
+        seed: i64,
+        c0_subseq: i64,
+        forced: Option<&[u32; ACOUSTIC_GROUPS]>,
+        mut trace: Option<&mut Vec<Vec<f32>>>,
+    ) -> Result<[u32; ACOUSTIC_GROUPS]> {
         let th = self.weights.talker_hidden;
         if talker_hidden.len() != th {
             return Err(Error::Config(format!(
@@ -341,7 +363,6 @@ impl CodePredictor {
         };
 
         let mut out = [0u32; ACOUSTIC_GROUPS];
-        let mut trace = Vec::with_capacity(ACOUSTIC_GROUPS);
         for k in 1..=ACOUSTIC_GROUPS {
             if k > 1 {
                 // Pass k: the input code is code k-1 (sampled, or golden under forcing).
@@ -357,9 +378,11 @@ impl CodePredictor {
             let draw = sample_sub(&logits, params, seed, acoustic_subseq(c0_subseq, k));
             out[k - 1] = u32::try_from(draw)
                 .map_err(|_| Error::Config("sampled code does not fit u32".into()))?;
-            trace.push(logits.clone());
+            if let Some(trace) = &mut trace {
+                trace.push(std::mem::take(&mut logits));
+            }
         }
-        Ok((out, trace))
+        Ok(out)
     }
 
     /// Runs `input` rows (talker width, `[T, talker_hidden]`) through `mtp_proj` and the

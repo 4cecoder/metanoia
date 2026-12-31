@@ -75,6 +75,18 @@ data class HardwareInfo(
     }
 }
 
+/** Registering a voice invalidates its prepared clone and every cached verse. */
+internal data class VoiceTranscript(val original: String) {
+    fun changed(text: String): Boolean = text.trim() != original
+
+    companion object {
+        fun fromRegistry(json: String, name: String): VoiceTranscript {
+            val entry = JSONObject(json).getJSONObject(name)
+            return VoiceTranscript(if (entry.isNull("text")) "" else entry.getString("text").trim())
+        }
+    }
+}
+
 data class CustomVoiceEntry(
     val name: String,
     val clone: Boolean,

@@ -317,6 +317,51 @@ pub struct Talker {
     rope: MRope,
 }
 
+/// Sum group-major codec rows without materializing one index tensor,
+/// one output and one addition tensor per group. Keep the addition order
+/// identical to the model, including copying group zero verbatim.
+fn sum_cpu_embeddings(
+    semantic: &Tensor,
+    acoustic: &[Tensor],
+    codes: &[u32],
+    frames: usize,
+) -> Result<Tensor> {
+    let width = semantic.dim(1)?;
+    if frames == 0 || width == 0 || codes.len() != (acoustic.len() + 1) * frames {
+        return Err(Error::Config("invalid codec embedding shape".into()));
+    }
+    let mut sum = vec![0.0f32; frames * width];
+    for (group, table) in std::iter::once(semantic).chain(acoustic).enumerate() {
+        let (storage, layout) = table.storage_and_layout();
+        let candle_core::Storage::Cpu(cpu) = &*storage else {
+            return Err(Error::Config("expected CPU codec table".into()));
+        };
+        let (start, end) = layout
+            .contiguous_offsets()
+            .ok_or_else(|| Error::Config("expected contiguous codec table".into()))?;
+        let data = &cpu.as_slice::<f32>()?[start..end];
+        let (rows, cols) = table.dims2()?;
+        let ids = &codes[group * frames..(group + 1) * frames];
+        for (&id, dst) in ids.iter().zip(sum.chunks_exact_mut(width)) {
+            if id as usize >= rows || cols != width {
+                return Err(Error::Config(format!(
+                    "invalid codec row {id} for group {group}"
+                )));
+            }
+            let offset = id as usize * width;
+            let src = &data[offset..offset + width];
+            if group == 0 {
+                dst.copy_from_slice(src);
+            } else {
+                for (d, s) in dst.iter_mut().zip(src) {
+                    *d += s;
+                }
+            }
+        }
+    }
+    Ok(Tensor::from_vec(sum, (frames, width), &Device::Cpu)?)
+}
+
 impl Talker {
     pub fn new(weights: TalkerWeights) -> Result<Self> {
         let cfg = &weights.cfg;
@@ -359,6 +404,18 @@ impl Talker {
             .ok_or_else(|| Error::Config(format!("no acoustic codec table {group}")))?;
         let idx = Tensor::from_vec(ids.to_vec(), ids.len(), table.device())?;
         Ok(table.index_select(&idx, 0)?)
+    }
+
+    pub(crate) fn frame_embeddings(&self, codes: &[u32], frames: usize) -> Result<Tensor> {
+        let w = &self.weights;
+        if w.codec_embedding.device().is_cpu() {
+            return sum_cpu_embeddings(&w.codec_embedding, &w.acoustic_embedding, codes, frames);
+        }
+        let mut sum = self.codec_embed(&codes[..frames])?;
+        for (g, ids) in codes[frames..].chunks_exact(frames).enumerate() {
+            sum = (sum + self.acoustic_embed(g, ids)?)?;
+        }
+        Ok(sum)
     }
 
     /// ICL clone prefill (`prompt-builder.h`, `icl` branch, no instruct).
@@ -424,23 +481,8 @@ impl Talker {
         let role = self.project_text(&prompt_ids[0..3])?;
 
         // Codec stream: codec_bos, then the 16-group sum for each reference frame.
-        let mut sum: Option<Tensor> = None;
-        for g in 0..groups {
-            let ids = &reference.codes[g * frames..(g + 1) * frames];
-            let part = if g == 0 {
-                self.codec_embed(ids)?
-            } else {
-                self.acoustic_embed(g - 1, ids)?
-            };
-            sum = Some(match sum {
-                None => part,
-                Some(s) => (s + part)?,
-            });
-        }
-        let codec_stream = match sum {
-            Some(s) => Tensor::cat(&[codec_bos, s], 0)?,
-            None => return Err(Error::Config("no code groups".into())),
-        };
+        let sum = self.frame_embeddings(reference.codes, frames)?;
+        let codec_stream = Tensor::cat(&[codec_bos, sum], 0)?;
 
         // Text stream: projected `ref_body ++ utt_body`, then tts_eos.
         let mut text_ids = rf.to_vec();
@@ -917,4 +959,22 @@ fn attend_row(
     let v_head = &vv[kvh * stride * hd..(kvh * stride + allowed) * hd];
     value_sum_ggml_head(&p, v_head, hd, dst);
     (dots, p)
+}
+
+#[cfg(test)]
+mod embedding_tests {
+    use super::*;
+
+    #[test]
+    fn cpu_codec_sum_preserves_group_order_and_checks_bounds() -> Result<()> {
+        let semantic = Tensor::new(&[[9.0f32, 9.0], [1.0e20, 2.0], [3.0, 4.0]], &Device::Cpu)?
+            .narrow(0, 1, 2)?;
+        let a = Tensor::new(&[[-1.0e20f32, 3.0], [2.0, 1.0]], &Device::Cpu)?;
+        let b = Tensor::new(&[[1.0f32, 4.0], [2.0, 5.0]], &Device::Cpu)?;
+        let tables = [a, b];
+        let sum = sum_cpu_embeddings(&semantic, &tables, &[1, 0, 1, 0, 0, 1], 2)?;
+        assert_eq!(sum.to_vec2::<f32>()?, vec![vec![6.0, 9.0], vec![2.0, 10.0]]);
+        assert!(sum_cpu_embeddings(&semantic, &tables, &[1, 2, 0], 1).is_err());
+        Ok(())
+    }
 }

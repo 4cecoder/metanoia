@@ -290,12 +290,20 @@ fun SearchScreen(core: CoreViewModel, state: CoreState, titles: Map<String, Stri
 @Composable
 fun LibraryScreen(state: CoreState, titles: Map<String, String>, open: (String) -> Unit) {
     var tab by rememberSaveable { mutableStateOf(0) }
+    var grammar by rememberSaveable { mutableStateOf(false) }
+    if (grammar) {
+        GreekSchool { grammar = false }
+        return
+    }
     val version = state.passage.version
     fun goto(book: String, chapter: Int, verse: Int) =
         open(CoreAction.openVerse(Passage(version, book, chapter, verse), verse))
 
     Column(Modifier.fillMaxSize()) {
         PageTitle("Library")
+        HubRow(Icons.AutoMirrored.Outlined.MenuBook, "Greek Grammar", "Lessons and practice from Scripture", last = true) {
+            grammar = true
+        }
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             listOf("Bookmarks", "Highlights", "Notes").forEachIndexed { i, label ->
                 SegmentedButton(selected = tab == i, onClick = { tab = i }, shape = SegmentedButtonDefaults.itemShape(i, 3)) { Text(label) }

@@ -407,6 +407,10 @@ impl Q4Matrix {
         if neon_dotprod::available() {
             return neon_dotprod::vec_dot_q4(s_row, q_row, x);
         }
+        #[cfg(target_arch = "x86_64")]
+        if avx2_q8::available() {
+            return avx2_q8::vec_dot_q4(s_row, q_row, x);
+        }
         Self::dot_row_scalar(s_row, q_row, x)
     }
 
@@ -1260,6 +1264,38 @@ mod avx2_q8 {
             std::arch::is_x86_feature_detected!("avx2")
                 && std::arch::is_x86_feature_detected!("fma")
         })
+    }
+
+    pub fn vec_dot_q4(scales: &[f32], weights: &[[u8; 16]], x: &[super::Q8Block]) -> f32 {
+        // SAFETY: this private module's caller checks both features with available().
+        unsafe { dot_q4_avx2(scales, weights, x) }
+    }
+
+    #[target_feature(enable = "avx2,fma")]
+    unsafe fn dot_q4_avx2(scales: &[f32], weights: &[[u8; 16]], x: &[super::Q8Block]) -> f32 {
+        let mut sum = 0f32;
+        let mask = _mm_set1_epi8(15);
+        for ((&scale, packed), block) in scales.iter().zip(weights).zip(x) {
+            // SAFETY: the arrays hold exactly 16 packed bytes and 32 activation bytes.
+            let w = unsafe { _mm_loadu_si128(packed.as_ptr().cast()) };
+            let a = unsafe { _mm256_loadu_si256(block.qs.as_ptr().cast()) };
+            let lo = _mm_and_si128(w, mask);
+            let hi = _mm_and_si128(_mm_srli_epi16::<4>(w), mask);
+            let signed = _mm256_sub_epi8(_mm256_set_m128i(hi, lo), _mm256_set1_epi8(8));
+            // abs(-128) is 128 as an unsigned byte. Transfer signs to the small
+            // weights so maddubs cannot saturate (pair magnitude <= 2048).
+            let pairs = _mm256_maddubs_epi16(_mm256_abs_epi8(a), _mm256_sign_epi8(signed, a));
+            let combined = _mm_add_epi16(
+                _mm256_castsi256_si128(pairs),
+                _mm256_extracti128_si256::<1>(pairs),
+            );
+            let lanes = _mm_madd_epi16(combined, _mm_set1_epi16(1));
+            let halves = _mm_hadd_epi32(lanes, lanes);
+            let dot = _mm_cvtsi128_si32(_mm_hadd_epi32(halves, halves));
+            // Preserve the scalar kernel's exact accumulation order.
+            sum = (dot as f32).mul_add(scale * block.d, sum);
+        }
+        sum
     }
 
     pub fn vec_dot(w_scales: &[f32], w_qs: &[[i8; QK8_0]], x: &[super::Q8Block]) -> f32 {
@@ -2158,6 +2194,26 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
     use candle_core::DType;
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn packed_q4_matches_scalar_for_signed_extremes_and_odd_widths() {
+        let mut x = Vec::new();
+        let mut weights = Vec::new();
+        let mut scales = Vec::new();
+        for i in 0..257usize {
+            x.push(Q8Block {
+                d: 0.017 * (i + 1) as f32,
+                qs: std::array::from_fn(|j| (i + 37 * j) as i8),
+            });
+            weights.push(std::array::from_fn(|j| (i + 13 * j) as u8));
+            scales.push(0.0013 * (i + 1) as f32);
+            assert_eq!(
+                Q4Matrix::dot_row(&scales, &weights, &x).to_bits(),
+                Q4Matrix::dot_row_scalar(&scales, &weights, &x).to_bits()
+            );
+        }
+    }
 
     fn values(t: &Tensor) -> Vec<f32> {
         t.flatten_all().unwrap().to_vec1::<f32>().unwrap()

@@ -52,19 +52,7 @@ pub struct QwenEngine {
 impl QwenEngine {
     /// `registry` voices with a reference clip become clone voices, the rest plain.
     pub fn new(tts: QwenTts, registry: Option<&VoiceRegistry>) -> Self {
-        let mut voices = BTreeMap::new();
-        voices.insert("default".to_owned(), None);
-        if let Some(reg) = registry {
-            for name in reg.names() {
-                if let Some(v) = reg.get(name) {
-                    let spec = v.reference_audio.clone().map(|wav| CloneSpec {
-                        wav,
-                        text: v.reference_text.clone(),
-                    });
-                    voices.insert(v.name.clone(), spec);
-                }
-            }
-        }
+        let voices = Self::voice_specs(registry);
         // Prime the streaming codec decoder with one full sliding window (72 frames = 6 s)
         // instead of 2x (144 frames): preserves 100% full speaker acoustic timbre while
         // cutting cold-start priming in half (and cached in memory on all subsequent verses).
@@ -83,6 +71,29 @@ impl QwenEngine {
             voices,
             params,
         }
+    }
+
+    fn voice_specs(registry: Option<&VoiceRegistry>) -> BTreeMap<String, Option<CloneSpec>> {
+        let mut voices = BTreeMap::new();
+        voices.insert("default".to_owned(), None);
+        if let Some(reg) = registry {
+            for name in reg.names() {
+                if let Some(v) = reg.get(name) {
+                    let spec = v.reference_audio.clone().map(|wav| CloneSpec {
+                        wav,
+                        text: v.reference_text.clone(),
+                    });
+                    voices.insert(v.name.clone(), spec);
+                }
+            }
+        }
+        voices
+    }
+
+    /// Voice metadata can change without replacing the resident GGUF weights.
+    pub fn replace_registry(&mut self, registry: &VoiceRegistry) {
+        self.voices = Self::voice_specs(Some(registry));
+        self.tts.clear_reference_cache();
     }
 
     /// The underlying pipeline.
@@ -185,9 +196,10 @@ impl Engine for QwenEngine {
             text: reference_text.map(str::to_owned),
         };
         self.voices.insert(key.clone(), Some(spec));
-        // Compute the x-vector now so a bad clip fails at registration and the first
-        // synthesis hits the cache.
-        let voice = self.resolve(&key)?;
+        // A desktop worker registers a voice again after every restart. Check
+        // the content-keyed .prep sidecar before running either neural encoder.
+        self.tts.forget_recording(reference_audio);
+        let voice = self.prepared(self.resolve(&key)?);
         if let Err(e) = self.tts.prepare_voice(&voice) {
             self.voices.remove(&key);
             return Err(eng(e));

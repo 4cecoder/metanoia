@@ -165,7 +165,10 @@ fn run_compare_verse(book: &str, chapter: u16, verse: u16) {
     }
 }
 
-pub fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
+pub fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>, user_db: &std::path::Path) {
+    if super::greek_school::show(ui, user_db) {
+        return;
+    }
     section_header(ui, "Study");
     ui.add_space(space::SM);
     egui::ScrollArea::vertical()
@@ -242,6 +245,8 @@ fn live_greek_call_panel(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) 
     let ctx = build_tutor_context(state);
 
     if !in_call {
+        super::greek_school::entry(ui);
+        ui.add_space(space::SM);
         ui.horizontal_wrapped(|ui| {
             let start = pill_button(ui, "Start Greek Voice Call", true);
             set_label(&start, egui::Role::Button, "Start Greek Voice Call");

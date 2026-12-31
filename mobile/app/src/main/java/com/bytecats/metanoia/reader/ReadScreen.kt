@@ -57,8 +57,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -124,18 +123,12 @@ internal fun samePlace(a: Passage, b: Passage) = a.book == b.book && a.chapter =
 @Composable
 private fun ReadingSessionsBar(
     core: CoreViewModel,
-    current: Passage,
     titles: Map<String, String>,
     onNewSessionPick: () -> Unit,
 ) {
-    val sessions = remember { mutableStateListOf(current) }
-    var activeIdx by remember { mutableIntStateOf(0) }
-
-    LaunchedEffect(current.version, current.book, current.chapter) {
-        if (activeIdx in sessions.indices) {
-            sessions[activeIdx] = current
-        }
-    }
+    val tabs by core.tabs.collectAsState()
+    val sessions = tabs.entries
+    val activeIdx = tabs.active
 
     Row(
         modifier = Modifier
@@ -147,15 +140,10 @@ private fun ReadingSessionsBar(
     ) {
         sessions.forEachIndexed { idx, p ->
             val selected = idx == activeIdx
-            val label = "${titles[p.book] ?: p.book} ${p.chapter}"
+            val label = ref(titles, p.book, p.chapter, p.verse) + " · " + witnessLabel(p.version)
             FilterChip(
                 selected = selected,
-                onClick = {
-                    activeIdx = idx
-                    if (!samePlace(p, current) || p.version != current.version) {
-                        core.dispatch(CoreAction.navigate(p))
-                    }
-                },
+                onClick = { core.selectTab(idx) },
                 label = {
                     Text(
                         label,
@@ -171,21 +159,12 @@ private fun ReadingSessionsBar(
                             modifier = Modifier
                                 .size(28.dp)
                                 .clickable {
-                                    sessions.removeAt(idx)
-                                    activeIdx = when {
-                                        idx < activeIdx -> (activeIdx - 1).coerceAtLeast(0)
-                                        activeIdx > sessions.lastIndex -> sessions.lastIndex
-                                        else -> activeIdx
-                                    }
-                                    val target = sessions[activeIdx]
-                                    if (!samePlace(target, current) || target.version != current.version) {
-                                        core.dispatch(CoreAction.navigate(target))
-                                    }
+                                    core.closeTab(idx)
                                 },
                         ) {
                             Icon(
                                 Icons.Filled.Close,
-                                contentDescription = "Close tab",
+                                contentDescription = "Close $label",
                                 modifier = Modifier.size(16.dp),
                             )
                         }
@@ -199,8 +178,6 @@ private fun ReadingSessionsBar(
             shape = RoundedCornerShape(8.dp),
             color = MaterialTheme.colorScheme.surfaceVariant,
             modifier = Modifier.clickable {
-                sessions.add(current)
-                activeIdx = sessions.lastIndex
                 onNewSessionPick()
             },
         ) {
@@ -257,6 +234,7 @@ private fun rows(state: CoreState): List<Row> {
 
 @Composable
 fun ReadScreen(core: CoreViewModel, state: CoreState, books: List<BookEntry>, titles: Map<String, String>) {
+    var newTab by rememberSaveable { mutableStateOf(false) }
     var picking by rememberSaveable { mutableStateOf(false) }
     var sheetVerse by rememberSaveable { mutableStateOf<Int?>(null) }
     var studying by rememberSaveable { mutableStateOf(false) }
@@ -277,12 +255,11 @@ fun ReadScreen(core: CoreViewModel, state: CoreState, books: List<BookEntry>, ti
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            TopBar(core, state, titles, onPick = { picking = true })
+            TopBar(core, state, titles, onPick = { newTab = false; picking = true })
             ReadingSessionsBar(
                 core = core,
-                current = state.passage,
                 titles = titles,
-                onNewSessionPick = { picking = true },
+                onNewSessionPick = { newTab = false; picking = true },
             )
             LazyColumn(
                 state = list,
@@ -325,7 +302,8 @@ fun ReadScreen(core: CoreViewModel, state: CoreState, books: List<BookEntry>, ti
         }, onClear = { core.dispatch(CoreAction.clearSelection()) })
         AnimatedVisibility(picking, enter = fadeIn(), exit = fadeOut()) {
             BookPicker(books, state.passage, onClose = { picking = false }) { book, chapter ->
-                core.dispatch(CoreAction.navigate(Passage(state.passage.version, book, chapter, null)))
+                val target = Passage(state.passage.version, book, chapter, null)
+                if (newTab) core.openTab(target) else core.dispatch(CoreAction.navigate(target))
                 picking = false
             }
         }
@@ -376,7 +354,11 @@ private fun ContinuousScroll(core: CoreViewModel, state: CoreState, rows: List<R
     val anchorPending by rememberUpdatedState(scrolledSeq != state.reader.anchorSeq)
 
     LaunchedEffect(state.reader.anchorSeq, state.chapter is Job.Ready) {
-        val anchor = state.reader.anchor ?: return@LaunchedEffect
+        val saved = core.tabs.value.current
+        val anchor = if (scrolledSeq == -1L && samePlace(saved, state.passage) &&
+            saved.version == state.passage.version) {
+            com.bytecats.metanoia.core.ScrollAnchor(saved.book, saved.chapter, saved.verse)
+        } else state.reader.anchor ?: return@LaunchedEffect
         if (state.chapter !is Job.Ready || scrolledSeq == state.reader.anchorSeq) return@LaunchedEffect
         val key = anchor.verse?.let { "v:${anchor.book}:${anchor.chapter}:$it" } ?: "h:${anchor.book}:${anchor.chapter}"
         val index = rows.indexOfFirst { it.key == key }.takeIf { it >= 0 }
@@ -394,6 +376,23 @@ private fun ContinuousScroll(core: CoreViewModel, state: CoreState, rows: List<R
             if (anchorPending || total == 0) return@collect
             if (last >= total - 6) core.dispatch(CoreAction.extendWindow(forward = true))
             if (first <= 2) core.dispatch(CoreAction.extendWindow(forward = false))
+        }
+    }
+
+    // Persist the first visible verse only after a real user scroll. Programmatic
+    // anchor changes must not shift a saved verse when switching back to a tab.
+    val tabs by core.tabs.collectAsState()
+    LaunchedEffect(list, tabs, state.reader.anchorSeq) {
+        var moved = false
+        snapshotFlow { list.isScrollInProgress }.collect { moving ->
+            if (moving && !anchorPending) moved = true
+            if (!moving && moved && !anchorPending) {
+                moved = false
+                val verse = list.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull {
+                    currentRows.getOrNull(it.index) as? Row.VerseRow
+                } ?: return@collect
+                core.rememberScroll(tabs, verse.p.copy(verse = verse.verse.number))
+            }
         }
     }
 

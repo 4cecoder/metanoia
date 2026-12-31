@@ -316,3 +316,36 @@ fn e2e_icl_self_encoded() {
         cosine(&embed(&enc, &a2), &ref_emb)
     );
 }
+
+/// Run with METANOIA_MODEL_DIR pointing to the installed model pair.
+/// Separate first use (including reference preparation) from steady-state generation.
+#[test]
+#[ignore = "requires local models and the reference clip"]
+fn clone_latency() {
+    let opts = LoadOptions {
+        threads: Some(metanoia_qwen::cpu::preflight_headroom().recommended_threads),
+        ..Default::default()
+    };
+    eprintln!("threads: {:?}", opts.threads);
+    let mut tts = QwenTts::load(&model_dir(), &opts).unwrap();
+    let voice = Voice::Clone {
+        ref_wav: jordan_wav(),
+        ref_text: Some(REF_TEXT.into()),
+        ref_codes: None,
+        ref_speaker: None,
+    };
+    let p = SynthParams {
+        max_new: 24,
+        left_context: Some(72),
+        temperature: 0.72,
+        top_p: 0.90,
+        sub_temperature: 0.75,
+        sub_top_p: 0.90,
+        ..params()
+    };
+    for (tag, text) in [("cold", TEXT), ("warm", PSALM)] {
+        let (stats, audio, _) = run(&mut tts, text, &voice, &p);
+        report(tag, &stats);
+        assert!(!audio.is_empty() && audio.iter().all(|v| v.is_finite()));
+    }
+}

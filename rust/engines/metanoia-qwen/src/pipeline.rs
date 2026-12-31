@@ -359,6 +359,12 @@ impl QwenTts {
         self.cached_prefix = (0, Vec::new());
     }
 
+    /// A newly registered recording may reuse both a path and transcript.
+    /// Keep all other speakers' decoder state hot.
+    pub fn forget_recording(&mut self, path: &Path) {
+        self.refs.retain(|key, _| key.wav != path);
+    }
+
     /// Computes and caches the reference data of a clone voice. Returns the x-vector width.
     pub fn prepare_voice(&mut self, voice: &Voice) -> Result<usize> {
         match voice {

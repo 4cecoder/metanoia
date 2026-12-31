@@ -8,6 +8,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CustomTtsModelsTest {
+    @Test
+    fun unchangedTranscriptPreservesPreparedVoiceAndVerseCache() {
+        val registry = """{"one":{"text":" Hello "},"two":{"text":null},"three":{}}"""
+        val saved = VoiceTranscript.fromRegistry(registry, "one")
+        assertEquals("Hello", saved.original)
+        assertFalse(saved.changed("Hello  "))
+        assertTrue(saved.changed("hello"))
+        assertTrue(saved.changed(""))
+        for (name in listOf("two", "three")) {
+            val blank = VoiceTranscript.fromRegistry(registry, name)
+            assertFalse(blank.changed("  "))
+            assertTrue(blank.changed("Hello"))
+        }
+    }
+
 
     @Test
     fun parsesTensorG4HardwareInfo() {

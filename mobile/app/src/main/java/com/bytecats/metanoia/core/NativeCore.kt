@@ -29,6 +29,7 @@ interface Speaker {
  */
 interface PcmSink {
     fun open(sampleRate: Int)
+    /** JNI transfers ownership of a fresh array. The sink may retain it after return. */
     fun write(samples: ShortArray)
     fun drain()
     fun pause()

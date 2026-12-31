@@ -212,19 +212,19 @@ pub fn sample_sub(logits: &[f32], p: &SubParams, seed: i64, subseq: i64) -> usiz
     }
     let cur: Vec<f32> = logits.iter().map(|&l| l / p.temperature).collect();
 
-    // Stable descending order: equal values keep ascending index order.
+    // Only sort and normalize top-k survivors. Keep both signs of zero
+    // at the cutoff and use the original index to break total_cmp ties.
+    // This runs 15 times per frame.
     let mut order: Vec<usize> = (0..n).collect();
-    order.sort_by(|&a, &b| cur[b].total_cmp(&cur[a]));
-    let sorted: Vec<f32> = order.iter().map(|&i| cur[i]).collect();
-
-    // top-k: the k-th largest is the cutoff; entries strictly below it are dropped.
-    let k_on = p.top_k > 0 && (p.top_k as usize) < n;
-    let kidx = if k_on { p.top_k as usize - 1 } else { n - 1 };
-    let kth = sorted.get(kidx).copied().unwrap_or(f32::NEG_INFINITY);
-    let mut cand: Vec<f32> = sorted
-        .iter()
-        .map(|&s| if s < kth { f32::NEG_INFINITY } else { s })
-        .collect();
+    let descending = |&a: &usize, &b: &usize| cur[b].total_cmp(&cur[a]);
+    let k = p.top_k as usize;
+    if p.top_k > 0 && k < n {
+        let (_, &mut index, _) = order.select_nth_unstable_by(k - 1, descending);
+        let cutoff = cur[index];
+        order.retain(|&i| cur[i].partial_cmp(&cutoff) != Some(std::cmp::Ordering::Less));
+    }
+    order.sort_unstable_by(|a, b| descending(a, b).then_with(|| a.cmp(b)));
+    let mut cand: Vec<f32> = order.iter().map(|&i| cur[i]).collect();
 
     // top-p: nucleus over the softmax of the top-k survivors, keep while the
     // cumulative probability before the entry is strictly below top_p.
@@ -246,15 +246,15 @@ pub fn sample_sub(logits: &[f32], p: &SubParams, seed: i64, subseq: i64) -> usiz
     let u = uniform_at(seed, subseq, 0);
     let probs = softmax(&cand);
     let mut cum = 0.0_f32;
-    let mut pos = n - 1;
-    for (i, prob) in probs.iter().enumerate() {
+    for (&token, prob) in order.iter().zip(&probs) {
         cum += prob;
         if cum > u {
-            pos = i;
-            break;
+            return token;
         }
     }
-    order.get(pos).copied().unwrap_or(n - 1)
+    // If rounding leaves the CDF below u, the original full sort falls
+    // back to its final entry, even if that entry was masked by top-k.
+    (0..n).max_by(descending).unwrap_or(n - 1)
 }
 
 /// Softmax with max subtraction; `-inf` entries get probability 0.

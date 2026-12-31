@@ -427,10 +427,11 @@ fn write_cached_pcm(path: &Path, sample_rate: u32, samples: &[i16]) {
 
 /// Converts mono `f32` samples in `[-1.0, 1.0]` to `i16` PCM for Android `AudioTrack`.
 pub fn f32_to_i16(samples: &[f32]) -> Vec<i16> {
-    samples
-        .iter()
-        .map(|&s| (s.clamp(-1.0, 1.0) * 32767.0).round() as i16)
-        .collect()
+    samples.iter().copied().map(pcm_sample).collect()
+}
+
+fn pcm_sample(s: f32) -> i16 {
+    (s.clamp(-1.0, 1.0) * 32767.0).round() as i16
 }
 
 /// Applies a short linear fade-in (e.g. 5 ms = 120 samples at 24 kHz) to prevent clicks.
@@ -452,7 +453,46 @@ fn apply_fade_out(pcm: &mut [i16], fade_samples: usize) {
     }
 }
 
+/// Write directly into the verse replay buffer. Keep only the last 160
+/// samples (6.7 ms at 24 kHz) pending until we know where the segment ends.
+struct SegmentPcm<'a> {
+    verse: &'a mut Vec<i16>,
+    start: usize,
+    sent: usize,
+}
+
+impl<'a> SegmentPcm<'a> {
+    const TAIL: usize = 160;
+
+    fn new(verse: &'a mut Vec<i16>) -> Self {
+        let start = verse.len();
+        Self {
+            verse,
+            start,
+            sent: start,
+        }
+    }
+
+    fn push(&mut self, samples: &[f32]) -> &[i16] {
+        let before = self.verse.len();
+        self.verse.extend(samples.iter().copied().map(pcm_sample));
+        if before == self.start {
+            apply_fade_in(&mut self.verse[self.start..], 120);
+        }
+        let from = self.sent;
+        self.sent = self.start.max(self.verse.len().saturating_sub(Self::TAIL));
+        &self.verse[from..self.sent]
+    }
+
+    fn finish(self) -> &'a [i16] {
+        let tail = &mut self.verse[self.sent..];
+        apply_fade_out(tail, Self::TAIL);
+        tail
+    }
+}
+
 struct LoadedEngine {
+    voices_dir: PathBuf,
     models_dir: PathBuf,
     voices_json_snapshot: String,
     engine: QwenEngine,
@@ -514,7 +554,7 @@ impl QwenSynth {
         crate::lan_diag::start_once(crate::lan_diag::DEFAULT_DIAG_PORT);
         metanoia_media::start_lan_cache_server(models_dir.clone());
         if let Ok(mut cfg) = self.config.lock() {
-            let dir_changed = cfg.models_dir != models_dir || cfg.voices_dir != voices_dir;
+            let dir_changed = cfg.models_dir != models_dir;
             cfg.enabled = enabled;
             cfg.models_dir = models_dir;
             cfg.voices_dir = voices_dir;
@@ -863,60 +903,32 @@ fn run_synthesis(
         .lock()
         .map_err(|_| "TTS engine lock poisoned".to_owned())?;
 
-    let needs_reload = match guard.as_ref() {
-        Some(loaded) => {
-            loaded.models_dir != cfg.models_dir || loaded.voices_json_snapshot != voices_snapshot
-        }
-        None => true,
-    };
-
-    if needs_reload {
-        if generation.load(Ordering::SeqCst) != gen {
-            return Ok(());
-        }
-        let status = inspect_status(&cfg.models_dir, &cfg.voices_dir);
-        if !status.ready {
-            return Err(format!(
-                "Qwen3 models missing in {} (need {} and {})",
-                cfg.models_dir.display(),
-                TALKER_GGUF,
-                CODEC_GGUF
-            ));
-        }
-        set_progress(progress, |p| {
-            p.stage = "Loading Qwen3 models".into();
-            p.detail = "Talker 0.6B + 12 Hz Codec (first load)".into();
-        });
-        let registry = if voices_json_path.is_file() {
-            VoiceRegistry::load(&voices_json_path, &cfg.voices_dir).ok()
-        } else {
-            None
-        };
-        let tts = QwenTts::load(&cfg.models_dir, &LoadOptions::default())
-            .map_err(|e| format!("failed to load Qwen3 models: {e}"))?;
-        let mut engine = QwenEngine::new(tts, registry.as_ref());
-        // Larger streaming chunks reduce codec decode call overhead and keep Tensor G4
-        // feeding Android's AudioTrack buffer smoothly without choppy underruns.
-        engine.params.first_chunk_frames = 8;
-        engine.params.chunk_frames = 12;
-        engine.params.max_chunk_frames = 24;
-        *guard = Some(LoadedEngine {
-            models_dir: cfg.models_dir.clone(),
-            voices_json_snapshot: voices_snapshot,
-            engine,
-        });
+    // Resolve the selected voice before loading weights. A cache-only
+    // playlist can start immediately even on a cold process.
+    if guard
+        .as_ref()
+        .is_some_and(|e| e.models_dir != cfg.models_dir)
+    {
+        *guard = None;
     }
-
-    let Some(loaded) = guard.as_mut() else {
-        return Ok(());
+    let mut registry = None;
+    let mut known = if let Some(loaded) = guard.as_mut() {
+        if loaded.voices_dir != cfg.voices_dir || loaded.voices_json_snapshot != voices_snapshot {
+            let fresh = VoiceRegistry::parse(&voices_snapshot, &cfg.voices_dir)
+                .map_err(|e| format!("cannot refresh voices: {e}"))?;
+            loaded.engine.replace_registry(&fresh);
+            loaded.voices_json_snapshot.clone_from(&voices_snapshot);
+            loaded.voices_dir.clone_from(&cfg.voices_dir);
+        }
+        loaded.engine.voice_names()
+    } else {
+        registry = VoiceRegistry::parse(&voices_snapshot, &cfg.voices_dir).ok();
+        registry
+            .as_ref()
+            .map(|r| r.names().into_iter().map(str::to_owned).collect())
+            .unwrap_or_default()
     };
-
-    let known: Vec<String> = loaded
-        .engine
-        .voice_names()
-        .into_iter()
-        .filter(|v| v != "default")
-        .collect();
+    known.retain(|name| name != "default");
     let requested = voice.trim().to_ascii_lowercase();
     let chosen_voice = if !requested.is_empty()
         && requested != "default"
@@ -994,6 +1006,32 @@ fn run_synthesis(
             continue;
         }
 
+        if guard.is_none() {
+            if generation.load(Ordering::SeqCst) != gen {
+                return Ok(());
+            }
+            set_progress(progress, |p| {
+                p.stage = "Loading Qwen3 models".into();
+                p.detail = "Talker 0.6B + 12 Hz Codec (first load)".into();
+            });
+            let tts = QwenTts::load(&cfg.models_dir, &LoadOptions::default())
+                .map_err(|e| format!("failed to load Qwen3 models: {e}"))?;
+            let mut engine = QwenEngine::new(tts, registry.as_ref());
+            // Keep the next decode close behind the first (~640 ms) buffer.
+            engine.params.first_chunk_frames = 8;
+            engine.params.chunk_frames = 8;
+            engine.params.max_chunk_frames = 12;
+            *guard = Some(LoadedEngine {
+                models_dir: cfg.models_dir.clone(),
+                voices_dir: cfg.voices_dir.clone(),
+                voices_json_snapshot: voices_snapshot.clone(),
+                engine,
+            });
+        }
+        let Some(loaded) = guard.as_mut() else {
+            return Ok(());
+        };
+
         let verse_started = Instant::now();
         set_progress(progress, |p| {
             p.voice = chosen_voice.clone();
@@ -1031,11 +1069,20 @@ fn run_synthesis(
                 language: "en".to_owned(),
             };
 
-            let mut first_chunk_of_seg = true;
-            let mut last_chunk: Option<Vec<i16>> = None;
-            // Buffer the segment cleanly before pushing to AudioTrack so a slower-than-realtime
-            // or thermally throttled phone never underruns and stutters mid-word.
-            let mut seg_pcm: Vec<i16> = Vec::new();
+            let mut segment = SegmentPcm::new(&mut rendered_verse);
+            let mut play = |sr: u32, samples: &[i16]| {
+                for block in samples.chunks(4096) {
+                    if generation.load(Ordering::SeqCst) != gen {
+                        return false;
+                    }
+                    if opened_rate != Some(sr) {
+                        pcm.open(sr);
+                        opened_rate = Some(sr);
+                    }
+                    pcm.write(block);
+                }
+                generation.load(Ordering::SeqCst) == gen
+            };
 
             let synth_res = loaded.engine.synthesize(&req, &mut |chunk| {
                 while paused.load(Ordering::SeqCst) {
@@ -1069,42 +1116,15 @@ fn run_synthesis(
                         format!("{audio_secs:.1}s audio · {rtf:.2}x RTF · chunk {chunk_count}");
                 });
 
-                let mut i16_buf = f32_to_i16(&chunk.samples);
-                if first_chunk_of_seg {
-                    apply_fade_in(&mut i16_buf, 120);
-                    first_chunk_of_seg = false;
-                }
-                if let Some(prev) = last_chunk.replace(i16_buf) {
-                    seg_pcm.extend_from_slice(&prev);
-                }
-                generation.load(Ordering::SeqCst) == gen
+                play(verse_sr, segment.push(&chunk.samples))
             });
 
-            if let Some(mut tail) = last_chunk {
-                if generation.load(Ordering::SeqCst) == gen {
-                    apply_fade_out(&mut tail, 160);
-                    seg_pcm.extend_from_slice(&tail);
-                }
-            }
-
-            if generation.load(Ordering::SeqCst) == gen && !seg_pcm.is_empty() {
-                if opened_rate != Some(verse_sr) {
-                    pcm.open(verse_sr);
-                    opened_rate = Some(verse_sr);
-                }
-                rendered_verse.extend_from_slice(&seg_pcm);
-                for block in seg_pcm.chunks(4096) {
-                    if generation.load(Ordering::SeqCst) != gen {
-                        break;
-                    }
-                    pcm.write(block);
-                }
-                if seg_idx + 1 < segments.len() && generation.load(Ordering::SeqCst) == gen {
-                    let micro_pause = (verse_sr as usize * 80) / 1000;
-                    let silence = vec![0i16; micro_pause];
-                    rendered_verse.extend_from_slice(&silence);
-                    pcm.write(&silence);
-                }
+            let tail = segment.finish();
+            if !tail.is_empty() && play(verse_sr, tail) && seg_idx + 1 < segments.len() {
+                let micro_pause = (verse_sr as usize * 80) / 1000;
+                let silence = vec![0i16; micro_pause];
+                rendered_verse.extend_from_slice(&silence);
+                pcm.write(&silence);
             }
 
             match synth_res {
@@ -1427,6 +1447,79 @@ mod tests {
         out.extend_from_slice(&data_size.to_le_bytes());
         out.resize(44 + data_size as usize, 0);
         std::fs::write(path, out).unwrap();
+    }
+
+    #[test]
+    fn cold_replay_uses_pcm_without_loading_models() {
+        #[derive(Default)]
+        struct Sink(Mutex<Vec<i16>>);
+        impl PcmSink for Sink {
+            fn open(&self, rate: u32) {
+                assert_eq!(rate, 24_000);
+            }
+            fn write(&self, samples: &[i16]) {
+                self.0.lock().unwrap().extend_from_slice(samples);
+            }
+            fn drain(&self) {}
+            fn pause(&self) {}
+            fn resume(&self) {}
+            fn stop(&self) {}
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = CustomTtsConfig {
+            enabled: true,
+            models_dir: dir.path().join("absent"),
+            voices_dir: dir.path().join("voices"),
+            remote_server_url: None,
+        };
+        let wav = dir.path().join("sample.wav");
+        write_test_wav(&wav);
+        register_voice(&cfg.voices_dir, "sample", &wav, Some("Reference")).unwrap();
+        let text = "One.".to_owned();
+        let file = voice_pcm_cache_dir(&cfg.voices_dir, "sample")
+            .join(verse_cache_key("sample", &normalize_for_speech(&text)));
+        write_cached_pcm(&file, 24_000, &[10, 20, 30]);
+        let sink = Arc::new(Sink::default());
+        let pcm: Arc<dyn PcmSink> = sink.clone();
+        let slot = Mutex::new(None);
+        let emit: Emitter = Arc::new(|_| {});
+        run_synthesis(
+            &cfg,
+            &[Verse { number: 1, text }],
+            "sample",
+            1,
+            &AtomicU64::new(1),
+            &AtomicBool::new(false),
+            &slot,
+            &pcm,
+            &Mutex::new(TtsProgress::default()),
+            &emit,
+        )
+        .unwrap();
+        assert!(slot.lock().unwrap().is_none());
+        assert!(sink.0.lock().unwrap().starts_with(&[10, 20, 30]));
+    }
+
+    #[test]
+    fn streams_before_end_and_caches_exactly_what_was_played() {
+        let mut cached = vec![123; 20];
+        let mut segment = SegmentPcm::new(&mut cached);
+        let mut played = segment.push(&[0.5; 2000]).to_vec();
+        assert_eq!(played.len(), 2000 - 160);
+        played.extend_from_slice(segment.push(&[-0.5; 40]));
+        played.extend_from_slice(segment.finish());
+        assert_eq!(&cached[..20], &[123; 20]);
+        assert_eq!(played, cached[20..]);
+        let mut expected = f32_to_i16(&[0.5; 2000]);
+        expected.extend(f32_to_i16(&[-0.5; 40]));
+        apply_fade_in(&mut expected, 120);
+        apply_fade_out(&mut expected, 160);
+        assert_eq!(played, expected);
+
+        let mut short = SegmentPcm::new(&mut cached);
+        assert!(short.push(&[1.0; 50]).is_empty());
+        assert_eq!(short.finish().len(), 50);
+        assert!(SegmentPcm::new(&mut cached).finish().is_empty());
     }
 
     #[test]

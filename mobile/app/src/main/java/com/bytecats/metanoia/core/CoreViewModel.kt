@@ -26,7 +26,11 @@ import kotlinx.coroutines.launch
  * Lifecycle: this class is not an `androidx.lifecycle.ViewModel`, so it can be unit
  * tested. The cutover wraps it in one and calls [close] from `onCleared()`.
  */
-class CoreViewModel(private val core: NativeCore.CoreHandle) : AutoCloseable {
+class CoreViewModel(
+    private val core: NativeCore.CoreHandle,
+    initialTabs: ReadingTabs = ReadingTabs(listOf(CoreState().passage), 0),
+    private val saveTabs: (String) -> Unit = {},
+) : AutoCloseable {
 
     private val executor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "metanoia-core-ui").apply { isDaemon = true }
@@ -37,13 +41,44 @@ class CoreViewModel(private val core: NativeCore.CoreHandle) : AutoCloseable {
     private val _state = MutableStateFlow(CoreState())
     val state: StateFlow<CoreState> = _state.asStateFlow()
 
+    // Mutations share the native action queue. A delayed scroll from a previous
+    // screen cannot overwrite a newly selected tab, even in the same chapter.
+    private val _tabs = MutableStateFlow(initialTabs)
+    val tabs = _tabs.asStateFlow()
+
+    private fun store(next: ReadingTabs) {
+        if (_tabs.value == next) return
+        _tabs.value = next
+        saveTabs(next.encode())
+    }
+
+    private fun switch(next: ReadingTabs) {
+        val previous = _tabs.value
+        if (previous == next) return
+        if (previous.current != next.current || next.entries.size > previous.entries.size) {
+            core.dispatch(CoreAction.navigate(next.current))
+        }
+        store(next)
+        refresh()
+    }
+
+    fun openTab(p: Passage) = post { switch(_tabs.value.open(p)) }
+    fun selectTab(index: Int) = post { switch(_tabs.value.select(index)) }
+    fun closeTab(index: Int) = post { switch(_tabs.value.close(index)) }
+    fun rememberScroll(snapshot: ReadingTabs, p: Passage) = post {
+        if (snapshot === _tabs.value) store(snapshot.scrolled(snapshot.active, p))
+    }
+
     /** Failures from actions or the core (bad JSON, closed handle). Not persisted. */
     private val _errors = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val errors: SharedFlow<String> = _errors.asSharedFlow()
 
     init {
         core.setWaker(WakeListener { post { refresh() } })
-        post { refresh() }
+        post {
+            core.dispatch(CoreAction.navigate(initialTabs.current))
+            refresh()
+        }
     }
 
     /** Sends one action built with [CoreAction], then publishes the new state. */
@@ -85,7 +120,11 @@ class CoreViewModel(private val core: NativeCore.CoreHandle) : AutoCloseable {
     /** Runs on the core thread. Drains finished results, then publishes the snapshot. */
     private fun refresh() {
         core.poll()
-        _state.value = CoreState.fromJson(core.snapshotJson())
+        val next = CoreState.fromJson(core.snapshotJson())
+        val previous = _state.value
+        store(_tabs.value.reconcile(previous.passage, next.passage,
+            previous.reader.anchorSeq != next.reader.anchorSeq))
+        _state.value = next
     }
 
     private fun post(block: () -> Unit) {

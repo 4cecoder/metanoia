@@ -611,3 +611,40 @@ fn golden_stream_matches_chunked() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires METANOIA_MODEL_DIR with the Q4 or Q8 tokenizer"]
+fn priming_preserves_next_waveform() {
+    let dir = PathBuf::from(std::env::var("METANOIA_MODEL_DIR").unwrap());
+    let file = metanoia_qwen::pipeline::resolve_codec_gguf(&dir);
+    let dec = CodecDecoder::load(&GgufFile::open(file).unwrap()).unwrap();
+    let reference = read_ref_codes(&golden_dir("clone_jordan").join("ref-codes.bin"));
+    let codes = read_codes(&golden_dir("clone_jordan").join("codes-full.bin"));
+    // Test both the default reference length and the exact history boundary.
+    for count in [72, 37] {
+        let frames = &reference[..count];
+        let mut full = dec.new_stream();
+        let start = Instant::now();
+        for batch in frames.chunks(32) {
+            dec.decode_step(&mut full, batch).unwrap();
+        }
+        let baseline = start.elapsed();
+        let mut fast = dec.new_stream();
+        let start = Instant::now();
+        dec.prime_stream(&mut fast, frames).unwrap();
+        eprintln!(
+            "prime {count} frames: full {baseline:?}, trimmed {:?}",
+            start.elapsed()
+        );
+        assert_eq!(fast.frames(), full.frames());
+        let want = dec.decode_step(&mut full, &codes[..8]).unwrap();
+        let got = dec.decode_step(&mut fast, &codes[..8]).unwrap();
+        assert_eq!(got.len(), want.len());
+        let max_diff = got
+            .iter()
+            .zip(want)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        assert_eq!(max_diff, 0.0);
+    }
+}

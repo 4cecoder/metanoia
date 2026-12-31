@@ -3,34 +3,49 @@ package com.bytecats.metanoia.reader
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.os.Build
 import com.bytecats.metanoia.core.PcmSink
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
+
+/** Start on the first synthesis callback, then accumulate a larger cushion after a gap. */
+internal class PlaybackBuffer(private val rate: Int) {
+    private var lastUnderruns = 0
+    private var target = rate * 350L / 1000
+
+    fun ready(samples: Long, underruns: Int): Boolean {
+        if (underruns > lastUnderruns) {
+            lastUnderruns = underruns
+            target = rate.toLong()
+        }
+        if (samples < target) return false
+        target = 0
+        return true
+    }
+}
 
 /**
  * Decoupled, jitter-buffered PCM playback sink backed by Android [AudioTrack].
  *
  * Rust synthesis pushes chunks via [write] without blocking on audio hardware. A dedicated
- * playback thread pre-buffers ~2.0 seconds of audio before starting [AudioTrack.play] (or
- * starts immediately on [drain] for short verses), eliminating choppy underruns during
- * real-time custom voice cloning. [drain] waits until the hardware playback head finishes
+ * playback thread buffers 350 ms of audio at startup and 1 s after an underrun. Short
+ * utterances start immediately on [drain]. [drain] waits until the hardware playback head finishes
  * the last written frame so verses never cut off abruptly.
  */
 class PcmAudioPlayer : PcmSink {
     private sealed interface Cmd {
         data class Open(val sampleRate: Int, val gen: Int) : Cmd
         data class Chunk(val samples: ShortArray, val gen: Int) : Cmd
-        data class Drain(val gen: Int, val done: AtomicBoolean) : Cmd
+        data class Drain(val gen: Int, val done: CountDownLatch) : Cmd
     }
 
     private val queue = LinkedBlockingQueue<Cmd>()
     private val generation = AtomicInteger(0)
     private val paused = AtomicBoolean(false)
     private val alive = AtomicBoolean(true)
-    private val queuedSamples = AtomicLong(0)
 
     private val trackLock = Any()
     private var track: AudioTrack? = null
@@ -50,17 +65,16 @@ class PcmAudioPlayer : PcmSink {
     override fun write(samples: ShortArray) {
         if (samples.isEmpty()) return
         val gen = generation.get()
-        queuedSamples.addAndGet(samples.size.toLong())
-        queue.offer(Cmd.Chunk(samples.copyOf(), gen))
+        queue.offer(Cmd.Chunk(samples, gen))
     }
 
     override fun drain() {
         val gen = generation.get()
-        val done = AtomicBoolean(false)
+        val done = CountDownLatch(1)
         queue.offer(Cmd.Drain(gen, done))
-        while (!done.get() && generation.get() == gen && alive.get()) {
+        while (generation.get() == gen && alive.get()) {
             try {
-                Thread.sleep(20)
+                if (done.await(20, TimeUnit.MILLISECONDS)) break
             } catch (_: InterruptedException) {
                 break
             }
@@ -93,7 +107,6 @@ class PcmAudioPlayer : PcmSink {
         generation.incrementAndGet()
         paused.set(false)
         queue.clear()
-        queuedSamples.set(0)
         synchronized(trackLock) {
             runCatching {
                 track?.pause()
@@ -112,16 +125,17 @@ class PcmAudioPlayer : PcmSink {
     private fun runLoop() {
         val pending = ArrayDeque<ShortArray>()
         var pendingSamples = 0L
+        var buffer = PlaybackBuffer(24_000)
         var playing = false
         var totalFramesWritten = 0L
         var activeGen = -1
 
         while (alive.get()) {
             val cmd = try {
-                queue.poll(50, TimeUnit.MILLISECONDS)
+                queue.take()
             } catch (_: InterruptedException) {
                 continue
-            } ?: continue
+            }
 
             when (cmd) {
                 is Cmd.Open -> {
@@ -131,6 +145,7 @@ class PcmAudioPlayer : PcmSink {
                     pendingSamples = 0L
                     playing = false
                     totalFramesWritten = 0L
+                    buffer = PlaybackBuffer(cmd.sampleRate)
                     ensureTrack(cmd.sampleRate)
                 }
 
@@ -142,24 +157,23 @@ class PcmAudioPlayer : PcmSink {
                         pendingSamples = 0L
                         playing = false
                         totalFramesWritten = 0L
+                        buffer = PlaybackBuffer(currentRate.takeIf { it > 0 } ?: 24_000)
                     }
-                    queuedSamples.addAndGet(-cmd.samples.size.toLong()).coerceAtLeast(0L)
-                    if (!playing) {
+                    val underruns = if (playing) {
+                        synchronized(trackLock) { track?.underrunCount ?: 0 }
+                    } else 0
+                    if (!buffer.ready(pendingSamples + cmd.samples.size, underruns)) {
                         pending.addLast(cmd.samples)
                         pendingSamples += cmd.samples.size
-                        // Segments are already smoothly assembled on Rust side; start quickly once
-                        // 0.35s is buffered so playback begins immediately without stutter.
-                        val threshold = (currentRate.coerceAtLeast(24_000) * 35 / 100).toLong()
-                        if (pendingSamples >= threshold) {
+                    } else {
+                        if (!playing) {
                             startTrack()
                             playing = true
-                            while (pending.isNotEmpty() && cmd.gen == generation.get()) {
-                                val buf = pending.removeFirst()
-                                totalFramesWritten += writeBlocking(buf, cmd.gen)
-                            }
-                            pendingSamples = 0L
                         }
-                    } else {
+                        while (pending.isNotEmpty() && cmd.gen == generation.get()) {
+                            totalFramesWritten += writeBlocking(pending.removeFirst(), cmd.gen)
+                        }
+                        pendingSamples = 0L
                         totalFramesWritten += writeBlocking(cmd.samples, cmd.gen)
                     }
                 }
@@ -167,8 +181,8 @@ class PcmAudioPlayer : PcmSink {
                 is Cmd.Drain -> {
                     try {
                         if (cmd.gen != generation.get()) continue
-                        if (!playing && pending.isNotEmpty()) {
-                            startTrack()
+                        if (pending.isNotEmpty()) {
+                            if (!playing) startTrack()
                             playing = true
                             while (pending.isNotEmpty() && cmd.gen == generation.get()) {
                                 val buf = pending.removeFirst()
@@ -182,7 +196,7 @@ class PcmAudioPlayer : PcmSink {
                     } finally {
                         playing = false
                         totalFramesWritten = 0L
-                        cmd.done.set(true)
+                        cmd.done.countDown()
                     }
                 }
             }
@@ -197,9 +211,16 @@ class PcmAudioPlayer : PcmSink {
                 sampleRate,
                 AudioFormat.CHANNEL_OUT_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
-            ).coerceAtLeast(sampleRate / 2)
-            // 4-second hardware ring buffer prevents underruns across verse boundaries.
-            val bufferBytes = (sampleRate * 2 * 4).coerceAtLeast(minBuf * 4)
+            )
+            // AudioTrack normally waits for a full ring before playback. On Android 12+
+            // decouple its start threshold from capacity. Older devices use a short ring
+            // with the worker queue retaining the rest of the generated audio.
+            val frames = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                sampleRate * 4
+            } else {
+                sampleRate / 4
+            }
+            val bufferBytes = (frames * 2).coerceAtLeast(minBuf)
             val attrs = AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
@@ -215,6 +236,9 @@ class PcmAudioPlayer : PcmSink {
                 .setBufferSizeInBytes(bufferBytes)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                track?.setStartThresholdInFrames(sampleRate / 8)
+            }
             currentRate = sampleRate
         }
     }

@@ -695,6 +695,27 @@ pub fn trim_silence(samples: &[f32], rate: u32, lead: f32, tail: f32, threshold:
     &samples[start..end]
 }
 
+/// Start the first verse early only when the worker has demonstrated
+/// sustained headroom. Exclude model loading and prompt preparation from
+/// throughput, and budget for the next 16-frame (1.28s) decoder chunk.
+fn can_stream_verse(generated: usize, rate: u32, elapsed: Duration) -> bool {
+    let seconds = generated as f64 / f64::from(rate.max(1));
+    seconds >= 1.3 && elapsed.as_secs_f64() <= seconds * 0.8
+}
+
+/// Only queue through the last audible sample. Retain the remaining
+/// silence until the next chunk shows whether it is a pause or the end.
+fn streamable_range(samples: &[f32], sent: usize, rate: u32) -> Option<std::ops::Range<usize>> {
+    let pending = samples.get(sent..)?;
+    let end = sent + pending.iter().rposition(|x| x.abs() > 0.01)? + 1;
+    let start = if sent == 0 {
+        end - trim_silence(&samples[..end], rate, 0.04, 0.0, 0.01).len()
+    } else {
+        sent
+    };
+    Some(start..end)
+}
+
 /// How much synthesized audio may sit queued ahead of the play head. Bounded so Stop and
 /// Pause stay instant and a long chapter doesn't synthesize far ahead of the listener.
 const MAX_LOOKAHEAD_SECS: f32 = 20.0;
@@ -1228,8 +1249,10 @@ impl AudioSink for DesktopAudioSink {
             }
 
             let mut cancel_sent = false;
-            // Whole verses are queued (then silence-trimmed): pushing chunks as they arrived
-            // starved the speaker while synthesis ran slower than real time ("glitchy").
+            // Slow workers keep the whole-verse fallback. Fast workers may play
+            // the opening verse as it arrives while later verses queue normally.
+            let mut first_chunk = None;
+            let mut streamed = 0;
             let mut held: Vec<f32> = Vec::new();
             let mut held_rate = 24_000u32;
             loop {
@@ -1255,11 +1278,38 @@ impl AudioSink for DesktopAudioSink {
                             continue;
                         }
                         held_rate = ev["sample_rate"].as_u64().unwrap_or(24_000) as u32;
-                        if let Some(b64) = ev["pcm_b64"].as_str() {
-                            match pcm16_le_b64_to_f32(b64) {
-                                Ok(samples) => held.extend_from_slice(&samples),
-                                Err(err) => self.set_error(err),
+                        let Some(b64) = ev["pcm_b64"].as_str() else {
+                            continue;
+                        };
+                        match pcm16_le_b64_to_f32(b64) {
+                            Ok(samples) => held.extend_from_slice(&samples),
+                            Err(err) => {
+                                self.set_error(err);
+                                continue;
                             }
+                        }
+                        if index != 0 {
+                            continue;
+                        }
+                        let (first_at, initial) = *first_chunk
+                            .get_or_insert_with(|| (std::time::Instant::now(), held.len()));
+                        let rate = pitch_rate(held_rate, self.pitch());
+                        if streamed == 0
+                            && !can_stream_verse(held.len() - initial, rate, first_at.elapsed())
+                        {
+                            continue;
+                        }
+                        let Some(range) = streamable_range(&held, streamed, held_rate) else {
+                            continue;
+                        };
+                        let end = range.end;
+                        if let Some(start) = self.push_audio(&held[range], held_rate) {
+                            if streamed == 0 {
+                                marks.push_back((verse.number, start));
+                            }
+                            streamed = end;
+                            released = true;
+                            self.emit_due(&mut marks, &emit);
                         }
                     }
                     "done" => {
@@ -1271,7 +1321,15 @@ impl AudioSink for DesktopAudioSink {
                                 render_started.elapsed().as_secs_f64(),
                             );
                             let trimmed = trim_silence(&held, held_rate, 0.04, 0.22, 0.01);
-                            if released {
+                            if streamed > 0 {
+                                // The last streamed sample was audible, so this suffix
+                                // contains only the natural trailing margin.
+                                let tail =
+                                    (held_rate as usize * 22 / 100).min(held.len() - streamed);
+                                if tail > 0 {
+                                    self.push_audio(&held[streamed..streamed + tail], held_rate);
+                                }
+                            } else if released {
                                 if let Some(start) = self.push_audio(trimmed, held_rate) {
                                     marks.push_back((verse.number, start));
                                 }
@@ -1658,6 +1716,25 @@ mod tests {
         assert_eq!(out.len(), 480);
         assert!((out[0] - 0.0).abs() < 1e-5);
         assert!((out[240] - 0.5).abs() < 1e-2);
+    }
+
+    #[test]
+    fn streamed_prefix_preserves_internal_pauses_without_replaying_audio() {
+        let mut samples = vec![0.0; 200];
+        samples[60] = 0.5;
+        samples[150] = -0.5;
+        assert_eq!(streamable_range(&samples[..50], 0, 1000), None);
+        assert_eq!(streamable_range(&samples[..100], 0, 1000), Some(20..61));
+        assert_eq!(streamable_range(&samples, 61, 1000), Some(61..151));
+        assert_eq!(streamable_range(&samples, 151, 1000), None);
+    }
+
+    #[test]
+    fn fast_start_requires_a_buffer_and_sustained_throughput() {
+        assert!(!can_stream_verse(24000, 24000, Duration::from_millis(200)));
+        assert!(!can_stream_verse(48000, 24000, Duration::from_millis(2100)));
+        assert!(can_stream_verse(48000, 24000, Duration::from_millis(1500)));
+        assert!(!can_stream_verse(48000, 48000, Duration::from_millis(1500)));
     }
 
     #[test]

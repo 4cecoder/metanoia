@@ -254,7 +254,12 @@ private fun VoiceCloneStudioWizard(
     var transcribing by remember { mutableStateOf(false) }
     var avatarTick by remember { mutableIntStateOf(0) }
     var saving by remember { mutableStateOf(false) }
-    var savedBanner by remember { mutableStateOf<String?>(null) }
+    // Re-running Whisper on the same clip is expensive. Keep only this selection's result.
+    var recognizedText by remember(analysis, rangeStart, rangeEnd, modelsDir) { mutableStateOf<String?>(null) }
+    // Registering an unchanged clip would clear its prepared clone and synthesized audio.
+    var savedBanner by remember(analysis, rangeStart, rangeEnd, voiceName.trim(), transcript.trim()) {
+        mutableStateOf<String?>(null)
+    }
 
     val photoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null || voiceName.isBlank()) return@rememberLauncherForActivityResult
@@ -694,6 +699,7 @@ private fun VoiceCloneStudioWizard(
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Name & Register Voice", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     OutlinedTextField(
+                        enabled = !saving,
                         value = voiceName,
                         onValueChange = { voiceName = it },
                         label = { Text("Voice name") },
@@ -762,9 +768,13 @@ private fun VoiceCloneStudioWizard(
                         }
                     }
                     Button(
-                        enabled = !transcribing && a != null,
+                        enabled = !transcribing && !saving && a != null,
                         onClick = {
                             val src = a ?: return@Button
+                            recognizedText?.let {
+                                transcript = it
+                                return@Button
+                            }
                             transcribing = true
                             error = null
                             scope.launch {
@@ -780,6 +790,7 @@ private fun VoiceCloneStudioWizard(
                                 }.onSuccess { text ->
                                     transcribing = false
                                     if (text.isNotBlank()) {
+                                        recognizedText = text
                                         transcript = text
                                     } else {
                                         error = "Whisper heard no speech in that span. Try sliding the clip."
@@ -803,6 +814,7 @@ private fun VoiceCloneStudioWizard(
                         }
                     }
                     OutlinedTextField(
+                        enabled = !transcribing && !saving,
                         value = transcript,
                         onValueChange = { transcript = it },
                         label = { Text("Transcript (enables high-fidelity ICL cloning)") },
@@ -818,11 +830,11 @@ private fun VoiceCloneStudioWizard(
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(enabled = !saving, onClick = { onStepChange(1) }, modifier = Modifier.weight(1f)) {
+                        OutlinedButton(enabled = !saving && !transcribing, onClick = { onStepChange(1) }, modifier = Modifier.weight(1f)) {
                             Text("Back")
                         }
                         Button(
-                            enabled = !saving && a != null && voiceName.isNotBlank(),
+                            enabled = !saving && !transcribing && savedBanner == null && a != null && voiceName.isNotBlank(),
                             onClick = {
                                 val src = a ?: return@Button
                                 saving = true

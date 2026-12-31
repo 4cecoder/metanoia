@@ -516,6 +516,7 @@ impl DesktopApp {
                 self.audio_sink.as_deref(),
                 self.telemetry.as_ref(),
                 self.runtime.last_error(),
+                &self.runtime.paths().user_db,
                 &mut sink,
                 &mut actions,
             );
@@ -653,6 +654,7 @@ fn central(
     audio_sink: Option<&DesktopAudioSink>,
     telemetry: Option<&metanoia_telemetry::Telemetry>,
     last_error: Option<&str>,
+    user_db: &std::path::Path,
     sink: &mut GlassPanels<'_>,
     actions: &mut Vec<Action>,
 ) {
@@ -673,7 +675,7 @@ fn central(
             match state.active_tab {
                 Tab::Reader => views::reader::content(ui, state, actions),
                 Tab::Search => views::search::content(ui, state, actions),
-                Tab::Study => views::study::content(ui, state, actions),
+                Tab::Study => views::study::content(ui, state, actions, user_db),
                 Tab::Notes => views::notes::content(ui, state, actions),
                 Tab::Library => views::library::content(ui, state, actions),
                 Tab::Voice => views::voice::content(

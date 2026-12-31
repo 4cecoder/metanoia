@@ -105,7 +105,16 @@ class ReaderActivity : ComponentActivity() {
                     )
                     h to CoreState.fromJson(h.snapshotJson())
                 }
-                val core = CoreViewModel(handle)
+                val prefs = getSharedPreferences("reading_sessions", MODE_PRIVATE)
+                val tabs = com.bytecats.metanoia.core.ReadingTabs.restore(
+                    prefs.getString("tabs", null), startPassage(start, books),
+                ) { p ->
+                    p.version in setOf(Witnesses.GREEK_BIBLE, Witnesses.ENGLISH_BIBLE, start.settings.primaryWitness) &&
+                        books.any { it.id == p.book && p.chapter <= it.chapters }
+                }
+                val core = CoreViewModel(handle, tabs) { saved ->
+                    prefs.edit().putString("tabs", saved).apply()
+                }
                 speaker = PlatformSpeaker(applicationContext, { core.dispatch(it) }, { core.state.value.settings }).also { core.attachSpeaker(it) }
                 pcmPlayer = PcmAudioPlayer().also { core.attachPcmSink(it) }
                 val modelsDir = resolveModelsDir(applicationContext, start.settings.customModelDir)
@@ -115,7 +124,6 @@ class ReaderActivity : ComponentActivity() {
                     modelsDir = modelsDir.absolutePath,
                     voicesDir = voicesDir.absolutePath,
                 )
-                core.dispatch(CoreAction.navigate(startPassage(start, books)))
                 intent?.dataString?.let { handleIncomingUri(it, core) }
                 core.dispatch(CoreAction.checkForUpdate(System.currentTimeMillis(), com.bytecats.metanoia.BuildConfig.VERSION_NAME))
                 vm = core

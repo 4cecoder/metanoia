@@ -370,6 +370,15 @@ impl CodecDecoder {
         st: &mut DecoderStream,
         frames: &[[u32; NUM_CODEBOOKS]],
     ) -> Result<Vec<f32>> {
+        self.decode_chunk(st, frames, true)
+    }
+
+    fn decode_chunk(
+        &self,
+        st: &mut DecoderStream,
+        frames: &[[u32; NUM_CODEBOOKS]],
+        run_dac: bool,
+    ) -> Result<Vec<f32>> {
         let t0 = frames.len();
         if t0 == 0 {
             return Ok(Vec::new());
@@ -391,6 +400,10 @@ impl CodecDecoder {
             h = tc.forward(&h, t)?;
             t *= UPSAMPLE_RATIO;
             h = cn.forward_stream(&h, t, latent, dw)?;
+        }
+        if !run_dac {
+            st.pos += t0;
+            return Ok(Vec::new());
         }
         let dac = &self.dac;
         h = dac.pre.forward_stream(&h, t, &mut st.dac_pre)?;
@@ -423,14 +436,41 @@ impl CodecDecoder {
         Ok(h.into_iter().map(|v| v.clamp(-1.0, 1.0)).collect())
     }
 
+    /// Walk the waveform generator backwards to find the history required
+    /// at its input. Each causal convolution adds its left padding. A
+    /// transposed convolution contributes its overlap and scales the
+    /// required row count back down by its stride.
+    fn dac_history_frames(&self) -> usize {
+        let padding = |conv: &ConvF16| (conv.k - 1) * conv.dilation;
+        let mut rows = padding(&self.dac.post);
+        for block in self.dac.blocks.iter().rev() {
+            for unit in &block.res {
+                rows += padding(&unit.conv1) + padding(&unit.conv2);
+            }
+            let tc = &block.tconv;
+            rows = (rows + tc.k - tc.stride).div_ceil(tc.stride);
+        }
+        rows += padding(&self.dac.pre);
+        for _ in &self.upsample_tconv {
+            rows = rows.div_ceil(UPSAMPLE_RATIO);
+        }
+        rows
+    }
+
     /// Feeds `frames` through the decoder and drops the audio (ICL priming).
     pub fn prime_stream(
         &self,
         st: &mut DecoderStream,
         frames: &[[u32; NUM_CODEBOOKS]],
     ) -> Result<()> {
+        // Preserve the original batching and update all transformer and
+        // ConvNeXt state. Earlier waveform chunks are inaudible and their
+        // entire DAC state is overwritten by the retained suffix.
+        let history = self.dac_history_frames();
+        let mut remaining = frames.len();
         for chunk in frames.chunks(32) {
-            self.decode_step(st, chunk)?;
+            remaining -= chunk.len();
+            self.decode_chunk(st, chunk, remaining < history)?;
         }
         Ok(())
     }

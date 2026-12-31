@@ -1,5 +1,6 @@
 package com.bytecats.metanoia.reader
 
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
@@ -15,6 +16,22 @@ import java.util.concurrent.atomic.AtomicReference
  * or Robolectric required).
  */
 class PcmAudioPlayerTest {
+    @Test
+    fun playbackStartsQuicklyAndRebuffersOnlyAfterUnderruns() {
+        for (rate in listOf(16_000, 24_000, 48_000)) {
+            val buffer = PlaybackBuffer(rate)
+            val startup = rate * 350L / 1000
+            assertFalse(buffer.ready(startup - 1, underruns = 0))
+            assertTrue(buffer.ready(startup, underruns = 0))
+            assertTrue(buffer.ready(1, underruns = 0))
+            assertFalse(buffer.ready(startup, underruns = 1))
+            assertFalse(buffer.ready(rate - 1L, underruns = 1))
+            assertTrue(buffer.ready(rate.toLong(), underruns = 1))
+            assertTrue(buffer.ready(1, underruns = 1))
+            assertFalse(buffer.ready(startup, underruns = 2))
+        }
+    }
+
 
     @Test
     fun rapidConcurrentStopPauseResumeAndShutdownNeverThrowsOrDeadlocks() {

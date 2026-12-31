@@ -4,7 +4,18 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// Package only the shared offline lessons. The data folder also contains large media.
+val lessonAssets = layout.buildDirectory.dir("generated/greekSchool")
+val bundleGreekSchool by tasks.registering(Sync::class) {
+    from(rootProject.file("../data")) {
+        include("greek_school.json", "greek_cards.json", "greek_cards.LICENSE.md", "greek_daily.json")
+    }
+    into(lessonAssets)
+}
+tasks.named("preBuild") { dependsOn(bundleGreekSchool) }
+
 android {
+    sourceSets.getByName("main").assets.srcDir(lessonAssets)
     namespace = "com.bytecats.metanoia"
     compileSdk = 35
 

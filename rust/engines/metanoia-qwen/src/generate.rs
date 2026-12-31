@@ -64,11 +64,7 @@ pub fn next_input_embedding(
     ctx: &OverlayCtx,
 ) -> Result<Tensor> {
     let talker = ctx.talker;
-    let mut x = talker.codec_embed(&frame_codes[0..1])?;
-    for g in 1..FRAME_CODES {
-        let part = talker.acoustic_embed(g - 1, &frame_codes[g..g + 1])?;
-        x = (x + part)?;
-    }
+    let x = talker.frame_embeddings(frame_codes, 1)?;
     let trailing_rows = ctx.trailing.dim(0)?;
     let overlay = if step < trailing_rows {
         ctx.trailing.narrow(0, step, 1)?
