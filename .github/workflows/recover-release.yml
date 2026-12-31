@@ -1,0 +1,56 @@
+name: Recover release assets
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: "Original tagged release workflow run ID"
+        required: true
+      platform:
+        description: "Attach verified artifacts from successful jobs"
+        type: choice
+        options: [android, desktop]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ inputs.run }}
+      PLATFORM: ${{ inputs.platform }}
+    steps:
+      - name: Verify tag, commit, release workflow and successful jobs
+        run: |
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          api="repos/$GH_REPO/actions/runs/$RUN_ID"
+          gh api "$api" > run.json
+          jq -e '.event=="push" and .path==".github/workflows/release.yml"' run.json
+          tag=$(jq -r .head_branch run.json)
+          [[ "$tag" =~ ^20[0-9]{2}\.[0-9]{2}\.[0-9]{2}$ ]]
+          test "$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)" = "$(jq -r .head_sha run.json)"
+          gh api "$api/jobs" > jobs.json
+          jq -e '[.jobs[] | select(.conclusion=="success") | .name] | contains(["gate","android"])' jobs.json
+          if [[ "$PLATFORM" == desktop ]]; then
+            jq -e '[.jobs[] | select(.conclusion=="success" and (.name | startswith("desktop (")))] | length==3' jobs.json
+          fi
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+      - name: Recover packages without replacing published binaries
+        run: |
+          mkdir dist
+          cd dist
+          apk="metanoia-android-$TAG.apk"
+          gh run download "$RUN_ID" -n android-arm64
+          if [[ "$PLATFORM" == android ]]; then
+            sha256sum "$apk" > SHA256SUMS.android
+            gh release upload "$TAG" "$apk" SHA256SUMS.android
+          else
+            gh run download "$RUN_ID" -p 'desktop-*' --dir packages
+            files=("Metanoia-$TAG-linux-x64.tar.gz" "Metanoia-$TAG-windows-x64.zip" "Metanoia-$TAG-macos-universal.dmg" "Metanoia-$TAG-macos-universal.zip" "Metanoia-$TAG-macos-arm64.zip")
+            for file in "${files[@]}"; do cp packages/*/"$file" .; done
+            gh release download "$TAG" -p "metanoia-content-$TAG.zip" -p SHA256SUMS.android
+            sha256sum --check SHA256SUMS.android
+            sha256sum "${files[@]}" "$apk" "metanoia-content-$TAG.zip" > SHA256SUMS
+            gh release upload "$TAG" "${files[@]}" SHA256SUMS
+          fi

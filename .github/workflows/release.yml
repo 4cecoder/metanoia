@@ -12,6 +12,10 @@ on:
       tag:
         description: "Existing release tag to build for"
         required: true
+      android_only:
+        description: "Build and attach an Android update for this release"
+        type: boolean
+        default: false
       ref:
         description: "Commit to build (default: the tag). For a fix-forward build of an existing release."
         required: false
@@ -59,6 +63,7 @@ jobs:
           cargo test -p metanoia-qwen --lib
 
   desktop:
+    if: ${{ !inputs.android_only }}
     strategy:
       fail-fast: false
       matrix:
@@ -170,7 +175,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ matrix.name }}
-          path: Metanoia-${{ env.TAG }}-*
+          path: |
+            Metanoia-${{ env.TAG }}-*.tar.gz
+            Metanoia-${{ env.TAG }}-*.zip
+            Metanoia-${{ env.TAG }}-*.dmg
           if-no-files-found: error
           compression-level: 0
 
@@ -219,6 +227,8 @@ jobs:
           for path in lib/arm64-v8a/libmetanoia_jni.so assets/content/core.db assets/content/witness-grc-swete.db assets/greek_school.json assets/greek_passages.json assets/greek_cards.json; do
             grep -Fxq "$path" entries.txt
           done
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > badging.txt
+          grep -F "versionName='$TAG-g$(git rev-parse HEAD | cut -c1-7)'" badging.txt
           cp "$apk" "../metanoia-android-$TAG.apk"
       - uses: actions/upload-artifact@v4
         with:
@@ -226,6 +236,28 @@ jobs:
           path: metanoia-android-*.apk
           if-no-files-found: error
           compression-level: 0
+
+  android-update:
+    if: inputs.android_only
+    needs: [gate, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-arm64
+      - name: Attach a separately checksummed Android build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          apk="metanoia-android-$TAG.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > badging.txt
+          code=$(sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p" badging.txt)
+          [[ "$code" =~ ^[0-9]{10}$ && "${code:0:8}" == "${TAG//./}" && "${code:8}" > "01" ]]
+          update="metanoia-android-$TAG-${code:8}.apk"
+          mv "$apk" "$update"
+          sha256sum "$update" > "$update.sha256"
+          gh release upload "$TAG" "$update" "$update.sha256"
 
   # Build in parallel. Attach binaries only after every gate succeeds.
   checksums:
@@ -243,5 +275,5 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           gh release download "$TAG" --pattern "metanoia-content-$TAG.zip"
-          sha256sum Metanoia-* metanoia-* > SHA256SUMS
-          gh release upload "$TAG" Metanoia-* metanoia-android-*.apk SHA256SUMS --clobber
+          sha256sum Metanoia-*.tar.gz Metanoia-*.zip Metanoia-*.dmg metanoia-* > SHA256SUMS
+          gh release upload "$TAG" Metanoia-*.tar.gz Metanoia-*.zip Metanoia-*.dmg metanoia-android-*.apk SHA256SUMS --clobber
