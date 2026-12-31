@@ -85,12 +85,12 @@ export default function Home() {
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {[
             ["Android", "2026.12.31/metanoia-android-2026.12.31-03.apk"],
-            ["Windows · x64", "2026.12.01/Metanoia-2026.12.01-windows-x64.zip"],
+            ["Windows · x64", "2026.12.31/Metanoia-2026.12.31-windows-x64.zip"],
             [
-              "Mac · Apple silicon",
-              "2026.12.01/Metanoia-2026.12.01-macos-arm64.zip",
+              "Mac · Universal",
+              "2026.12.31/Metanoia-2026.12.31-macos-universal.zip",
             ],
-            ["Linux · x64", "2026.12.01/Metanoia-2026.12.01-linux-x64.tar.gz"],
+            ["Linux · x64", "2026.12.31/Metanoia-2026.12.31-linux-x64.tar.gz"],
           ].map(([name, file]) => (
             <a
               key={name}

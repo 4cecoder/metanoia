@@ -12,13 +12,12 @@ Read the **Greek New Testament** beside the World English Bible, search Brentonâ
 
 | Your device | Download | First launch |
 | --- | --- | --- |
-| Windows, 64-bit | [Windows ZIP](https://github.com/4cecoder/metanoia/releases/download/2026.12.01/Metanoia-2026.12.01-windows-x64.zip) | Choose **Extract All**, then open **metanoia.exe** in the extracted folder. |
-| Mac with Apple silicon | [Mac ZIP](https://github.com/4cecoder/metanoia/releases/download/2026.12.01/Metanoia-2026.12.01-macos-arm64.zip) | Unzip, move **Metanoia** to Applications, then open it. |
-| Gentoo Linux, 64-bit Intel or AMD (glibc 2.44+) | [Gentoo archive](https://github.com/4cecoder/metanoia/releases/download/gentoo-2026.12.25/Metanoia-2026.12.25-linux-x64.tar.gz) Â· [SHA256SUMS](https://github.com/4cecoder/metanoia/releases/download/gentoo-2026.12.25/SHA256SUMS) | [Verify and install](docs/LINUX.md#install-on-gentoo) with the included installer. |
-| Other Linux, 64-bit Intel or AMD | [Linux archive](https://github.com/4cecoder/metanoia/releases/download/2026.12.01/Metanoia-2026.12.01-linux-x64.tar.gz) | Extract the folder and follow the [first launch instructions](docs/LINUX.md#older-linux-archive). |
+| Windows, 64-bit | [Windows ZIP](https://github.com/4cecoder/metanoia/releases/download/2026.12.31/Metanoia-2026.12.31-windows-x64.zip) | Choose **Extract All**, then open **metanoia.exe** in the extracted folder. |
+| Mac, Intel or Apple silicon | [Mac ZIP](https://github.com/4cecoder/metanoia/releases/download/2026.12.31/Metanoia-2026.12.31-macos-universal.zip) | Unzip, move **Metanoia** to Applications, then open it. |
+| Linux x86-64, glibc 2.35+ | [Linux archive](https://github.com/4cecoder/metanoia/releases/download/2026.12.31/Metanoia-2026.12.31-linux-x64.tar.gz) | [Verify and install](docs/LINUX.md#install-on-linux) on Ubuntu, Debian, Fedora or Gentoo. |
 | Android 9+, ARM64 | [Android APK](https://github.com/4cecoder/metanoia/releases/download/2026.12.31/metanoia-android-2026.12.31-03.apk) | Open the downloaded APK on your phone and choose **Install**. |
 
-These downloads come from separate releases for [Android](https://github.com/4cecoder/metanoia/releases/tag/2026.12.31), [Gentoo](https://github.com/4cecoder/metanoia/releases/tag/gentoo-2026.12.25) and [other desktops](https://github.com/4cecoder/metanoia/releases/tag/2026.12.01). On iPhone or iPad, open the [web course](https://4cecoder.github.io/metanoia/learn/grammar/). The [manual iOS build](docs/DEVELOPMENT.md#ios) produces an unsigned developer package.
+See the [release notes and checksums](https://github.com/4cecoder/metanoia/releases/tag/2026.12.31). The [older Gentoo build](docs/LINUX.md#install-on-gentoo) is also available. On iPhone or iPad, open the [web course](https://4cecoder.github.io/metanoia/learn/grammar/). The [manual iOS build](docs/DEVELOPMENT.md#ios) produces an unsigned developer package.
 
 ## Learn Biblical Greek
 

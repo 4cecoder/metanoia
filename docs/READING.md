@@ -6,7 +6,7 @@
 
 On desktop, choose **Books** to browse or type a reference into **Go to** and press Enter. Try `Jn 3:16`. The arrows beside the chapter number take you back or forward one chapter. On Android, tap the book name, then choose the book and chapter.
 
-If you remember just a few words, choose **Search**. On desktop 2026.12.01, type in the top bar and press Enter. In a narrow window, the magnifying glass opens the search box. Start with **English Bible** for an English phrase. If the phrase gives no results, try a single distinctive word. Searching for `shepherd` can help you find both the familiar psalm and Jesus’ teaching in John 10.
+If you remember just a few words, choose **Search**. On desktop, type in the top bar and press Enter. In a narrow window, the magnifying glass opens the search box. Start with **English Bible** for an English phrase. If the phrase gives no results, try a single distinctive word. Searching for `shepherd` can help you find both the familiar psalm and Jesus’ teaching in John 10.
 
 ## Texts and Psalm numbers
 
@@ -20,11 +20,11 @@ A **bookmark** can mark where to start tomorrow. A **highlight** can help you sp
 
 ## Listen to a chapter
 
-**Desktop 2026.12.01.** Open **Voice** to choose and test a voice. Right-click a verse and choose **Play this verse** to hear a single verse or **Play from here** to keep going. Some voice features require an additional download. You can read the text without setting up narration.
+**Desktop** Open **Voice** to choose and test a voice. Right-click a verse and choose **Play this verse** to hear a single verse or **Play from here** to keep going. Some voice features require an additional download. You can read the text without setting up narration.
 
-**Android 2026.12.13.** In the reader, use the headphones button to start listening. The [Android release page](https://github.com/4cecoder/metanoia/releases/tag/2026.12.13) also lists optional voice packs. The APK is the app to install first.
+**Android** In the reader, use the headphones button to start listening. The [earlier Android release page](https://github.com/4cecoder/metanoia/releases/tag/2026.12.13) also lists optional voice packs. The APK is the app to install first.
 
-**Desktop builds from the current source.** Open **Voice → Voice packs** or **Settings → Download voice packs**. Choose a pack and select its install button. These paths are new since the 2026.12.01 Linux download. If those buttons are missing from that download, reinstalling the same archive will not add them.
+**Optional voices on desktop** are under **Voice → Voice packs** or **Settings → Download voice packs**. Choose a pack and select its install button. The speech models are a separate download.
 
 ## If the reader won’t open
 

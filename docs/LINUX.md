@@ -2,9 +2,34 @@
 
 [Downloads](../README.md#download-metanoia) · [All documentation](index.md)
 
+## Install on Linux
+
+Use the [2026.12.31 x86-64 archive](https://github.com/4cecoder/metanoia/releases/download/2026.12.31/Metanoia-2026.12.31-linux-x64.tar.gz) on an Intel or AMD computer with glibc 2.35 or newer. Check with `getconf GNU_LIBC_VERSION`. This archive includes the offline library and installs under your home folder. It does not support Alpine’s musl or ARM devices.
+
+The reader needs a graphical desktop, graphics drivers, ALSA and keyboard libraries. If it exits with a missing **libxkbcommon-x11** message, install the matching package below.
+
+| Distribution | Keyboard package | Audio package |
+| --- | --- | --- |
+| Ubuntu 22.04 and Debian 12 | `libxkbcommon-x11-0` | `libasound2` |
+| Fedora 45 | `libxkbcommon-x11` | `alsa-lib` |
+| Gentoo | `x11-libs/libxkbcommon` with X11 support | `media-libs/alsa-lib` |
+
+1. Save the [archive](https://github.com/4cecoder/metanoia/releases/download/2026.12.31/Metanoia-2026.12.31-linux-x64.tar.gz) and [SHA256SUMS](https://github.com/4cecoder/metanoia/releases/download/2026.12.31/SHA256SUMS) together in a new directory.
+2. Open a terminal there and run the following as your regular user.
+3. Start **Metanoia** from the application launcher or run `~/.local/bin/metanoia`.
+
+```bash
+(
+  set -e
+  grep -F '  Metanoia-2026.12.31-linux-x64.tar.gz' SHA256SUMS | sha256sum -c -
+  tar -xzf Metanoia-2026.12.31-linux-x64.tar.gz
+  ./Metanoia-2026.12.31-linux-x64/install-linux.sh
+)
+```
+
 ## Install on Gentoo
 
-The [Gentoo 2026.12.25 release](https://github.com/4cecoder/metanoia/releases/tag/gentoo-2026.12.25) requires x86-64 and glibc 2.44 or newer. Check with `getconf GNU_LIBC_VERSION`. For older systems, try the [earlier Linux archive](#older-linux-archive). It includes the Bible text, reader, speech worker, icon and installer. You can start reading without downloading the optional speech models.
+The [Gentoo 2026.12.25 release](https://github.com/4cecoder/metanoia/releases/tag/gentoo-2026.12.25) requires x86-64 and glibc 2.44 or newer. Check with `getconf GNU_LIBC_VERSION`. For glibc 2.35 through 2.43, use the [current Linux download](#install-on-linux). It includes the Bible text, reader, speech worker, icon and installer. You can start reading without downloading the optional speech models.
 
 Use your regular account on a Wayland or X11 desktop with working graphics drivers and ALSA (`media-libs/alsa-lib`). The installer uses Bash, GNU coreutils, diffutils and `flock` from util-linux. If installed, `dev-util/desktop-file-utils` validates the launcher and refreshes the application database. No root privileges or Portage changes are needed.
 
