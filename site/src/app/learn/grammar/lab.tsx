@@ -1,4 +1,5 @@
 "use client";
+import { LessonCue } from "./illustrations";
 import { Passages } from "./passages";
 import { mark, studyStats, lessonKey as progressKey, day } from "./progress";
 import { Transfer } from "./transfer";
@@ -488,6 +489,7 @@ export function Lab({ lessons }: { lessons: Lesson[] }) {
                     {l.word} · {l.meaning}
                   </p>
                   <h2 className="text-xl">{l.term}</h2>
+                  <LessonCue id={l.id} />
                   <p>{l.explanation}</p>
                   <button className={primary} onClick={() => go("quiz")}>
                     Try a question

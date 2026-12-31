@@ -2,7 +2,17 @@
 
 import { mark, cardKey as key, interval, type Schedule } from "./progress";
 import { useEffect, useState } from "react";
-import { ArrowLeft, ChevronLeft, ChevronRight, Volume2 } from "lucide-react";
+import { Play } from "./play";
+import { makeRound, type Question } from "./round";
+import { Picture, animalIds } from "./illustrations";
+import {
+  Gamepad2,
+  PawPrint,
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  Volume2,
+} from "lucide-react";
 
 export type Card = Record<
   "id" | "greek" | "reading" | "meaning" | "hint",
@@ -121,11 +131,16 @@ export function Cards(props: Props) {
   return <Deck key={props.mode + props.initialId} {...props} />;
 }
 
+function goodInterval(days: number) {
+  return Math.min(365, Math.max(2, Math.ceil(days * 2)));
+}
 function Deck({ mode, initialId, back }: Props) {
   const [cards, setCards] = useState<Card[]>([]);
   const [records, setRecords] = useState<Schedule>({});
   const [now, tick] = useState(0);
   const [id, select] = useState(initialId);
+  const [round, play] = useState<Question[]>();
+  const [animals, theme] = useState(false);
   const [query, search] = useState("");
   const [shown, reveal] = useState(false);
   const [failed, fail] = useState(false);
@@ -163,16 +178,24 @@ function Deck({ mode, initialId, back }: Props) {
     ? cards
         .filter((c) => (records[c.id]?.due ?? Infinity) <= now)
         .sort((a, b) => records[a.id]!.due - records[b.id]!.due)
-    : cards;
+    : animals
+      ? cards.filter((c) => animalIds.includes(c.id))
+      : cards;
   const term = normalize(query.trim());
   const exact = pool.find((c) => c.id.toLowerCase() === term);
   const matches = exact
     ? [exact]
     : term
       ? pool.filter((c) =>
-          normalize([c.id, c.greek, c.reading, c.meaning].join(" ")).includes(
-            term,
-          ),
+          normalize(
+            [
+              c.id,
+              c.greek,
+              c.reading,
+              c.meaning,
+              c.id === "G4058" ? "dove" : "",
+            ].join(" "),
+          ).includes(term),
         )
       : pool;
   const index = Math.max(
@@ -180,33 +203,41 @@ function Deck({ mode, initialId, back }: Props) {
     matches.findIndex((c) => c.id === id),
   );
   const card = matches[index];
-  const studied = cards.filter((c) => records[c.id]).length;
+  const studied = pool.filter((c) => records[c.id]).length;
   const previous = card ? (records[card.id]?.days ?? 0) : 0;
   const grades = [
     ["Again", 0],
     ["Hard", Math.min(365, Math.max(1, Math.ceil(previous * 1.2)))],
-    ["Good", Math.min(365, Math.max(2, Math.ceil(previous * 2)))],
+    ["Good", goodInterval(previous)],
     ["Easy", Math.min(365, Math.max(4, Math.ceil(previous * 3)))],
   ] as const;
   function move(next?: Card) {
     select(next?.id);
     reveal(false);
   }
-  function rate(days: number) {
-    if (!card) return;
+  function record(target: Card, days: number) {
     const time = Math.floor(Date.now() / 1000) * 1000;
     const next = {
       ...records,
-      [card.id]: { days, due: time + interval(days) },
+      [target.id]: { days, due: time + interval(days) },
     };
     try {
       localStorage.setItem(key, JSON.stringify(next));
     } catch {
       warn(true);
     }
-    if (!mark("cards", card.id)) warn(true);
+    if (!mark("cards", target.id)) warn(true);
     setRecords(next);
     tick(time);
+  }
+  function startRound() {
+    search("");
+    move();
+    play(makeRound(pool, records, Date.now()));
+  }
+  function rate(days: number) {
+    if (!card) return;
+    record(card, days);
     if (term) search("");
     const position = pool.indexOf(card);
     move(pool[position + 1] ?? (review ? undefined : pool[0]));
@@ -226,116 +257,170 @@ function Deck({ mode, initialId, back }: Props) {
           <span className="text-sm text-muted-foreground">
             {review
               ? pool.length + " due"
-              : studied + " / " + cards.length + " studied"}
+              : studied + " / " + pool.length + " studied"}
           </span>
         )}
       </div>
-      {!!pool.length && (
-        <input
-          type="search"
-          className="w-full rounded-lg border bg-card px-4 py-3"
-          aria-label="Search cards"
-          placeholder={
-            mode === "alphabet"
-              ? "Find a letter"
-              : "Greek, English or Strong’s number"
+      {round ? (
+        <Play
+          questions={round}
+          grade={({ card }, correct) =>
+            record(
+              card,
+              correct ? goodInterval(records[card.id]?.days ?? 0) : 0,
+            )
           }
-          value={query}
-          onChange={(e) => {
-            search(e.target.value);
-            move();
-          }}
+          again={startRound}
+          exit={() => play(undefined)}
         />
-      )}
-      {card ? (
-        <>
-          <section
-            className="space-y-5 rounded-2xl border bg-card px-4 py-7 text-center"
-            aria-live="polite"
-          >
-            <div className="flex items-center justify-between text-sm text-muted-foreground">
-              <button
-                aria-label="Previous card"
-                className={button}
-                disabled={index === 0}
-                onClick={() => move(matches[index - 1])}
-              >
-                <ChevronLeft size={18} />
-              </button>
-              <span>
-                {index + 1} / {matches.length} · {card.id}
-              </span>
-              <button
-                aria-label="Next card"
-                className={button}
-                disabled={index === matches.length - 1}
-                onClick={() => move(matches[index + 1])}
-              >
-                <ChevronRight size={18} />
-              </button>
-            </div>
-            <p
-              lang="grc"
-              className="text-4xl leading-relaxed text-scripture sm:text-5xl"
-            >
-              {card.greek}
-            </p>
-            <Listen
-              key={card.id}
-              text={
-                card.id.startsWith("A")
-                  ? (names[Number(card.id.slice(1)) - 1] ?? card.greek)
-                  : card.greek
-              }
-            />
-            {shown ? (
-              <div className="space-y-3 border-t pt-5">
-                <p className="text-gold">{card.reading}</p>
-                <p className="text-lg">{card.meaning}</p>
-                {card.hint && (
-                  <p className="text-sm text-muted-foreground">{card.hint}</p>
-                )}
-                <div className="grid grid-cols-2 gap-2 pt-3 sm:grid-cols-4">
-                  {grades.map(([label, days]) => (
-                    <button
-                      key={label}
-                      className={button}
-                      onClick={() => rate(days)}
-                    >
-                      {label}
-                      <span className="block text-xs text-muted-foreground">
-                        {days
-                          ? days + (days === 1 ? " day" : " days")
-                          : "10 min"}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ) : (
-              <div>
-                <button
-                  onClick={() => reveal(true)}
-                  className="rounded-lg bg-primary px-6 py-3 font-semibold text-primary-foreground hover:opacity-90"
-                >
-                  Reveal answer
-                </button>
-              </div>
-            )}
-          </section>
-        </>
       ) : (
-        <p role="status">
-          {failed
-            ? "Couldn’t load the cards. Go back and try again."
-            : !cards.length
-              ? "Loading cards…"
-              : term
-                ? "No cards match your search."
-                : studied
-                  ? "You’re up to date. Come back when more cards are due."
-                  : "Rate an alphabet or vocabulary card to start your review."}
-        </p>
+        <>
+          {mode === "words" && (
+            <div className="flex flex-wrap gap-2 items-center justify-between">
+              <div className="inline-flex gap-2 rounded-xl border p-1 text-sm">
+                {["All words", "Animals"].map((label, i) => (
+                  <button
+                    key={label}
+                    aria-pressed={animals === (i === 1)}
+                    className="inline-flex items-center gap-2 rounded-lg px-4 py-2 aria-pressed:bg-muted aria-pressed:text-primary"
+                    onClick={() => {
+                      theme(i === 1);
+                      search("");
+                      move();
+                    }}
+                  >
+                    {i === 1 && <PawPrint size={16} aria-hidden="true" />}
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {pool.length >= 5 && (
+                <button
+                  className="inline-flex gap-2 items-center rounded-lg border border-primary/50 py-2 px-3 text-primary text-sm hover:bg-muted"
+                  onClick={startRound}
+                >
+                  <Gamepad2 aria-hidden="true" size={18} />
+                  Play 5 words
+                </button>
+              )}
+            </div>
+          )}
+          {!!pool.length && (
+            <input
+              type="search"
+              className="w-full rounded-lg border bg-card px-4 py-3"
+              aria-label="Search cards"
+              placeholder={
+                mode === "alphabet"
+                  ? "Find a letter"
+                  : "Greek, English or Strong’s number"
+              }
+              value={query}
+              onChange={(e) => {
+                search(e.target.value);
+                move();
+              }}
+            />
+          )}
+          {card ? (
+            <>
+              <section
+                className="space-y-5 rounded-2xl border bg-card px-4 py-7 text-center"
+                aria-live="polite"
+              >
+                <div className="flex items-center justify-between text-sm text-muted-foreground">
+                  <button
+                    aria-label="Previous card"
+                    className={button}
+                    disabled={index === 0}
+                    onClick={() => move(matches[index - 1])}
+                  >
+                    <ChevronLeft size={18} />
+                  </button>
+                  <span>
+                    {index + 1} / {matches.length} · {card.id}
+                  </span>
+                  <button
+                    aria-label="Next card"
+                    className={button}
+                    disabled={index === matches.length - 1}
+                    onClick={() => move(matches[index + 1])}
+                  >
+                    <ChevronRight size={18} />
+                  </button>
+                </div>
+                <p
+                  lang="grc"
+                  className="text-4xl leading-relaxed text-scripture sm:text-5xl"
+                >
+                  {card.greek}
+                </p>
+                <Listen
+                  key={card.id}
+                  text={
+                    card.id.startsWith("A")
+                      ? (names[Number(card.id.slice(1)) - 1] ?? card.greek)
+                      : card.greek
+                  }
+                />
+                {shown ? (
+                  <div className="space-y-3 border-t pt-5">
+                    <Picture id={card.id} />
+                    <p className="text-gold">{card.reading}</p>
+                    <p className="text-lg">{card.meaning}</p>
+                    {card.id === "G4058" && (
+                      <p className="text-sm text-primary">
+                        Also translated “dove”.
+                      </p>
+                    )}
+                    {card.hint && (
+                      <p className="text-sm text-muted-foreground">
+                        {card.hint}
+                      </p>
+                    )}
+                    <div className="grid grid-cols-2 gap-2 pt-3 sm:grid-cols-4">
+                      {grades.map(([label, days]) => (
+                        <button
+                          key={label}
+                          className={button}
+                          onClick={() => rate(days)}
+                        >
+                          {label}
+                          <span className="block text-xs text-muted-foreground">
+                            {days
+                              ? days + (days === 1 ? " day" : " days")
+                              : "10 min"}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div>
+                    <button
+                      onClick={() => reveal(true)}
+                      className="rounded-lg bg-primary px-6 py-3 font-semibold text-primary-foreground hover:opacity-90"
+                    >
+                      Reveal answer
+                    </button>
+                  </div>
+                )}
+              </section>
+            </>
+          ) : (
+            <p role="status">
+              {failed
+                ? "Couldn’t load the cards. Go back and try again."
+                : !cards.length
+                  ? "Loading cards…"
+                  : term
+                    ? "No cards match your search."
+                    : studied
+                      ? "You’re up to date. Come back when more cards are due."
+                      : "Rate an alphabet or vocabulary card to start your review."}
+            </p>
+          )}
+        </>
       )}
       <p className="text-xs text-muted-foreground">
         {temporary
