@@ -528,8 +528,7 @@ fn frequency(ui: &mut Ui, session: &mut Session, corpora: &[Corpus], c: usize, p
         end,
         corpus.words.len()
     ));
-    for i in start..end {
-        let w = &corpus.words[i];
+    for (i, w) in corpus.words.iter().enumerate().take(end).skip(start) {
         ui.horizontal(|ui| {
             let response = ui.add_sized(
                 [100.0, 32.0],
