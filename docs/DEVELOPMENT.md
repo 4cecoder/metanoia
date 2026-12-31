@@ -67,6 +67,16 @@ The [release workflow](../.github/workflows/release.yml) stages the content ZIP,
 
 The host test creates a temporary profile. Without the environment variable it is skipped. Robolectric runs the session tests on API 28, 31 and 35. Also check process death, audio playback and in-place upgrades on a physical phone before relying on device-specific behavior.
 
+### Reproduce the frequency charts
+
+Run `python3 scripts/greek_toolkit.py rust/target/content` from the repository root with the 2026.12.31 release databases. It reads both Greek witness shards in read-only mode and regenerates [the shared toolkit](../data/greek_toolkit.json). Edit explanations in the generator. Check the generated diff, then run `bun test src/app/learn/grammar` in `site/` and the Android tests above.
+
+### Prepare a release
+
+Create a draft with the date tag and matching content ZIP before pushing the tag. The [workflow](../.github/workflows/release.yml) checks the Linux installer, Rust libraries, APK signing identity and offline files. The Android APK is a sideload build signed with a public development key. The signature supports upgrades and cannot establish the publisher’s identity.
+
+For a follow-up build, pin **ref** to a full commit SHA. Select only one platform override. For Android, increment the date-specific revision in the Gradle configuration and upload the new APK with its own checksum. For desktop, the workflow uses the existing base APK to compile the manifest. Verify all downloads before updating the public links. Record supplementary build commits in the release notes.
+
 ## iOS
 
 The [iOS workflow](../.github/workflows/release-ios.yml) runs manually. From GitHub Actions, choose **release-ios → Run workflow**. It generates the Xcode project from [project.yml](../ios/Metanoia/project.yml), archives the app and uploads an unsigned IPA as `metanoia-ios-unsigned`. Only a manual run on a tag attaches the IPA to a release. Device installation requires signing.

@@ -10,6 +10,46 @@ Read **ἐν ἀρχῇ ἦν ὁ λόγος** in John 1:1. Find the last word, 
 
 The 44 lessons in 11 modules pair a short passage with a word, a grammar question and spelling practice. On the web you can leave out accents and breathings in the spelling exercise. If your device offers Greek speech, **Listen** uses modern Greek pronunciation. The alphabet cards give approximate classroom sounds.
 
+## Read your first sentence
+
+Open **Grammar toolkit → Guided parsing**. Try **ὁ μαθητὴς ἀκούει τὸν λόγον**. Cover the English and find one clue at a time.
+
+1. What happens? **ἀκούει** means “he or she hears.” The ending **-ει** points to one person in this example.
+2. Who hears? **ὁ μαθητής** means “the disciple.” The subject takes the **nominative** case.
+3. What does the disciple hear? **τὸν λόγον** means “the word.” The thing heard takes the **accusative** case.
+
+Now say the thought in English. **The disciple hears the word.**
+
+Open **Articles** and compare **ὁ** with **τόν**. Then open **Declensions** and watch **λόγος** change to **λόγον**. A declension is a pattern of noun endings. Context matters when endings look alike. For example, the neuter article **τό** can introduce either a subject or an object.
+
+<img src="images/greek-articles.png" width="400" alt="Singular article chart showing the masculine nominative article ὁ in the phrase ὁ λόγος">
+
+### What does “present active indicative” mean?
+
+Take **γράφω**. Ask three small questions.
+
+| Question | Answer in this sentence | Term |
+| --- | --- | --- |
+| When or how do I picture it? | I write regularly or I am writing now. | Present |
+| Who does the writing? | I do it. | Active |
+| Am I making a statement or giving an order? | I am making a statement. | Indicative |
+
+Compare **γράψον**, “write!” The speaker gives an instruction. That is the imperative. Its aorist form presents writing as a whole task. It does not mean the task is in the past.
+
+### Which words should I learn first?
+
+Choose **Common words**, pick a text and practice the top ten. Look for **καί** in Genesis 1:1. What two things does it join? Then compare **ἐν** (in) and **εἰς** (into) under **Prepositions**. [Prepositions and Prefixes](https://pressbooks.pub/ancientgreek/chapter/13/) explains how a change of case can change a preposition’s meaning.
+
+| Most frequent entries | Greek New Testament | Septuagint |
+| --- | ---: | ---: |
+| 10 | 37.9% | 40.1% |
+| 25 | 49.4% | 50.1% |
+| 50 | 58.5% | 57.0% |
+
+These percentages count occurrences, including repeated forms of the same word. Even if you know all 50, a new sentence can still be hard to translate. Try identifying just the subject and the action on your first pass.
+
+The [chart generator](../scripts/greek_toolkit.py) groups forms by Strong’s number. The RP2018 index has 140,149 tokens. The Swete OCR index has 560,963 tokens, of which 470,405 match the deck. Unmatched tokens stay in the denominator. OCR and automatic tags can be wrong. Short English glosses are starting points.
+
 ## Play a short round
 
 Open **Vocabulary → Animals** on the web and start a round. Look at the Greek first. Which animal is **λέων**? Pick a meaning to reveal the picture and pronunciation guide. Try saying the word from memory before moving on.
