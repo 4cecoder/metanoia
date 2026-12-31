@@ -65,7 +65,7 @@ The [release workflow](../.github/workflows/release.yml) stages the content ZIP,
 (cd mobile && METANOIA_TEST_CONTENT="$PWD/../rust/target/content" ./gradlew :app:testDebugUnitTest)
 ```
 
-The host test creates a temporary profile. Without the environment variable it is skipped. Robolectric runs the session tests on API 28, 31 and 35. Also check process death, audio playback and in-place upgrades on a physical phone before relying on device-specific behavior.
+The two native tests use temporary profiles. They are skipped without the environment variable. [ReadingTabUiTest](../mobile/app/src/test/java/com/bytecats/metanoia/reader/ReadingTabUiTest.kt) uses Compose taps on a narrow screen to exercise **+ Tab**, the chapter picker, close, selection and reopening with persisted preferences. Run it before releasing a reader change. The model tests alone cannot catch a picker in the wrong mode or a close target that overlaps its tab. Robolectric runs the session tests on API 28, 31 and 35. Also check process death, audio playback and in-place upgrades on a physical phone before relying on device-specific behavior.
 
 ### Reproduce the frequency charts
 

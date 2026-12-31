@@ -15,7 +15,7 @@ Read the **Greek New Testament** beside the World English Bible, search Brenton�
 | Windows, 64-bit | [Windows ZIP](https://github.com/4cecoder/metanoia/releases/download/2026.12.31/Metanoia-2026.12.31-windows-x64.zip) | Choose **Extract All**, then open **metanoia.exe** in the extracted folder. |
 | Mac, Intel or Apple silicon | [Mac ZIP](https://github.com/4cecoder/metanoia/releases/download/2026.12.31/Metanoia-2026.12.31-macos-universal.zip) | Unzip, move **Metanoia** to Applications, then open it. |
 | Linux x86-64, glibc 2.35+ | [Linux archive](https://github.com/4cecoder/metanoia/releases/download/2026.12.31/Metanoia-2026.12.31-linux-x64.tar.gz) | [Verify and install](docs/LINUX.md#install-on-linux) on Ubuntu, Debian, Fedora or Gentoo. |
-| Android 9+, ARM64 | [Android APK](https://github.com/4cecoder/metanoia/releases/download/2026.12.31/metanoia-android-2026.12.31-03.apk) | Open the downloaded APK on your phone and choose **Install**. |
+| Android 9+, ARM64 | [Android APK](https://github.com/4cecoder/metanoia/releases/download/2026.12.31/metanoia-android-2026.12.31-04.apk) | Open the downloaded APK on your phone and choose **Install**. |
 
 See the [release notes and checksums](https://github.com/4cecoder/metanoia/releases/tag/2026.12.31). The [older Gentoo build](docs/LINUX.md#install-on-gentoo) is also available. On iPhone or iPad, open the [web course](https://4cecoder.github.io/metanoia/learn/grammar/). The [manual iOS build](docs/DEVELOPMENT.md#ios) produces an unsigned developer package.
 
@@ -29,7 +29,7 @@ Start with **λόγος** in John 1:1. Can you find the letter **λ**? The [Gree
 
 [<img src="docs/images/greek-animals.png" width="320" alt="The Greek word λέων and its illustrated lion card after a correct answer">](https://4cecoder.github.io/metanoia/learn/grammar/)
 
-Android 2026.12.31 includes offline Greek lessons, [voice cloning improvements](docs/DEVELOPMENT.md#speech-performance), and a fix for reading tabs disappearing after navigation or restart. The APK uses the same public development key as 2026.12.13. Download directly from GitHub, verify the accompanying checksum and back up your profile before updating.
+Android 2026.12.31 **build 04** fixes [opening and restoring multiple reading tabs](docs/READING.md#keep-multiple-passages-open-on-android). The APK uses the same public development key as 2026.12.13. Download directly from GitHub, verify the accompanying checksum and back up your profile before updating.
 
 ## Spend five minutes in John 1
 

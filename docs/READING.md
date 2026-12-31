@@ -8,6 +8,17 @@ On desktop, choose **Books** to browse or type a reference into **Go to** and pr
 
 If you remember just a few words, choose **Search**. On desktop, type in the top bar and press Enter. In a narrow window, the magnifying glass opens the search box. Start with **English Bible** for an English phrase. If the phrase gives no results, try a single distinctive word. Searching for `shepherd` can help you find both the familiar psalm and Jesus’ teaching in John 10.
 
+## Keep multiple passages open on Android
+
+Use **build 04** or later. Install the update over the previous version to keep app data. Passages already overwritten by an earlier build cannot be reconstructed.
+
+1. Open John 1. Tap **+ Tab** and choose Mark 2. Both passages should be listed.
+2. Tap **John 1** to return to it. Tap the chapter title above the tabs and choose John 3. The Mark tab stays at Mark 2.
+3. Swipe the row sideways when there are more tabs than fit on screen. The **+ Tab** button stays visible.
+4. Tap **×** to close only the selected tab. The last tab stays open.
+
+The reader shows one tab at a time and saves the selection and positions on this device. Reopening the app should bring back the same set of passages.
+
 ## Texts and Psalm numbers
 
 The New Testament lets you compare the Robinson–Pierpont Greek text and the World English Bible. Open **Parallel** to read the two together. You can follow a repeated word without knowing the alphabet. In John 1:1, for example, compare the three appearances of **λόγος** with *Word*. Right-click the verse on desktop or tap it on Android and choose **Study**. Select a word to see the available dictionary entry.
