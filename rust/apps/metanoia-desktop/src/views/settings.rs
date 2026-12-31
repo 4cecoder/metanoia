@@ -197,7 +197,7 @@ fn summary(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
         (
             Page::About,
             "About",
-            format!("Version {}", env!("CARGO_PKG_VERSION")),
+            format!("Version {}", crate::RELEASE_VERSION),
         ),
         (
             Page::Advanced,
@@ -683,7 +683,7 @@ fn updates(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
         });
         actions.push(Action::CheckForUpdate {
             now_ms: crate::app::now_millis(),
-            current: env!("CARGO_PKG_VERSION").to_string(),
+            current: crate::RELEASE_VERSION.to_string(),
         });
     }
     ui.add_space(space::SM);
@@ -702,7 +702,7 @@ fn updates(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
 }
 
 fn about(ui: &mut Ui, _actions: &mut Vec<Action>) {
-    ui.label(format!("Metanoia {}", env!("CARGO_PKG_VERSION")));
+    ui.label(format!("Metanoia {}", crate::RELEASE_VERSION));
     ui.add_space(space::SM);
     for (page, label) in [
         (Page::Changelog, "Changelog"),
@@ -741,7 +741,7 @@ fn report(ui: &mut Ui) {
     ui.label(
         RichText::new(format!(
             "Opens a new issue on GitHub. Your app version ({}) and platform are added; nothing else.",
-            env!("CARGO_PKG_VERSION")
+            crate::RELEASE_VERSION
         ))
         .size(size::XS),
     );
@@ -752,7 +752,7 @@ fn report(ui: &mut Ui) {
         let url = metanoia_update::report_issue_url(
             title.trim(),
             body.trim(),
-            env!("CARGO_PKG_VERSION"),
+            crate::RELEASE_VERSION,
             std::env::consts::OS,
         );
         open_url(&url);

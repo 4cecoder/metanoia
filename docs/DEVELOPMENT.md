@@ -75,7 +75,7 @@ Run `python3 scripts/greek_toolkit.py rust/target/content` from the repository r
 
 Create a draft with the date tag and matching content ZIP before pushing the tag. The [workflow](../.github/workflows/release.yml) checks the Linux installer, Rust libraries, APK signing identity and offline files. The Android APK is a sideload build signed with a public development key. The signature supports upgrades and cannot establish the publisher’s identity.
 
-For a follow-up build, pin **ref** to a full commit SHA. Select only one platform override. For Android, increment the date-specific revision in the Gradle configuration and upload the new APK with its own checksum. For desktop, the workflow uses the existing base APK to compile the manifest. Verify all downloads before updating the public links. Record supplementary build commits in the release notes.
+For an Android patch on the same day, increment the revision in Gradle. Publish a **new numeric tag** matching the version before the Git suffix, for example `2026.12.31.5`. Clients compare numeric tags and request `metanoia-android-<tag>.apk` exactly. A new filename attached to the same release cannot trigger this check. Desktop packages must report the same tag because both platforms use the same latest release feed. Verify the old updater selects the new APK and the new version does not offer itself again.
 
 ## iOS
 

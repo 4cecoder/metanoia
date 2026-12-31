@@ -96,7 +96,7 @@ pub fn show(
             if rect.width() >= 520.0 {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
-                        RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
+                        RichText::new(format!("v{}", crate::RELEASE_VERSION))
                             .size(size::XS)
                             .monospace()
                             .color(p.fg_muted),

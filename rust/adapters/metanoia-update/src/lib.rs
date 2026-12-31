@@ -312,6 +312,25 @@ mod tests {
     }
 
     #[test]
+    fn same_day_patch_reaches_old_clients_once_and_has_a_canonical_apk() {
+        let tag = "2026.12.31.5";
+        for installed in ["2026.12.13", "2026.12.31-gabf92ed", "2026.12.31-g1f92d97"] {
+            assert!(is_newer(tag, installed));
+        }
+        assert!(!is_newer(tag, "2026.12.31.5-gabcdef0"));
+        assert!(!is_newer(tag, "2026.12.31.5"));
+        assert!(is_newer("2027.1.1", tag));
+        let assets = plan::parse_assets(&serde_json::json!({"assets":[
+            {"name":"metanoia-android-2026.12.31-04.apk","browser_download_url":"old"},
+            {"name":"metanoia-android-2026.12.31.5.apk","browser_download_url":"new"}
+        ]}));
+        assert_eq!(
+            plan::pick_asset(&assets, tag, "android", "aarch64").map(|a| a.url.as_str()),
+            Some("new")
+        );
+    }
+
+    #[test]
     fn android_packs_are_the_obb_assets_content_first() {
         let a = |n: &str| plan::Asset {
             name: n.into(),

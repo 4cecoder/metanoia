@@ -38,7 +38,7 @@ fn main() -> ExitCode {
     let data_dir = cli.data_dir.clone().unwrap_or_else(default_data_dir);
     // Self-update: first thing, before any window. Swaps in a staged update or rolls back a
     // version that never started, then relaunches. Dev builds and unknown layouts skip.
-    let current = env!("CARGO_PKG_VERSION");
+    let current = metanoia_desktop::RELEASE_VERSION;
     let updates_dir = data_dir.join("updates");
     let install = std::env::current_exe()
         .map_or(metanoia_update::plan::InstallKind::Unsupported, |exe| {
@@ -155,7 +155,7 @@ fn main() -> ExitCode {
             if !updater.managed() {
                 app.dispatch(Action::CheckForUpdate {
                     now_ms: now_millis(),
-                    current: env!("CARGO_PKG_VERSION").to_string(),
+                    current: metanoia_desktop::RELEASE_VERSION.to_string(),
                 });
             }
             app.attach_updater(updater);
@@ -187,7 +187,7 @@ fn start_telemetry(dir: &Path) -> Option<metanoia_telemetry::Telemetry> {
     use metanoia_telemetry::{install_panic_hook, Config, EventKind, Telemetry, Versions};
     use std::sync::Arc;
 
-    let version = env!("CARGO_PKG_VERSION").to_string();
+    let version = metanoia_desktop::RELEASE_VERSION.to_string();
     let versions = Versions {
         app: version.clone(),
         core: version.clone(),

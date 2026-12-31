@@ -16,10 +16,6 @@ on:
         description: "Build desktop packages for a release with an existing APK"
         type: boolean
         default: false
-      android_only:
-        description: "Build and attach an Android update for this release"
-        type: boolean
-        default: false
       ref:
         description: "Commit to build (default: the tag). For a fix-forward build of an existing release."
         required: false
@@ -67,7 +63,6 @@ jobs:
           cargo test -p metanoia-qwen --lib
 
   desktop:
-    if: ${{ !inputs.android_only }}
     strategy:
       fail-fast: false
       matrix:
@@ -82,6 +77,8 @@ jobs:
             target: x86_64-pc-windows-msvc
             name: windows-x64
     runs-on: ${{ matrix.os }}
+    env:
+      METANOIA_RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -254,28 +251,6 @@ jobs:
           path: metanoia-android-*.apk
           if-no-files-found: error
           compression-level: 0
-
-  android-update:
-    if: inputs.android_only
-    needs: [gate, android]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: android-arm64
-      - name: Attach a separately checksummed Android build
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          apk="metanoia-android-$TAG.apk"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > badging.txt
-          code=$(sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p" badging.txt)
-          [[ "$code" =~ ^[0-9]{10}$ && "${code:0:8}" == "${TAG//./}" && "${code:8}" > "01" ]]
-          update="metanoia-android-$TAG-${code:8}.apk"
-          mv "$apk" "$update"
-          sha256sum "$update" > "$update.sha256"
-          gh release upload "$TAG" "$update" "$update.sha256"
 
   # Build in parallel. Attach binaries only after every gate succeeds.
   checksums:

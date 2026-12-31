@@ -56,9 +56,12 @@ android {
             ?.substringAfter('"')?.substringBefore('"') ?: "2026.11.30"
         val (y, m, d) = releaseVersion.split('.').map { it.toInt() }
         // Reset the sequence on each new desktop release date.
-        val androidRevision = if (releaseVersion == "2026.12.31") 4 else 1
+        // Numeric revisions are visible to installed clients. A filename suffix alone
+        // cannot trigger an update because clients compare the GitHub release tag.
+        val androidRevision = if (releaseVersion == "2026.12.31") 5 else 1
+        val updateTag = if (androidRevision == 1) releaseVersion else "$releaseVersion.$androidRevision"
         versionCode = (y * 10000 + m * 100 + d) * 100 + androidRevision
-        versionName = "$releaseVersion-g${gitCommitSha().take(7)}"
+        versionName = "$updateTag-g${gitCommitSha().take(7)}"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "GIT_COMMIT_SHA", "\"${gitCommitSha()}\"")
     }
