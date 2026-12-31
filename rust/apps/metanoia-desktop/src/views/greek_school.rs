@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Button, FontId, Frame, Id, RichText, Role, ScrollArea, Stroke, Ui};
 use metanoia_ui::tokens::{size, space};
-use metanoia_ui::{current_palette, pill_button};
+use metanoia_ui::{current_palette, glass_button, pill_button, Icon};
 use serde::Deserialize;
 
 use super::set_label;
@@ -16,6 +16,8 @@ use super::set_label;
 mod cards;
 #[path = "greek_school/passages.rs"]
 mod passages;
+#[path = "greek_school/visuals.rs"]
+mod visuals;
 use cards::{Deck, Mode};
 
 #[derive(Deserialize)]
@@ -106,9 +108,15 @@ fn button(ui: &mut Ui, label: &str, primary: bool) -> bool {
     response.clicked()
 }
 
+fn tool(ui: &mut Ui, icon: Icon, label: &str) -> bool {
+    let response = glass_button(ui, Some(icon), label, label, false);
+    set_label(&response, Role::Button, label);
+    response.clicked()
+}
+
 pub(super) fn entry(ui: &mut Ui) {
     ui.horizontal_wrapped(|ui| {
-        if button(ui, "Greek Grammar School", false) {
+        if tool(ui, Icon::GraduationCap, "Greek Grammar School") {
             ui.data_mut(|d| {
                 d.get_temp_mut_or_default::<Session>(session_id())
                     .go(Page::Index)
@@ -277,13 +285,13 @@ fn index(ui: &mut Ui, session: &mut Session, lessons: &[Lesson]) {
         }
     });
     ui.horizontal_wrapped(|ui| {
-        if button(ui, "Passage study", false) {
+        if tool(ui, Icon::BookOpen, "Passage study") {
             session.go(Page::Passages(passages::Screen::List));
         }
-        if button(ui, "Transfer progress", false) {
+        if tool(ui, Icon::Copy, "Transfer progress") {
             session.go(Page::Transfer);
         }
-        if button(ui, "Daily report", false) {
+        if tool(ui, Icon::ChartColumn, "Daily report") {
             session.go(Page::Report);
         }
     });
@@ -361,8 +369,10 @@ fn lesson(ui: &mut Ui, session: &mut Session, lessons: &[Lesson], i: usize, step
                 .inner_margin(space::LG)
                 .show(ui, |ui| {
                     ui.set_min_width(ui.available_width());
-                    ui.label(RichText::new(&l.word).size(size::XXL).color(p.accent_teal));
-                    ui.label(RichText::new(&l.meaning).size(size::LG));
+                    visuals::beside(ui, &l.word, |ui| {
+                        ui.label(RichText::new(&l.word).size(size::XXL).color(p.accent_teal));
+                        ui.label(RichText::new(&l.meaning).size(size::LG));
+                    });
                 });
             if button(ui, "See in context", true) {
                 session.go(Page::Lesson(i, Step::Explain));
@@ -468,6 +478,7 @@ mod tests {
         let profile = tempfile::tempdir()?;
         let db = profile.path().join("user.db");
         let mut h = Harness::builder()
+            .with_context_setup(|ctx| metanoia_ui::Theme::apply(ctx, metanoia_ui::Mode::Night, 1.0))
             .with_size(egui::vec2(460.0, 820.0))
             .build_ui(|ui| {
                 if !show(ui, &db) {
@@ -518,11 +529,13 @@ mod tests {
         click(&mut h, "Back to Study");
         h.get_by_role_and_label(Role::Button, "Greek Grammar School");
         drop(h);
-        let mut fresh = Harness::new_ui(|ui| {
-            if !show(ui, &db) {
-                entry(ui);
-            }
-        });
+        let mut fresh = Harness::builder()
+            .with_context_setup(|ctx| metanoia_ui::Theme::apply(ctx, metanoia_ui::Mode::Night, 1.0))
+            .build_ui(|ui| {
+                if !show(ui, &db) {
+                    entry(ui);
+                }
+            });
         click(&mut fresh, "Greek Grammar School");
         fresh.get_by_label(&format!("1 of {} lessons complete", lessons.len()));
         Ok(())

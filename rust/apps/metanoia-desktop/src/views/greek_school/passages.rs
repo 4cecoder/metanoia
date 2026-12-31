@@ -199,13 +199,15 @@ pub(super) fn show(ui: &mut Ui, session: &mut Session, screen: Screen) {
                     }
                 }
                 Step::Form => {
-                    ui.label(
-                        RichText::new(&u.word)
-                            .size(size::XL)
-                            .color(palette.accent_teal),
-                    );
-                    ui.label(format!("Dictionary form · {}   ·   {}", u.lemma, u.strong));
-                    ui.label(RichText::new(&u.parse).strong());
+                    super::visuals::beside(ui, &u.strong, |ui| {
+                        ui.label(
+                            RichText::new(&u.word)
+                                .size(size::XL)
+                                .color(palette.accent_teal),
+                        );
+                        ui.label(format!("Dictionary form · {}   ·   {}", u.lemma, u.strong));
+                        ui.label(RichText::new(&u.parse).strong());
+                    });
                     ui.label(&u.clue);
                     if button(ui, "Practice", true) {
                         session.go(page(Step::Practice));
@@ -305,6 +307,7 @@ mod tests {
         let profile = tempfile::tempdir()?;
         let db = profile.path().join("user.db");
         let mut h = Harness::builder()
+            .with_context_setup(|ctx| metanoia_ui::Theme::apply(ctx, metanoia_ui::Mode::Night, 1.0))
             .with_size(egui::vec2(620.0, 960.0))
             .build_ui(|ui| {
                 if !super::super::show(ui, &db) {

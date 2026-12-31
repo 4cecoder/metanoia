@@ -9,8 +9,10 @@ use metanoia_ui::current_palette;
 use metanoia_ui::tokens::size;
 use serde::{Deserialize, Serialize};
 
-use super::{button, set_label};
+use super::{button, set_label, tool, visuals, Icon};
 
+#[path = "game.rs"]
+mod game;
 #[path = "sync.rs"]
 mod sync;
 
@@ -59,6 +61,9 @@ static CARDS: LazyLock<Result<Vec<Card>, serde_json::Error>> = LazyLock::new(|| 
         serde_json::from_str(include_str!("../../../../../../data/greek_cards.json"))?;
     for c in &mut cards {
         c.search = search_key(&format!("{} {} {} {}", c.id, c.greek, c.reading, c.meaning));
+        if c.id == "G4058" {
+            c.search.push_str(" dove");
+        }
     }
     Ok(cards)
 });
@@ -67,6 +72,8 @@ static CARDS: LazyLock<Result<Vec<Card>, serde_json::Error>> = LazyLock::new(|| 
 pub(super) enum Mode {
     Alphabet,
     Vocabulary,
+    Animals,
+    Play,
     Review,
     Saved,
     Daily,
@@ -133,6 +140,7 @@ pub(super) struct Deck {
     progress: Arc<Progress>,
     queue: Arc<Vec<usize>>,
     query: String,
+    round: Option<game::Round>,
     position: usize,
     revealed: bool,
     notice: bool,
@@ -154,6 +162,16 @@ pub(super) fn review_date(due: i64) -> Option<String> {
 fn local_day() -> i64 {
     let now = jiff::Zoned::now();
     (now.timestamp().as_second() + i64::from(now.offset().seconds())).div_euclid(DAY)
+}
+
+fn explain(ui: &mut Ui, c: &Card) {
+    visuals::beside(ui, &c.id, |ui| {
+        ui.label(RichText::new(&c.reading).size(size::LG));
+        ui.label(&c.meaning);
+        if !c.hint.is_empty() {
+            ui.label(&c.hint);
+        }
+    });
 }
 
 impl Deck {
@@ -313,13 +331,15 @@ impl Deck {
         let mut next = None;
         let now = jiff::Timestamp::now().as_second();
         ui.horizontal_wrapped(|ui| {
-            for (label, mode) in [
-                ("Daily", Mode::Daily),
-                ("Alphabet", Mode::Alphabet),
-                ("Vocabulary", Mode::Vocabulary),
-                ("Saved", Mode::Saved),
+            for (label, mode, icon) in [
+                ("Play 5 words", Mode::Play, Icon::Play),
+                ("Daily", Mode::Daily, Icon::StickyNote),
+                ("Alphabet", Mode::Alphabet, Icon::NotebookPen),
+                ("Vocabulary", Mode::Vocabulary, Icon::Library),
+                ("Animals", Mode::Animals, Icon::BookOpen),
+                ("Saved", Mode::Saved, Icon::Bookmark),
             ] {
-                if button(ui, label, false) {
+                if tool(ui, icon, label) {
                     next = Some(mode);
                 }
             }
@@ -331,11 +351,17 @@ impl Deck {
     }
 
     pub(super) fn open(&mut self, mode: Mode) {
+        self.round = None;
         self.query.clear();
         self.confirmation = None;
         self.notice = false;
         if let Ok(cards) = CARDS.as_ref() {
-            self.filter(cards, mode, jiff::Timestamp::now().as_second());
+            let now = jiff::Timestamp::now().as_second();
+            if mode == Mode::Play {
+                self.start_round(cards, false, now);
+            } else {
+                self.filter(cards, mode, now);
+            }
         }
     }
 
@@ -349,7 +375,8 @@ impl Deck {
             let saved = self.progress.saved.get(&c.id);
             let eligible = match mode {
                 Mode::Alphabet => i < LETTERS,
-                Mode::Vocabulary => i >= LETTERS,
+                Mode::Animals => visuals::ANIMALS.contains(&c.id.as_str()),
+                Mode::Play | Mode::Vocabulary => i >= LETTERS,
                 Mode::Review => saved.is_some_and(|s| s.due <= now),
                 Mode::Saved => saved.is_some(),
                 Mode::Daily => {
@@ -363,20 +390,45 @@ impl Deck {
         self.queue = Arc::new(queue);
     }
 
+    fn grade(&mut self, card: &Card, grade: Grade, now: i64) -> i64 {
+        let progress = self.edit();
+        progress
+            .today_mut(local_day())
+            .cards
+            .insert(card.id.clone());
+        let review = progress.saved.entry(card.id.clone()).or_default();
+        review.grade(grade, now);
+        review.due
+    }
+
     pub(super) fn show(&mut self, ui: &mut Ui, mode: Mode) {
         let Ok(cards) = CARDS.as_ref() else {
             ui.label("Could not load the Greek cards.");
             return;
         };
         let now = jiff::Timestamp::now().as_second();
+        if self.round.is_some() {
+            self.show_round(ui, cards, now);
+            return;
+        }
         let title = match mode {
+            Mode::Play => "Play 5 words",
             Mode::Alphabet => "Alphabet",
             Mode::Vocabulary => "Vocabulary",
+            Mode::Animals => "Animals",
             Mode::Review => "Due for review",
             Mode::Saved => "Saved cards",
             Mode::Daily => "Word of the day",
         };
         ui.label(RichText::new(title).size(size::XL).strong());
+        if mode == Mode::Animals && tool(ui, Icon::Play, "Play 5 animals") {
+            self.start_round(cards, true, now);
+            return;
+        }
+        if mode == Mode::Vocabulary && tool(ui, Icon::Play, "Play 5 words") {
+            self.start_round(cards, false, now);
+            return;
+        }
         if mode == Mode::Review || mode == Mode::Saved {
             let mut enabled = self.progress.remind;
             if ui
@@ -387,7 +439,10 @@ impl Deck {
                 self.checked = 0;
             }
         }
-        if matches!(mode, Mode::Alphabet | Mode::Vocabulary | Mode::Saved) {
+        if matches!(
+            mode,
+            Mode::Alphabet | Mode::Vocabulary | Mode::Animals | Mode::Saved
+        ) {
             let search = ui.add(
                 TextEdit::singleline(&mut self.query)
                     .hint_text("Greek, pronunciation, meaning or ID"),
@@ -431,11 +486,7 @@ impl Deck {
                 self.revealed = true;
             }
         } else {
-            ui.label(RichText::new(&c.reading).size(size::LG));
-            ui.label(&c.meaning);
-            if !c.hint.is_empty() {
-                ui.label(&c.hint);
-            }
+            explain(ui, c);
             if ui.link("Listen in the web lab").clicked() {
                 crate::integrations::open_url(&format!(
                     "https://4cecoder.github.io/metanoia/learn/grammar/#{}",
@@ -450,11 +501,8 @@ impl Deck {
                     ("Easy", Grade::Easy),
                 ] {
                     if button(ui, label, false) {
-                        let progress = self.edit();
-                        progress.today_mut(local_day()).cards.insert(c.id.clone());
-                        let review = progress.saved.entry(c.id.clone()).or_default();
-                        review.grade(grade, now);
-                        self.confirmation = review_date(review.due)
+                        let due = self.grade(c, grade, now);
+                        self.confirmation = review_date(due)
                             .map(|date| format!("{} · Next review {date}", c.greek));
                         self.revealed = false;
                         if mode == Mode::Review {
@@ -563,6 +611,11 @@ mod tests {
             deck.queue.as_slice(),
             &[LETTERS + local_day().rem_euclid(5523) as usize]
         );
+        deck.open(Mode::Animals);
+        assert_eq!(deck.queue.len(), visuals::ANIMALS.len());
+        deck.query = "dove".into();
+        deck.filter(cards, Mode::Animals, 100);
+        assert_eq!(cards[deck.queue[0]].id, "G4058");
         deck.open(Mode::Alphabet);
         assert_eq!(deck.queue.len(), LETTERS);
         deck.query = "G3056".into();
