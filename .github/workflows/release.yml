@@ -12,6 +12,9 @@ on:
       tag:
         description: "Existing release tag to build for"
         required: true
+      desktop_run:
+        description: "Retry Android with desktop artifacts from a tag push of the same commit"
+        required: false
       desktop_only:
         description: "Build desktop packages for a release with an existing APK"
         type: boolean
@@ -21,6 +24,7 @@ on:
         required: false
 
 permissions:
+  actions: read
   contents: write
 
 env:
@@ -63,6 +67,7 @@ jobs:
           cargo test -p metanoia-qwen --lib
 
   desktop:
+    if: ${{ !inputs.desktop_run }}
     strategy:
       fail-fast: false
       matrix:
@@ -214,6 +219,13 @@ jobs:
           key: ${{ runner.os }}-gradle-${{ hashFiles('mobile/**/*.gradle*', 'mobile/**/gradle-wrapper.properties') }}
           restore-keys: |
             ${{ runner.os }}-gradle-
+      - name: Cache Robolectric Android runtimes
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-${{ runner.os }}-${{ hashFiles('mobile/app/build.gradle.kts') }}
+          restore-keys: |
+            robolectric-${{ runner.os }}-
       - name: Stage the same offline library as desktop
         env:
           GH_TOKEN: ${{ github.token }}
@@ -255,13 +267,41 @@ jobs:
   # Build in parallel. Attach binaries only after every gate succeeds.
   checksums:
     if: >-
-      always() && !cancelled() && needs.gate.result == 'success' && needs.desktop.result == 'success' &&
+      always() && !cancelled() && needs.gate.result == 'success' &&
+      (needs.desktop.result == 'success' || (inputs.desktop_run && !inputs.ref && !inputs.desktop_only && needs.desktop.result == 'skipped')) &&
       (needs.android.result == 'success' || (inputs.desktop_only && needs.android.result == 'skipped'))
     needs: [gate, desktop, android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
+          path: dist
+          merge-multiple: true
+      - name: Validate original desktop builds against the exact release tag
+        if: inputs.desktop_run
+        timeout-minutes: 35
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.desktop_run }}
+        run: |
+          [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]]
+          api="repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN"
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          gh api "$api" | jq -e --arg tag "$TAG" --arg sha "$sha" '
+            .event=="push" and .path==".github/workflows/release.yml" and
+            .head_branch==$tag and .head_sha==$sha'
+          while true; do
+            gh api "$api/jobs" | jq '[.jobs[] | select(.name|startswith("desktop ("))]' > builds.json
+            jq -e 'length==3 and all(.[]; .conclusion==null or .conclusion=="success")' builds.json
+            if jq -e 'all(.[]; .conclusion=="success")' builds.json; then break; fi
+            sleep 45
+          done
+      - uses: actions/download-artifact@v4
+        if: inputs.desktop_run
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.desktop_run }}
+          pattern: desktop-*
           path: dist
           merge-multiple: true
       - name: Attach verified packages and checksums
