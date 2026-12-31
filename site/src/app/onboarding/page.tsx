@@ -66,7 +66,7 @@ cargo test --workspace`}</Commands>
           keep your personal notes separate.
         </p>
         <Commands>{`mkdir -p target/content target/dev-profile
-unzip ~/Downloads/metanoia-content-2026.12.31.5.zip -d target/content
+unzip ~/Downloads/metanoia-content-2026.12.31.6.zip -d target/content
 cargo app --data-dir target/dev-profile`}</Commands>
         <h3 className="text-lg font-semibold">Android · ARM64</h3>
         <p>
@@ -79,7 +79,7 @@ cargo app --data-dir target/dev-profile`}</Commands>
 cargo install cargo-ndk
 cargo ndk -t arm64-v8a -o ../mobile/app/src/main/jniLibs build --release -p metanoia-jni
 cd ../mobile
-bash scripts/stage-content.sh ~/Downloads/metanoia-content-2026.12.31.5.zip
+bash scripts/stage-content.sh ~/Downloads/metanoia-content-2026.12.31.6.zip
 ./gradlew testDebugUnitTest assembleDebug`}</Commands>
         <Link href="/docs/architecture">Explore the Rust core →</Link>
       </Topic>

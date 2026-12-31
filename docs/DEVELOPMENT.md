@@ -16,7 +16,7 @@ cargo mh status
 cargo test --workspace
 ```
 
-For a first run, extract the [2026.12.31.5 content archive](https://github.com/4cecoder/metanoia/releases/download/2026.12.31.5/metanoia-content-2026.12.31.5.zip) into `rust/target/content/` so `core.db` sits directly inside it. You can also point `METANOIA_CONTENT_DIR` at a desktop release's existing `content` folder. From `rust/`, launch the reader with `cargo app`. To keep test notes separate from your personal library, use a fresh profile instead.
+For a first run, extract the [2026.12.31.6 content archive](https://github.com/4cecoder/metanoia/releases/download/2026.12.31.6/metanoia-content-2026.12.31.6.zip) into `rust/target/content/` so `core.db` sits directly inside it. You can also point `METANOIA_CONTENT_DIR` at a desktop release's existing `content` folder. From `rust/`, launch the reader with `cargo app`. To keep test notes separate from your personal library, use a fresh profile instead.
 
 ```bash
 mkdir -p target/dev-profile
@@ -69,13 +69,13 @@ The two native tests use temporary profiles. They are skipped without the enviro
 
 ### Reproduce the frequency charts
 
-Run `python3 scripts/greek_toolkit.py rust/target/content` from the repository root with the 2026.12.31.5 release databases. It reads both Greek witness shards in read-only mode and regenerates [the shared toolkit](../data/greek_toolkit.json). Edit explanations in the generator. Check the generated diff, then run `bun test src/app/learn/grammar` in `site/` and the Android tests above.
+Run `python3 scripts/greek_toolkit.py rust/target/content` from the repository root with the 2026.12.31.6 release databases. It reads both Greek witness shards in read-only mode and regenerates [the shared toolkit](../data/greek_toolkit.json). Edit explanations in the generator. Check the generated diff, then run `bun test src/app/learn/grammar` in `site/` and the Android tests above.
 
 ### Prepare a release
 
 Create a draft with the date tag and matching content ZIP before pushing the tag. The [workflow](../.github/workflows/release.yml) checks the Linux installer, Rust libraries, APK signing identity and offline files. The Android APK is a sideload build signed with a public development key. The signature supports upgrades and cannot establish the publisher’s identity.
 
-For an Android patch on the same day, increment the revision in Gradle. Publish a **new numeric tag** matching the version before the Git suffix, for example `2026.12.31.5`. Clients compare numeric tags and request `metanoia-android-<tag>.apk` exactly. A new filename attached to the same release cannot trigger this check. Desktop packages must report the same tag because both platforms use the same latest release feed. Verify the old updater selects the new APK and the new version does not offer itself again.
+For an Android patch on the same day, increment the revision in Gradle. Publish a **new numeric tag** matching the version before the Git suffix, for example `2026.12.31.6`. Clients compare numeric tags and request `metanoia-android-<tag>.apk` exactly. A new filename attached to the same release cannot trigger this check. Desktop packages must report the same tag because both platforms use the same latest release feed. Verify the old updater selects the new APK and the new version does not offer itself again.
 
 ## iOS
 

@@ -9,7 +9,7 @@
 - [Read John 1](../README.md#spend-five-minutes-in-john-1) with Greek and English side by side.
 - [Reading guide](READING.md) covers search, study, notes, Psalm numbers and [narration by release](READING.md#listen-to-a-chapter).
 - [Install on Linux](LINUX.md#install-on-linux) and [set up narration and voice cloning](LINUX.md#listen-on-gentoo).
-- [Get Android, Linux, macOS or Windows](https://github.com/4cecoder/metanoia/releases/tag/2026.12.31.5) and [practice parsing a first sentence](GREEK.md#read-your-first-sentence).
+- [Get Android, Linux, macOS or Windows](https://github.com/4cecoder/metanoia/releases/tag/2026.12.31.6) and [practice parsing a first sentence](GREEK.md#read-your-first-sentence).
 
 ## Working on Metanoia
 
