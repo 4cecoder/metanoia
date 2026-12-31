@@ -16,13 +16,15 @@ Read the **Greek New Testament** beside the World English Bible, search Brenton�
 | Mac with Apple silicon | [Mac ZIP](https://github.com/4cecoder/metanoia/releases/download/2026.12.01/Metanoia-2026.12.01-macos-arm64.zip) | Unzip, move **Metanoia** to Applications, then open it. |
 | Gentoo Linux, 64-bit Intel or AMD (glibc 2.44+) | [Gentoo archive](https://github.com/4cecoder/metanoia/releases/download/gentoo-2026.12.25/Metanoia-2026.12.25-linux-x64.tar.gz) · [SHA256SUMS](https://github.com/4cecoder/metanoia/releases/download/gentoo-2026.12.25/SHA256SUMS) | [Verify and install](docs/LINUX.md#install-on-gentoo) with the included installer. |
 | Other Linux, 64-bit Intel or AMD | [Linux archive](https://github.com/4cecoder/metanoia/releases/download/2026.12.01/Metanoia-2026.12.01-linux-x64.tar.gz) | Extract the folder and follow the [first launch instructions](docs/LINUX.md#older-linux-archive). |
-| Android 9+, ARM64 | [Android APK](https://github.com/4cecoder/metanoia/releases/download/2026.12.31/metanoia-android-2026.12.31.apk) | Open the downloaded APK on your phone and choose **Install**. |
+| Android 9+, ARM64 | [Android APK](https://github.com/4cecoder/metanoia/releases/download/2026.12.31/metanoia-android-2026.12.31-03.apk) | Open the downloaded APK on your phone and choose **Install**. |
 
 These downloads come from separate releases for [Android](https://github.com/4cecoder/metanoia/releases/tag/2026.12.31), [Gentoo](https://github.com/4cecoder/metanoia/releases/tag/gentoo-2026.12.25) and [other desktops](https://github.com/4cecoder/metanoia/releases/tag/2026.12.01). On iPhone or iPad, open the [web course](https://4cecoder.github.io/metanoia/learn/grammar/). The [manual iOS build](docs/DEVELOPMENT.md#ios) produces an unsigned developer package.
 
 ## Learn Biblical Greek
 
 Start with **λόγος** in John 1:1. Can you find the letter **λ**? The [Greek course](https://4cecoder.github.io/metanoia/learn/grammar/) introduces one idea at a time through 44 short lessons. Practice the alphabet, search 5,523 Strong’s Greek entries, or start with the word and verse of the day. [See how daily review works](docs/GREEK.md).
+
+**Learn to parse a sentence.** In **Grammar toolkit**, tap a form of “the”, trace a preposition or see which ten words turn up most in the Septuagint and Greek New Testament. [Try a guided sentence](docs/GREEK.md#read-your-first-sentence).
 
 **Try a five-word round.** In the [web course](https://4cecoder.github.io/metanoia/learn/grammar/), open **Vocabulary → Animals → Play 5 words**. Pick a meaning to reveal the picture. Switch to **All words** to practice across the full deck. Missed words return for review after ten minutes.
 
