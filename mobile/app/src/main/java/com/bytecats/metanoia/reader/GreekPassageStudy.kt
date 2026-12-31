@@ -123,6 +123,7 @@ internal fun GreekPassageStudy(close: () -> Unit) {
                     when (step) {
                         PassageStep.WHOLE -> {
                             LessonHeading(passage.title)
+                            PassageLandscape(passage.id)
                             Text(passage.connected, fontFamily = ScriptureFamily, style = MaterialTheme.typography.headlineSmall)
                             Text("Read it as one passage. The suggested breaks between thoughts are one way to interpret the text.",
                                 style = MaterialTheme.typography.bodyMedium)

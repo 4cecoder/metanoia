@@ -14,6 +14,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Style
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -171,10 +173,12 @@ internal fun GreekSchool(close: () -> Unit) {
                     }
                 }
                 OutlinedButton(onClick = { cards = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text("Alphabet & vocabulary cards")
+                    Icon(Icons.Outlined.Style, null)
+                    Text("Alphabet & vocabulary cards", Modifier.padding(start = 8.dp))
                 }
                 OutlinedButton(onClick = { passages = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text("Study a passage")
+                    Icon(Icons.AutoMirrored.Outlined.MenuBook, null)
+                    Text("Study a passage", Modifier.padding(start = 8.dp))
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     TextButton(onClick = { report = true }, modifier = Modifier.weight(1f)) { Text("Daily report") }
@@ -190,7 +194,13 @@ internal fun GreekSchool(close: () -> Unit) {
 }
 
 @Composable
-internal fun PathRow(title: String, done: Boolean, progress: String? = null, open: () -> Unit) {
+internal fun PathRow(
+    title: String,
+    done: Boolean,
+    progress: String? = null,
+    leading: (@Composable () -> Unit)? = null,
+    open: () -> Unit,
+) {
     Surface(
         onClick = open,
         shape = MaterialTheme.shapes.medium,
@@ -202,6 +212,7 @@ internal fun PathRow(title: String, done: Boolean, progress: String? = null, ope
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            leading?.invoke()
             Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             if (progress != null) Text(progress, style = MaterialTheme.typography.labelLarge)
             Icon(
@@ -275,7 +286,11 @@ private fun LessonScreen(
                             )
                         }
                     }
-                    Text(passage, style = type.headlineSmall, fontFamily = ScriptureFamily)
+                    if (lesson.passage == clauseRoles.joinToString(" ") { it.first }) {
+                        ClauseDiagram(lesson.word)
+                    } else {
+                        Text(passage, style = type.headlineSmall, fontFamily = ScriptureFamily)
+                    }
                     Text(lesson.translation, style = type.bodyMedium)
                     Text(lesson.explanation, style = type.bodyLarge)
                     Button(onClick = { advance(LessonStep.PRACTICE) }, modifier = Modifier.fillMaxWidth()) {

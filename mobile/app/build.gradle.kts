@@ -55,7 +55,9 @@ android {
             .firstOrNull { it.startsWith("version = ") }
             ?.substringAfter('"')?.substringBefore('"') ?: "2026.11.30"
         val (y, m, d) = releaseVersion.split('.').map { it.toInt() }
-        versionCode = (y * 10000 + m * 100 + d) * 100 + 1
+        // Reset the sequence on each new desktop release date.
+        val androidRevision = if (releaseVersion == "2026.12.31") 2 else 1
+        versionCode = (y * 10000 + m * 100 + d) * 100 + androidRevision
         versionName = "$releaseVersion-g${gitCommitSha().take(7)}"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "GIT_COMMIT_SHA", "\"${gitCommitSha()}\"")
