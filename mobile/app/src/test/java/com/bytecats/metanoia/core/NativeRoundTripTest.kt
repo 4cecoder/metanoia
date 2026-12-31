@@ -12,6 +12,8 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 /** Opt in with a host JNI build and real release databases. See docs/DEVELOPMENT.md. */
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(sdk = [35])
 class NativeRoundTripTest {
     @get:Rule val profile = TemporaryFolder()
 

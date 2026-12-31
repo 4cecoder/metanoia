@@ -54,6 +54,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
@@ -120,6 +122,7 @@ private sealed interface Row {
 internal fun samePlace(a: Passage, b: Passage) = a.book == b.book && a.chapter == b.chapter
 
 /** Logos-style multi-session Bible reading tab strip: hop between passages and open new tabs. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ReadingSessionsBar(
     core: CoreViewModel,
@@ -131,55 +134,49 @@ private fun ReadingSessionsBar(
     val activeIdx = tabs.active
 
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp, vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        sessions.forEachIndexed { idx, p ->
-            val selected = idx == activeIdx
-            val label = ref(titles, p.book, p.chapter, p.verse) + " · " + witnessLabel(p.version)
-            FilterChip(
-                selected = selected,
-                onClick = { core.selectTab(idx) },
-                label = {
-                    Text(
-                        label,
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                trailingIcon = if (sessions.size > 1) {
-                    {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clickable {
-                                    core.closeTab(idx)
-                                },
-                        ) {
-                            Icon(
-                                Icons.Filled.Close,
-                                contentDescription = "Close $label",
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
-                } else {
-                    null
-                },
-            )
+        Row(
+            modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            sessions.forEachIndexed { idx, p ->
+                val selected = idx == activeIdx
+                val label = ref(titles, p.book, p.chapter, p.verse) + " · " + witnessLabel(p.version)
+                val requester = remember { BringIntoViewRequester() }
+                LaunchedEffect(selected, activeIdx, sessions.size) {
+                    if (selected) requester.bringIntoView()
+                }
+                FilterChip(
+                    modifier = Modifier.bringIntoViewRequester(requester),
+                    selected = selected,
+                    onClick = { core.selectTab(idx) },
+                    label = {
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                )
+            }
+        }
+        // A nested clickable close icon expands its touch target into the tab
+        // label on small screens. Keep destructive actions outside the strip.
+        if (sessions.size > 1) {
+            val current = tabs.current
+            val label = ref(titles, current.book, current.chapter, current.verse)
+            IconButton(onClick = { core.closeSelectedTab(tabs) }) {
+                Icon(Icons.Filled.Close, contentDescription = "Close $label")
+            }
         }
         Surface(
             shape = RoundedCornerShape(8.dp),
             color = MaterialTheme.colorScheme.surfaceVariant,
-            modifier = Modifier.clickable {
-                onNewSessionPick()
-            },
+            modifier = Modifier.height(48.dp).clickable(onClick = onNewSessionPick),
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
@@ -232,16 +229,17 @@ private fun rows(state: CoreState): List<Row> {
     return out
 }
 
+private enum class PickDestination { CURRENT_TAB, NEW_TAB }
+
 @Composable
 fun ReadScreen(core: CoreViewModel, state: CoreState, books: List<BookEntry>, titles: Map<String, String>) {
-    var newTab by rememberSaveable { mutableStateOf(false) }
-    var picking by rememberSaveable { mutableStateOf(false) }
+    var destination by rememberSaveable { mutableStateOf<PickDestination?>(null) }
     var sheetVerse by rememberSaveable { mutableStateOf<Int?>(null) }
     var studying by rememberSaveable { mutableStateOf(false) }
     val list = rememberLazyListState()
     val rows = remember(state.passage, state.chapter, state.parallel, state.reader) { rows(state) }
 
-    BackHandler(enabled = picking) { picking = false }
+    BackHandler(enabled = destination != null) { destination = null }
     ReadingClock(core)
     ContinuousScroll(core, state, rows, list)
     // Follow the verse being read when it scrolls out of view.
@@ -255,11 +253,11 @@ fun ReadScreen(core: CoreViewModel, state: CoreState, books: List<BookEntry>, ti
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            TopBar(core, state, titles, onPick = { newTab = false; picking = true })
+            TopBar(core, state, titles, onPick = { destination = PickDestination.CURRENT_TAB })
             ReadingSessionsBar(
                 core = core,
                 titles = titles,
-                onNewSessionPick = { newTab = false; picking = true },
+                onNewSessionPick = { destination = PickDestination.NEW_TAB },
             )
             LazyColumn(
                 state = list,
@@ -300,11 +298,15 @@ fun ReadScreen(core: CoreViewModel, state: CoreState, books: List<BookEntry>, ti
         SelectionBar(state, titles, visible = sheetVerse == null && state.selection.size > 1, onActions = {
             sheetVerse = state.selection.min()
         }, onClear = { core.dispatch(CoreAction.clearSelection()) })
-        AnimatedVisibility(picking, enter = fadeIn(), exit = fadeOut()) {
-            BookPicker(books, state.passage, onClose = { picking = false }) { book, chapter ->
+        AnimatedVisibility(destination != null, enter = fadeIn(), exit = fadeOut()) {
+            BookPicker(books, state.passage, onClose = { destination = null }) { book, chapter ->
                 val target = Passage(state.passage.version, book, chapter, null)
-                if (newTab) core.openTab(target) else core.dispatch(CoreAction.navigate(target))
-                picking = false
+                when (destination) {
+                    PickDestination.NEW_TAB -> core.openTab(target)
+                    PickDestination.CURRENT_TAB -> core.dispatch(CoreAction.navigate(target))
+                    null -> Unit // Ignore repeated taps during the exit animation.
+                }
+                destination = null
             }
         }
     }
@@ -396,13 +398,13 @@ private fun ContinuousScroll(core: CoreViewModel, state: CoreState, rows: List<R
         }
     }
 
-    LaunchedEffect(list) {
+    LaunchedEffect(list, tabs, state.reader.anchorSeq) {
         snapshotFlow { list.firstVisibleItemIndex + 1 }
             .debounce(450)
             .collect { probe ->
                 if (anchorPending) return@collect
                 val r = currentRows.getOrNull(probe.coerceAtMost(currentRows.lastIndex)) ?: return@collect
-                if (!samePlace(r.block, currentState.passage)) core.dispatch(CoreAction.focusChapter(r.block))
+                if (!samePlace(r.block, currentState.passage)) core.focusVisibleChapter(tabs, r.block)
             }
     }
 }

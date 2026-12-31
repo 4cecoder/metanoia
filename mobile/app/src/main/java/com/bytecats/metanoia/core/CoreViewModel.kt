@@ -53,7 +53,17 @@ class CoreViewModel(
 
     fun openTab(p: Passage) = post { switch(_tabs.value.open(p)) }
     fun selectTab(index: Int) = post { switch(_tabs.value.select(index)) }
-    fun closeTab(index: Int) = post { switch(_tabs.value.close(index)) }
+    fun closeSelectedTab(snapshot: ReadingTabs) = post {
+        if (snapshot === _tabs.value) switch(snapshot.close(snapshot.active))
+    }
+    // A delayed scroll from a hidden tab must not navigate the newly selected tab.
+    fun focusVisibleChapter(snapshot: ReadingTabs, p: Passage) = post {
+        if (snapshot === _tabs.value && p.version == snapshot.current.version) {
+            core.dispatch(CoreAction.focusChapter(p))
+            refresh()
+        }
+    }
+
     fun rememberScroll(snapshot: ReadingTabs, p: Passage) = post {
         if (snapshot === _tabs.value) store(snapshot.scrolled(snapshot.active, p))
     }

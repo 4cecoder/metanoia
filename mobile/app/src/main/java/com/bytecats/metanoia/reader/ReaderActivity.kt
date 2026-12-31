@@ -105,16 +105,7 @@ class ReaderActivity : ComponentActivity() {
                     )
                     h to CoreState.fromJson(h.snapshotJson())
                 }
-                val prefs = getSharedPreferences("reading_sessions", MODE_PRIVATE)
-                val tabs = com.bytecats.metanoia.core.ReadingTabs.restore(
-                    prefs.getString("tabs", null), startPassage(start, books),
-                ) { p ->
-                    p.version in setOf(Witnesses.GREEK_BIBLE, Witnesses.ENGLISH_BIBLE, start.settings.primaryWitness) &&
-                        books.any { it.id == p.book && p.chapter <= it.chapters }
-                }
-                val core = CoreViewModel(handle, tabs) { saved ->
-                    prefs.edit().putString("tabs", saved).apply()
-                }
+                val core = readingSession(applicationContext, handle, start, books)
                 speaker = PlatformSpeaker(applicationContext, { core.dispatch(it) }, { core.state.value.settings }).also { core.attachSpeaker(it) }
                 pcmPlayer = PcmAudioPlayer().also { core.attachPcmSink(it) }
                 val modelsDir = resolveModelsDir(applicationContext, start.settings.customModelDir)
@@ -334,6 +325,30 @@ private fun AppShell(
                 Page.LIBRARY -> LibraryScreen(state, titles, openInReader)
                 Page.SETTINGS -> SettingsScreen(core, state, titles, speaker)
             }
+        }
+    }
+}
+
+/** Use the same storage and validation on a fresh launch and Activity recreation. */
+internal fun readingSession(
+    context: android.content.Context,
+    handle: NativeCore.CoreHandle,
+    start: CoreState,
+    books: List<BookEntry>,
+): CoreViewModel {
+    val prefs = context.getSharedPreferences("reading_sessions", android.content.Context.MODE_PRIVATE)
+    val witnesses = setOf(
+        Witnesses.GREEK_BIBLE, Witnesses.ENGLISH_BIBLE, start.settings.primaryWitness,
+        start.settings.parallelWitness, "eng-web", "eng-lxxe", "grc-rp2018", "grc-swete",
+    )
+    val tabs = com.bytecats.metanoia.core.ReadingTabs.restore(
+        prefs.getString("tabs", null), startPassage(start, books),
+    ) { p -> p.version in witnesses && books.any { it.id == p.book && p.chapter <= it.chapters } }
+    return CoreViewModel(handle, tabs) { saved ->
+        // This runs on the serialized native worker. Finish the disk write before
+        // releasing the handle, even when Android is already closing the Activity.
+        if (!prefs.edit().putString("tabs", saved).commit()) {
+            android.util.Log.e("ReadingSession", "Unable to persist reading tabs")
         }
     }
 }

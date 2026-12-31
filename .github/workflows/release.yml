@@ -208,6 +208,15 @@ jobs:
         with:
           workspaces: rust
           key: release-android
+      - name: Restore Gradle dependencies from Kotlin CI
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('mobile/**/*.gradle*', 'mobile/**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
       - name: Stage the same offline library as desktop
         env:
           GH_TOKEN: ${{ github.token }}
