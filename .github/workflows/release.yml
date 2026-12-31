@@ -12,6 +12,10 @@ on:
       tag:
         description: "Existing release tag to build for"
         required: true
+      desktop_only:
+        description: "Build desktop packages for a release with an existing APK"
+        type: boolean
+        default: false
       android_only:
         description: "Build and attach an Android update for this release"
         type: boolean
@@ -117,7 +121,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release download "$TAG" --pattern "metanoia-content-$TAG.zip" --dir dl
-          mkdir -p content && unzip -q "dl/metanoia-content-$TAG.zip" -d content
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python -m zipfile -e "dl/metanoia-content-$TAG.zip" content
+          else
+            unzip -q "dl/metanoia-content-$TAG.zip" -d content
+          fi
           test -f content/core.db
 
       - name: Package (macOS Universal .app + .dmg + .zip)
@@ -183,6 +191,7 @@ jobs:
           compression-level: 0
 
   android:
+    if: ${{ !inputs.desktop_only }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -261,6 +270,9 @@ jobs:
 
   # Build in parallel. Attach binaries only after every gate succeeds.
   checksums:
+    if: >-
+      always() && !cancelled() && needs.gate.result == 'success' && needs.desktop.result == 'success' &&
+      (needs.android.result == 'success' || (inputs.desktop_only && needs.android.result == 'skipped'))
     needs: [gate, desktop, android]
     runs-on: ubuntu-latest
     steps:
@@ -273,7 +285,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          DESKTOP_ONLY: ${{ inputs.desktop_only }}
         run: |
           gh release download "$TAG" --pattern "metanoia-content-$TAG.zip"
-          sha256sum Metanoia-*.tar.gz Metanoia-*.zip Metanoia-*.dmg metanoia-* > SHA256SUMS
-          gh release upload "$TAG" Metanoia-*.tar.gz Metanoia-*.zip Metanoia-*.dmg metanoia-android-*.apk SHA256SUMS --clobber
+          packages=("Metanoia-$TAG-linux-x64.tar.gz" "Metanoia-$TAG-windows-x64.zip" "Metanoia-$TAG-macos-universal.dmg" "Metanoia-$TAG-macos-universal.zip" "Metanoia-$TAG-macos-arm64.zip")
+          apk="metanoia-android-$TAG.apk"
+          if [[ "$DESKTOP_ONLY" == true ]]; then
+            gh release download "$TAG" -p "$apk"
+          else
+            packages+=("$apk")
+          fi
+          sha256sum "${packages[@]}" "metanoia-content-$TAG.zip" > SHA256SUMS
+          if [[ "$DESKTOP_ONLY" == true ]]; then sha256sum "$apk" >> SHA256SUMS; fi
+          gh release upload "$TAG" "${packages[@]}" SHA256SUMS --clobber
