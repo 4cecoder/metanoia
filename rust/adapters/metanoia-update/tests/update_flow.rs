@@ -164,8 +164,16 @@ fn handle(stream: std::net::TcpStream, routes: &HashMap<String, Vec<u8>>) {
         Some(_) => ("416 Range Not Satisfiable", &body[0..0]),
         None => ("200 OK", &body[..]),
     };
+    let content_range = match range {
+        Some(n) if n < body.len() => format!(
+            "Content-Range: bytes {n}-{}/{}\r\n",
+            body.len() - 1,
+            body.len()
+        ),
+        _ => String::new(),
+    };
     let head = format!(
-        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\n{content_range}Content-Length: {}\r\nConnection: close\r\n\r\n",
         slice.len()
     );
     let _ = out.write_all(head.as_bytes());

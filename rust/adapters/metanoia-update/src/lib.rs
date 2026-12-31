@@ -4,6 +4,8 @@
 //! of any kind when nightly builds are opted in) and reports it only when it is newer than the
 //! running version. The request carries a generic User-Agent and nothing about the user.
 
+mod android;
+pub use android::download_android_apk_for_tag;
 pub mod fetch;
 pub mod plan;
 pub mod stage;
@@ -151,6 +153,7 @@ pub fn check_at(
 fn get(url: &str) -> Result<String, UpdateError> {
     let client = reqwest::blocking::Client::builder()
         .timeout(TIMEOUT)
+        .redirect(fetch::github_redirects())
         .no_proxy()
         .user_agent("metanoia-update-check")
         .build()
@@ -216,11 +219,7 @@ pub fn download_android_apk(
     dir: &std::path::Path,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<std::path::PathBuf, String> {
-    let release = latest_release()?;
-    let asset = plan::pick_asset(&release.assets, &release.tag, "android", "aarch64")
-        .ok_or_else(|| format!("release {} has no Android APK", release.tag))?
-        .clone();
-    download_verified_asset(&release, &asset, dir, progress)
+    android::apk(dir, None, progress)
 }
 
 /// Android asset packs (`main.*.obb` models, `patch.*.obb` content) of the latest release:

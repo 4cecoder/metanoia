@@ -1,5 +1,14 @@
 package com.bytecats.metanoia.core
 
+import androidx.annotation.Keep
+
+/** JNI calls this method by name on the download thread. A zero total means unknown size. */
+@Keep
+fun interface UpdateProgress {
+    @Keep
+    fun onProgress(downloaded: Long, total: Long)
+}
+
 /**
  * Receives the wake signal from the Rust core. It runs on a native worker thread,
  * so do no UI work here. Move to a dispatcher and call [CoreHandle.poll].
@@ -92,6 +101,12 @@ object NativeCore {
     fun downloadUpdate(dir: String): String {
         check(loaded)
         return nativeDownloadUpdate(dir)
+    }
+
+    /** Returns a verified APK for [expectedTag]. Blocks the caller while native code resumes the download. */
+    fun downloadUpdate(dir: String, expectedTag: String, listener: UpdateProgress): String {
+        check(loaded)
+        return nativeDownloadUpdateWithProgress(dir, expectedTag, listener)
     }
 
     /** Hardware / Tensor G4 profile (SoC, P-core mask, NEON dotprod/i8mm, TPU note) as JSON. */
@@ -341,6 +356,13 @@ object NativeCore {
 
     @JvmStatic
     private external fun nativeDownloadUpdate(dir: String): String
+
+    @JvmStatic
+    private external fun nativeDownloadUpdateWithProgress(
+        dir: String,
+        expectedTag: String,
+        listener: UpdateProgress,
+    ): String
 
     @JvmStatic
     private external fun nativeBooks(contentDir: String, canon: String): String

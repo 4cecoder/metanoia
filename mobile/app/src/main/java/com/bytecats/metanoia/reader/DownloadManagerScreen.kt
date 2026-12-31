@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.FileOpen
@@ -33,7 +32,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -55,6 +53,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -122,7 +122,7 @@ fun DownloadManagerPage(
             val snap = runCatching {
                 withContext(Dispatchers.IO) { DownloadJob.listFromJson(NativeCore.downloadsSnapshotJson()) }
             }.getOrDefault(emptyList())
-            jobs = snap
+            jobs = snap.sortedByDescending { it.id.removePrefix("dl-").toLongOrNull() ?: 0L }
             presets = runCatching {
                 withContext(Dispatchers.IO) { ModelPreset.listFromJson(NativeCore.downloadCatalogJson(modelsDir.absolutePath)) }
             }.getOrDefault(emptyList())
@@ -194,6 +194,8 @@ fun DownloadManagerPage(
             onJumpToQueue = { page = 3 },
         )
         else -> DownloadQueuePage(
+            presets = presets,
+            modelsDir = modelsDir,
             jobs = jobs,
             onOpenInStudio = { analysis ->
                 studioAnalysis = analysis
@@ -1105,6 +1107,89 @@ private fun ProAudioTrimmer(
     }
 }
 
+internal fun packBytes(bytes: Long): String {
+    val count = bytes.coerceAtLeast(0)
+    if (count < 1024) return "$count B"
+    val (scale, unit) = when {
+        count >= (1L shl 30) -> (1L shl 30) to "GiB"
+        count >= (1L shl 20) -> (1L shl 20) to "MiB"
+        else -> 1024L to "KiB"
+    }
+    return "%.2f %s".format(count.toDouble() / scale, unit)
+}
+
+// The native range downloader reports total = done when no length was supplied.
+// Wait for verification or completion instead of showing a premature 100%.
+internal fun DownloadJob.transferFraction(): Float? = when {
+    bytesTotal <= 0 -> null
+    bytesDone >= bytesTotal && isActive && !stage.contains("Verifying") -> null
+    else -> (bytesDone.toDouble() / bytesTotal).coerceIn(0.0, 1.0).toFloat()
+}
+
+internal fun DownloadJob.retryPreset(presets: List<ModelPreset>, jobs: List<DownloadJob>): ModelPreset? {
+    if (kind != "gguf" || (status != "failed" && status != "cancelled")) return null
+    if (jobs.firstOrNull { it.kind == kind && it.title == title }?.id != id) return null
+    if (jobs.any { it.kind == kind && it.title == title && it.isActive }) return null
+    return presets.firstOrNull {
+        !it.installed && it.fileName == title && it.url.isNotBlank() && it.url == url
+    }
+}
+
+@Composable
+private fun TransferProgress(job: DownloadJob) {
+    val fraction = job.transferFraction()
+    val received = packBytes(job.bytesDone)
+    val label = when {
+        fraction != null -> "${(fraction * 100).toInt()}% · $received of ${packBytes(job.bytesTotal)}"
+        job.bytesDone > 0 -> "$received transferred"
+        else -> null
+    }
+    val colors = MaterialTheme.colorScheme
+    val bar = Modifier.fillMaxWidth().height(8.dp).semantics {
+        contentDescription = "${job.title} · ${job.stage}"
+    }
+    if (fraction == null) {
+        LinearProgressIndicator(modifier = bar, color = colors.onSurface, trackColor = colors.surfaceVariant)
+    } else {
+        LinearProgressIndicator(progress = { fraction }, modifier = bar, color = colors.onSurface, trackColor = colors.surfaceVariant)
+    }
+    if (label != null) Text(label, color = colors.onSurface, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+}
+
+@Composable
+private fun StartPack(preset: ModelPreset, modelsDir: File, retry: Boolean, onStarted: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var pending by remember(preset.fileName) { mutableStateOf(false) }
+    var failure by remember(preset.fileName) { mutableStateOf<String?>(null) }
+    val action = when {
+        pending -> "Starting…"
+        preset.partialBytes > 0 -> "Resume"
+        retry || failure != null -> "Retry"
+        else -> "Download"
+    }
+    Button(
+        enabled = !pending,
+        modifier = Modifier.semantics { contentDescription = "$action ${preset.label}" },
+        onClick = {
+            pending = true
+            failure = null
+            scope.launch {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        NativeCore.startGgufDownload(preset.url, modelsDir.absolutePath, preset.fileName, preset.sha256)
+                    }
+                }.onSuccess {
+                    onStarted()
+                    // Allow the next snapshot to replace this control.
+                    delay(750)
+                }.onFailure { failure = it.message ?: "Download failed to start" }
+                pending = false
+            }
+        },
+    ) { Text(action) }
+    failure?.let { Text(it, color = MaterialTheme.colorScheme.onSurface) }
+}
+
 @Composable
 private fun GgufModelsPage(
     modelsDir: File,
@@ -1122,52 +1207,42 @@ private fun GgufModelsPage(
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         presets.forEach { p ->
-            val running = jobs.firstOrNull { it.kind == "gguf" && it.title == p.fileName && it.isActive }
+            val latest = jobs.firstOrNull { it.kind == "gguf" && it.title == p.fileName }
+            val running = latest?.takeIf { it.isActive }
+            val failed = latest?.takeIf { it.status == "failed" && it.url == p.url }
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column(Modifier.weight(1f)) {
-                            Text(p.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            val sizeMb = (if (p.installed) p.installedBytes else p.sizeBytes) / (1024 * 1024)
-                            val stateText = when {
-                                p.installed -> "Installed (${sizeMb} MB)"
-                                running != null -> "${running.stage} (${running.bytesDone / (1024 * 1024)} MB)"
-                                p.partialBytes > 0 -> "Paused at ${p.partialBytes / (1024 * 1024)} MB (resumable)"
-                                else -> "Not installed (${sizeMb} MB)"
-                            }
-                            Text(stateText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(p.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    val stateText = when {
+                        running != null -> running.stage
+                        p.installed -> "Installed · ${packBytes(p.installedBytes)}"
+                        p.partialBytes > 0 -> "Paused · ${packBytes(p.partialBytes)} saved"
+                        failed != null -> "Download failed"
+                        p.sizeBytes > 0 -> "Download size · about ${packBytes(p.sizeBytes)}"
+                        else -> "Not installed"
+                    }
+                    Text(stateText, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                    when {
+                        running != null -> {
+                            TransferProgress(running)
+                            TextButton(onClick = onJumpToQueue) { Text("View queue") }
                         }
-                        if (p.installed) {
+                        p.installed -> {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Icon(Icons.Outlined.CheckCircle, contentDescription = "Installed", tint = MaterialTheme.colorScheme.primary)
+                                Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                 TextButton(onClick = { pendingDeleteModel = p.fileName }) {
                                     Text("Delete", color = MaterialTheme.colorScheme.error)
                                 }
                             }
-                        } else if (running != null) {
-                            TextButton(onClick = onJumpToQueue) { Text("Queue") }
-                        } else if (p.url.isNotBlank()) {
-                            Button(onClick = {
-                                scope.launch {
-                                    runCatching {
-                                        withContext(Dispatchers.IO) {
-                                            NativeCore.startGgufDownload(p.url, modelsDir.absolutePath, p.fileName, p.sha256)
-                                        }
-                                    }.onSuccess { onJumpToQueue() }
-                                        .onFailure { error = it.message }
-                                }
-                            }) { Text(if (p.partialBytes > 0) "Resume" else "Download") }
                         }
-                    }
-                    if (running != null && running.bytesTotal > 0) {
-                        LinearProgressIndicator(
-                            progress = { (running.bytesDone.toFloat() / running.bytesTotal.toFloat()).coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                        p.url.isNotBlank() -> {
+                            failed?.error?.let { Text(it, color = MaterialTheme.colorScheme.onSurface) }
+                            StartPack(p, modelsDir, failed != null, onJumpToQueue)
+                        }
                     }
                 }
             }
@@ -1216,7 +1291,7 @@ private fun GgufModelsPage(
                 }
                 if (showCustomUrl) {
                     Text(
-                        "Paste any HuggingFace resolve URL or direct .gguf link. Interrupted downloads resume automatically.",
+                        "To resume a custom download, use the same URL, filename and expected SHA-256.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1274,13 +1349,15 @@ private fun GgufModelsPage(
 
 @Composable
 private fun DownloadQueuePage(
+    presets: List<ModelPreset>,
+    modelsDir: File,
     jobs: List<DownloadJob>,
     onOpenInStudio: (WavAnalysis) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     if (jobs.isEmpty()) {
         Text(
-            "No downloads yet. Fetch audio in Voice Studio or download a GGUF model to see live progress here.",
+            "No downloads yet. Choose a voice pack or model in Models, or fetch audio in Studio.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -1297,34 +1374,36 @@ private fun DownloadQueuePage(
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(job.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            val kindTag = if (job.kind == "gguf") "GGUF" else "yt-dlp / mediagrab"
-                            Text("$kindTag · ${job.stage}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            val kindTag = when {
+                                job.kind != "gguf" -> "Audio"
+                                job.title.endsWith(".obb") -> "Pack"
+                                else -> "Model"
+                            }
+                            Text("$kindTag · ${job.stage}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
                         }
                         if (job.isActive) {
-                            IconButton(onClick = {
-                                scope.launch(Dispatchers.IO) { NativeCore.cancelDownload(job.id) }
-                            }) {
-                                Icon(Icons.Outlined.Close, contentDescription = "Cancel")
-                            }
+                            TextButton(
+                                modifier = Modifier.semantics { contentDescription = "Cancel ${job.title}" },
+                                onClick = { scope.launch(Dispatchers.IO) { NativeCore.cancelDownload(job.id) } },
+                            ) { Text("Cancel") }
                         }
                     }
                     if (job.isActive) {
-                        if (job.bytesTotal > 0) {
-                            LinearProgressIndicator(
-                                progress = { (job.bytesDone.toFloat() / job.bytesTotal.toFloat()).coerceIn(0f, 1f) },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Text(
-                                "${job.bytesDone / (1024 * 1024)} / ${job.bytesTotal / (1024 * 1024)} MB",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        } else {
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        }
+                        TransferProgress(job)
+                    } else if (job.status == "completed" && job.bytesDone > 0) {
+                        Text(packBytes(job.bytesDone), color = MaterialTheme.colorScheme.onSurface)
                     }
-                    job.error?.let {
-                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    if (job.status == "failed") {
+                        job.error?.let { Text(it, color = MaterialTheme.colorScheme.onSurface) }
+                    }
+                    if (job.kind == "gguf" && job.status == "failed" && presets.none { it.url == job.url }) {
+                        Text("Retry in Models → Custom GGUF URL with the original filename and checksum.", color = MaterialTheme.colorScheme.onSurface)
+                    }
+                    job.retryPreset(presets, jobs)?.let { preset ->
+                        if (preset.partialBytes > 0) {
+                            Text("${packBytes(preset.partialBytes)} saved", color = MaterialTheme.colorScheme.onSurface)
+                        }
+                        StartPack(preset, modelsDir, retry = true, onStarted = {})
                     }
                     if (job.status == "completed" && job.analysis != null) {
                         OutlinedButton(onClick = { onOpenInStudio(job.analysis) }) {

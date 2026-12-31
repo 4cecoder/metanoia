@@ -58,7 +58,7 @@ android {
         // Reset the sequence on each new desktop release date.
         // Numeric revisions are visible to installed clients. A filename suffix alone
         // cannot trigger an update because clients compare the GitHub release tag.
-        val androidRevision = if (releaseVersion == "2026.12.31") 5 else 1
+        val androidRevision = if (releaseVersion == "2026.12.31") 6 else 1
         val updateTag = if (androidRevision == 1) releaseVersion else "$releaseVersion.$androidRevision"
         versionCode = (y * 10000 + m * 100 + d) * 100 + androidRevision
         versionName = "$updateTag-g${gitCommitSha().take(7)}"

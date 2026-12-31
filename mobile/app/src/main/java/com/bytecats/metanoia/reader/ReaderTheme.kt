@@ -1,6 +1,9 @@
 package com.bytecats.metanoia.reader
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.SideEffect
+import androidx.core.view.WindowCompat
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -55,7 +58,8 @@ private val Night = darkColorScheme(
 )
 
 private val Day = lightColorScheme(
-    primary = Color(0xFF1D7FBF),
+    primary = Color(0xFF155E91),
+    onPrimary = Color.White,
     secondary = Color(0xFF118C7E),
     tertiary = Color(0xFFA8741A),
     background = Color(0xFFF4F6FB),
@@ -68,6 +72,7 @@ private val Day = lightColorScheme(
     onBackground = Color(0xFF14182A),
     onSurfaceVariant = Color(0xFF5A6283),
     secondaryContainer = Color(0xFFD6E4F7),
+    onSecondaryContainer = Color(0xFF142B48),
     outline = Color(0xFFB4BCD6),
     outlineVariant = Color(0xFFD8DDEB),
     error = Color(0xFFC53B49),
@@ -80,6 +85,16 @@ fun ReaderTheme(themeMode: String, content: @Composable () -> Unit) {
         "dark", "night" -> true
         "light", "day" -> false
         else -> isSystemInDarkTheme()
+    }
+    // Edge-to-edge normally picks icons from Android's night mode. The reader
+    // can override that setting, including after its saved preferences load.
+    val window = LocalActivity.current?.window
+    if (window != null) {
+        SideEffect {
+            val bars = WindowCompat.getInsetsController(window, window.decorView)
+            bars.isAppearanceLightStatusBars = !dark
+            bars.isAppearanceLightNavigationBars = !dark
+        }
     }
     MaterialTheme(colorScheme = if (dark) Night else Day, content = content)
 }

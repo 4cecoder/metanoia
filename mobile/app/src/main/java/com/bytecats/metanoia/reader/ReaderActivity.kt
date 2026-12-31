@@ -286,7 +286,7 @@ private fun AppShell(
     }
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
-        topBar = { AutoUpdateBanner(core, state) },
+        topBar = { AutoUpdateBanner(core, state, visible = page != Page.SETTINGS) },
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 0.dp) {
                 Page.entries.forEach { p ->

@@ -12,7 +12,9 @@ If you remember just a few words, choose **Search**. On desktop, type in the top
 
 Open Metanoia while online. The reader checks for updates when it opens or returns to the foreground, at most once every five minutes. When an update is available, the app downloads and checks the full APK. Tap **Install** and confirm in Android. If the system asks you to allow installs from this source, return to the reader after choosing whether to allow it.
 
-If you dismissed the prompt, use the [Android download](../README.md#download-metanoia). Back up your profile first. Install over the existing app to retain its private storage. If Android reports a signing conflict, keep the installed copy and check which build you have before proceeding.
+From build 06 onward, the banner and **Settings** show the same download. Tap **Later** to hide the banner while you read. Open **Settings** to see progress or install when ready. If your connection drops, the downloader retries automatically. Tap **Retry** if it stops. The app uses any valid partial download still in its cache and checks the full file before enabling **Install**.
+
+If you dismissed the prompt on an older version, use the [Android download](../README.md#download-metanoia). Back up your profile first. Install over the existing app to retain its private storage. If Android reports a signing conflict, keep the installed copy and check which build you have before proceeding.
 
 ## Keep multiple passages open on Android
 

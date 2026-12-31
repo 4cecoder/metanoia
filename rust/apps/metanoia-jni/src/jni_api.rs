@@ -194,6 +194,51 @@ pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeDownload
     })
 }
 
+/// As above, pinned to the notice's release tag. Progress is delivered on this
+/// blocking call's thread. Limit bridge traffic while preserving start and end.
+#[no_mangle]
+pub extern "system" fn Java_com_bytecats_metanoia_core_NativeCore_nativeDownloadUpdateWithProgress(
+    mut env: JNIEnv,
+    _class: JClass,
+    dir: JString,
+    tag: JString,
+    listener: JObject,
+) -> jstring {
+    guarded(&mut env, std::ptr::null_mut(), |env| {
+        let dir = PathBuf::from(read_string(env, &dir)?);
+        let tag = read_string(env, &tag)?;
+        let mut last: Option<std::time::Instant> = None;
+        let mut previous = 0;
+        let path = metanoia_update::download_android_apk_for_tag(&dir, &tag, &mut |done, total| {
+            if done > previous
+                && done < total
+                && last.is_some_and(|t| t.elapsed().as_millis() < 120)
+            {
+                return;
+            }
+            previous = done;
+            last = Some(std::time::Instant::now());
+            if env
+                .call_method(
+                    &listener,
+                    "onProgress",
+                    "(JJ)V",
+                    &[
+                        jni::objects::JValue::Long(done as jlong),
+                        jni::objects::JValue::Long(total as jlong),
+                    ],
+                )
+                .is_err()
+            {
+                // A detached UI must not invalidate an otherwise verified transfer.
+                let _ = env.exception_clear();
+            }
+        })
+        .map_err(JniError::Runtime)?;
+        new_jstring(env, &path.to_string_lossy())
+    })
+}
+
 /// Java `Speaker` object behind the [`crate::speech::Speaker`] trait. Calls attach the
 /// current thread to the JVM; exceptions are cleared so they never unwind into Rust.
 struct JavaSpeaker {

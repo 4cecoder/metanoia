@@ -13,6 +13,8 @@ pub enum FetchError {
     Net(String),
     #[error("HTTP {0}")]
     Status(u16),
+    #[error("invalid download range or size")]
+    InvalidRange,
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
     #[error("checksum mismatch (expected {expected}, got {actual})")]
@@ -25,11 +27,24 @@ pub struct Limits {
     pub bytes_per_sec: Option<u64>,
 }
 
+pub(crate) fn github_redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() < 8
+            && crate::plan::is_trusted_url(attempt.url().as_str(), false)
+        {
+            attempt.follow()
+        } else {
+            attempt.stop()
+        }
+    })
+}
+
 fn client() -> Result<reqwest::blocking::Client, FetchError> {
     reqwest::blocking::Client::builder()
         .connect_timeout(Duration::from_secs(20))
         // Idle timeout per read; no overall cap so big files finish.
-        .timeout(None)
+        .timeout(Duration::from_secs(60))
+        .redirect(github_redirects())
         .no_proxy()
         .user_agent("metanoia-update")
         .build()
@@ -57,24 +72,72 @@ pub fn download(
     limits: Limits,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<(), FetchError> {
-    let existing = std::fs::metadata(part).map(|m| m.len()).unwrap_or(0);
-    let mut req = client()?.get(url);
+    download_sized(url, part, limits, 0, progress)
+}
+
+fn range_total(header: &str, existing: u64, length: Option<u64>) -> Option<u64> {
+    let (range, total) = header.strip_prefix("bytes ")?.split_once('/')?;
+    let (start, end) = range.split_once('-')?;
+    let total = total.parse::<u64>().ok()?;
+    (existing > 0
+        && start.parse::<u64>().ok()? == existing
+        && existing < total
+        && end.parse::<u64>().ok()? == total - 1
+        && length.is_none_or(|n| n == total - existing))
+    .then_some(total)
+}
+
+pub(crate) fn download_sized(
+    url: &str,
+    part: &Path,
+    limits: Limits,
+    size: u64,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<(), FetchError> {
+    let existing = match std::fs::metadata(part) {
+        Ok(meta) => meta.len(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
+        Err(e) => return Err(e.into()),
+    };
+    let mut req = client()?
+        .get(url)
+        .header("Accept", "application/octet-stream")
+        .header("Accept-Encoding", "identity");
     if existing > 0 {
         req = req.header("Range", format!("bytes={existing}-"));
     }
     let mut resp = req.send().map_err(|e| FetchError::Net(e.to_string()))?;
     let status = resp.status().as_u16();
-    let (mut file, mut done) = match status {
-        206 => (OpenOptions::new().append(true).open(part)?, existing),
-        200 => (File::create(part)?, 0), // server ignored Range: start over
-        // Range not satisfiable: the part is already complete (or junk; the checksum decides).
-        416 => {
+    let (mut done, total) = match status {
+        206 => {
+            let total = resp
+                .headers()
+                .get("Content-Range")
+                .and_then(|h| h.to_str().ok())
+                .and_then(|h| range_total(h, existing, resp.content_length()))
+                .ok_or(FetchError::InvalidRange)?;
+            (existing, total)
+        }
+        200 => (0, resp.content_length().unwrap_or(size)),
+        416 if existing > 0 && (size == 0 || existing == size) => {
+            // Caller must still verify the local file.
             progress(existing, existing);
             return Ok(());
         }
+        416 => return Err(FetchError::InvalidRange),
         other => return Err(FetchError::Status(other)),
     };
-    let total = resp.content_length().map_or(0, |n| n + done);
+    if size != 0 && total != size {
+        return Err(FetchError::InvalidRange);
+    }
+    let mut file = if done == 0 {
+        File::create(part)?
+    } else {
+        OpenOptions::new().append(true).open(part)?
+    };
+    if size > 0 {
+        progress(done, total);
+    }
     let started = Instant::now();
     let session_start = done;
     let mut buf = vec![0u8; 256 * 1024];
@@ -84,6 +147,9 @@ pub fn download(
             .map_err(|e| FetchError::Net(e.to_string()))?;
         if n == 0 {
             break;
+        }
+        if total > 0 && n as u64 > total - done {
+            return Err(FetchError::InvalidRange);
         }
         file.write_all(&buf[..n])?;
         done += n as u64;
@@ -96,6 +162,9 @@ pub fn download(
         }
     }
     file.flush()?;
+    if total != 0 && done != total {
+        return Err(FetchError::Net("incomplete response".into()));
+    }
     Ok(())
 }
 
@@ -134,10 +203,9 @@ pub fn download_verified(
     limits: Limits,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<(), FetchError> {
-    download(url, part, limits, progress)?;
-    match verify(part, expected) {
+    match download(url, part, limits, progress).and_then(|()| verify(part, expected)) {
         Ok(()) => Ok(()),
-        Err(FetchError::Checksum { .. }) => {
+        Err(FetchError::Checksum { .. } | FetchError::InvalidRange) => {
             let _ = std::fs::remove_file(part);
             download(url, part, limits, progress)?;
             let r = verify(part, expected);

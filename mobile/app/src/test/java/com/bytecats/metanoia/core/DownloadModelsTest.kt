@@ -1,5 +1,8 @@
 package com.bytecats.metanoia.core
 
+import com.bytecats.metanoia.reader.packBytes
+import com.bytecats.metanoia.reader.retryPreset
+import com.bytecats.metanoia.reader.transferFraction
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,6 +11,31 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DownloadModelsTest {
+    @Test
+    fun progressHandlesShortTransfersAndUnknownRangeLengths() {
+        val job = DownloadJob("dl-1", "gguf", "pack.obb", "url", "Downloading", "running", 512, 2048, null, null, null)
+        assertEquals("512 B", packBytes(512))
+        assertTrue(packBytes(2048).endsWith(" KiB"))
+        assertTrue(packBytes(3L shl 30).endsWith(" GiB"))
+        assertEquals(0.25f, job.transferFraction())
+        assertEquals(null, job.copy(bytesTotal = 0).transferFraction())
+        assertEquals(null, job.copy(bytesTotal = 512).transferFraction())
+        assertEquals(1f, job.copy(bytesTotal = 512, stage = "Verifying SHA-256").transferFraction())
+    }
+
+    @Test
+    fun retryUsesOnlyLatestMatchingPresetWithOriginalDigest() {
+        val preset = ModelPreset("pack", "Voice", "pack.obb", "url", "sha", 2048, false, 0, 512)
+        val job = DownloadJob("dl-1", "gguf", "pack.obb", "url", "Failed", "failed", 512, 2048, null, null, null)
+        val retry = job.copy(id = "dl-10", status = "cancelled")
+        val jobs = listOf(retry, job)
+        assertEquals(preset, retry.retryPreset(listOf(preset), jobs))
+        assertEquals(null, job.retryPreset(listOf(preset), jobs))
+        assertEquals(null, retry.retryPreset(listOf(preset.copy(installed = true)), jobs))
+        assertEquals(null, retry.retryPreset(listOf(preset.copy(url = "other")), jobs))
+        assertEquals(null, retry.retryPreset(listOf(preset), listOf(retry, job.copy(status = "running"))))
+    }
+
 
     @Test
     fun parsesModelPresetsAndResumablePartials() {
