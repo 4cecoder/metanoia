@@ -58,6 +58,15 @@ Use JDK 21 and the Android SDK. From the repository root, run `cd mobile` and `.
 - [Native bridge](../rust/apps/metanoia-jni/) provides the Rust side of the Android reader. Run `cargo test -p metanoia-jni` from `rust/` for host checks.
 - For a reading tab regression check, open two passages, switch to Library, return to the reader, then restart the app. Verify that both passages are still available.
 
+The [release workflow](../.github/workflows/release.yml) stages the content ZIP, builds the ARM64 bridge and runs Kotlin tests before checking the APK certificate and embedded files. For an additional host test of tab navigation with the real Rust engine, extract the databases into `rust/target/content` and run from the repository root on Linux.
+
+```bash
+(cd rust && cargo build --locked -p metanoia-jni)
+(cd mobile && METANOIA_TEST_CONTENT="$PWD/../rust/target/content" ./gradlew :app:testDebugUnitTest)
+```
+
+The host test creates a temporary profile. Without the environment variable it is skipped. Robolectric runs the session tests on API 28, 31 and 35. Also check process death, audio playback and in-place upgrades on a physical phone before relying on device-specific behavior.
+
 ## iOS
 
 The [iOS workflow](../.github/workflows/release-ios.yml) runs manually. From GitHub Actions, choose **release-ios → Run workflow**. It generates the Xcode project from [project.yml](../ios/Metanoia/project.yml), archives the app and uploads an unsigned IPA as `metanoia-ios-unsigned`. Only a manual run on a tag attaches the IPA to a release. Device installation requires signing.

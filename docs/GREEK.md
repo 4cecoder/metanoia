@@ -8,7 +8,7 @@ The web course works in a browser. In a current source build, choose **Library �
 
 Read **ἐν ἀρχῇ ἦν ὁ λόγος** in John 1:1. Find the last word, **λόγος** (*word*). Its first letter is lowercase lambda, **λ**. Look for it again in the [parallel reading exercise](../README.md#spend-five-minutes-in-john-1).
 
-The 28 lessons pair a short passage with a word, a grammar question and spelling practice. On the web you can leave out accents and breathings in the spelling exercise. If your device offers Greek speech, **Listen** uses modern Greek pronunciation. The alphabet cards give approximate classroom sounds.
+The 44 lessons in 11 modules pair a short passage with a word, a grammar question and spelling practice. On the web you can leave out accents and breathings in the spelling exercise. If your device offers Greek speech, **Listen** uses modern Greek pronunciation. The alphabet cards give approximate classroom sounds.
 
 ## Make a daily habit
 
@@ -16,6 +16,21 @@ The 28 lessons pair a short passage with a word, a grammar question and spelling
 2. Say the answer before revealing it. On the web, your first rating sets the next review for **10 minutes** (Again), **1 day** (Hard), **2 days** (Good) or **4 days** (Easy). Later reviews can extend the interval.
 3. Open **Review** to practice cards that are due. Browser progress stays in that browser profile. Clearing site data removes it.
 4. Open **Today’s Greek** for a word and a Scripture reading. They rotate independently each day. Android also offers an optional reminder around 9 AM local time.
+
+## Read a whole thought
+
+Open **Passage study → From witnesses to runners**. Read Hebrews 11:39–12:3 before revealing the suggested breaks. Who is “all these”? What changes when the writer says “we too”? The word **τοιγαροῦν** (“therefore”) links the new instruction to the people in the previous chapter. Try translating the connection aloud before revealing the English.
+
+Try the same exercise across Genesis 1 and 2. Mark a change of subject, a repeated phrase or a conclusion. The five guided passages offer one reading of the structure. You may find another reasonable break. [Early manuscripts](https://new.csntm.org/why-manuscripts/) vary in their spacing and reading aids. [Particles](https://pressbooks.pub/ancientgreek/chapter/45/) help you follow the argument, while verb endings tell you more about the action.
+
+## Take your progress to another device
+
+**Daily report** shows recent practice. Each lesson, card or passage unit counts once per day. To combine study across devices, keep their clocks accurate.
+
+1. Export a backup from each device. Use the same learner code for yourself and a different device name on each client. Give each learner a separate profile.
+2. Move the exported JSON using a private LAN folder or USB. Anyone with the file can read it. Labels help avoid mix-ups but cannot authenticate a sender.
+3. Import on the other device. Check the learner and source in the preview, then confirm the merge. Completed items and study days are combined. The most recent review determines when a card is due.
+4. Export the combined result back to the first device. Transfers are manual. Reader notes, tabs and notification preferences stay local.
 
 ## Texts and credits
 

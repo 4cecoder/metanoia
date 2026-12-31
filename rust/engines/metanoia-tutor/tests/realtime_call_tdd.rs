@@ -11,7 +11,7 @@
 //!    within strict real-time latency budgets.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -98,8 +98,14 @@ fn barge_in_cancels_inflight_generation_within_20ms() {
     let done_at: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
     let done_at_bg = Arc::clone(&done_at);
 
+    // Synchronize at a real token boundary. A fixed startup sleep can expire
+    // before the worker even starts on a busy runner.
+    let (worker_ready, ready) = mpsc::sync_channel(0);
     let worker = thread::spawn(move || {
-        for _ in 0..40 {
+        for i in 0..40 {
+            if i == 2 {
+                worker_ready.send(()).unwrap();
+            }
             if cancel.is_cancelled() {
                 break;
             }
@@ -110,10 +116,11 @@ fn barge_in_cancels_inflight_generation_within_20ms() {
     });
 
     // Let a couple tokens stream, then trigger instant barge-in.
-    thread::sleep(Duration::from_millis(12));
+    ready.recv_timeout(Duration::from_secs(5)).unwrap();
     let barge_started = Instant::now();
     session.barge_in();
 
+    assert!(!session.is_turn_active(turn_id));
     worker.join().unwrap();
     let worker_done = done_at.lock().unwrap().expect("worker should record stop");
     let cancel_latency = worker_done.saturating_duration_since(barge_started);
@@ -132,7 +139,7 @@ fn barge_in_cancels_inflight_generation_within_20ms() {
         "barge-in cancellation exceeded 20 ms budget: {cancel_latency:?}"
     );
     assert!(
-        produced.load(Ordering::SeqCst) < 10,
+        (2..10).contains(&produced.load(Ordering::SeqCst)),
         "generation should halt early on barge-in, produced {}",
         produced.load(Ordering::SeqCst)
     );

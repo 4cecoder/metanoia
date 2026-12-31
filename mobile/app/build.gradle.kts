@@ -164,3 +164,12 @@ dependencies {
 tasks.withType<Test>().configureEach {
     systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
 }
+
+// Opt-in host integration test. Always reopen the actual databases when requested.
+tasks.withType<Test>().configureEach {
+    providers.environmentVariable("METANOIA_TEST_CONTENT").orNull?.let {
+        systemProperty("metanoia.fixture", it)
+        systemProperty("java.library.path", rootProject.file("../rust/target/debug").absolutePath)
+        outputs.upToDateWhen { false }
+    }
+}
