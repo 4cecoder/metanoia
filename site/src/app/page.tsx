@@ -84,7 +84,7 @@ export default function Home() {
         <h2 className="my-5 text-4xl">Choose your device</h2>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {[
-            ["Android", "2026.12.13/metanoia-android-2026.12.13.apk"],
+            ["Android", "2026.12.31/metanoia-android-2026.12.31.apk"],
             ["Windows · x64", "2026.12.01/Metanoia-2026.12.01-windows-x64.zip"],
             [
               "Mac · Apple silicon",

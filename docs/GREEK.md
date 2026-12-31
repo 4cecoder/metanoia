@@ -2,13 +2,21 @@
 
 [Open the course](https://4cecoder.github.io/metanoia/learn/grammar/) · [Reader guide](READING.md) · [Documentation index](index.md)
 
-The web course works in a browser. In a current source build, choose **Library → Greek Grammar** on Android or **Study → Greek Grammar School** on desktop. The [older downloads](../README.md#download-metanoia) predate these native lessons.
+The web course works in a browser. Choose **Library → Greek Grammar** on Android or **Study → Greek Grammar School** on desktop.
 
 ## Start with one word
 
 Read **ἐν ἀρχῇ ἦν ὁ λόγος** in John 1:1. Find the last word, **λόγος** (*word*). Its first letter is lowercase lambda, **λ**. Look for it again in the [parallel reading exercise](../README.md#spend-five-minutes-in-john-1).
 
 The 44 lessons in 11 modules pair a short passage with a word, a grammar question and spelling practice. On the web you can leave out accents and breathings in the spelling exercise. If your device offers Greek speech, **Listen** uses modern Greek pronunciation. The alphabet cards give approximate classroom sounds.
+
+## Play a short round
+
+Open **Vocabulary → Animals** on the web and start a round. Look at the Greek first. Which animal is **λέων**? Pick a meaning to reveal the picture and pronunciation guide. Try saying the word from memory before moving on.
+
+<img src="images/greek-animals.png" alt="Illustration of a lion for λέων" width="320">
+
+Choose **All words** to play from 5,523 entries. The game starts with due words, then introduces new ones. A correct answer counts as **Good**. A miss counts as **Again** and schedules a review in ten minutes. A short themed deck can repeat earlier if you choose to play again.
 
 ## Make a daily habit
 

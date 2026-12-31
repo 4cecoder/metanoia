@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 
 export const repository = "https://github.com/4cecoder/metanoia";
 export const contentArchive =
-  repository + "/releases/download/2026.12.01/metanoia-content-2026.12.01.zip";
+  repository + "/releases/download/2026.12.31/metanoia-content-2026.12.31.zip";
 
 export function Guide({
   title,

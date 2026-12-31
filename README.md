@@ -16,15 +16,19 @@ Read the **Greek New Testament** beside the World English Bible, search Brenton�
 | Mac with Apple silicon | [Mac ZIP](https://github.com/4cecoder/metanoia/releases/download/2026.12.01/Metanoia-2026.12.01-macos-arm64.zip) | Unzip, move **Metanoia** to Applications, then open it. |
 | Gentoo Linux, 64-bit Intel or AMD (glibc 2.44+) | [Gentoo archive](https://github.com/4cecoder/metanoia/releases/download/gentoo-2026.12.25/Metanoia-2026.12.25-linux-x64.tar.gz) · [SHA256SUMS](https://github.com/4cecoder/metanoia/releases/download/gentoo-2026.12.25/SHA256SUMS) | [Verify and install](docs/LINUX.md#install-on-gentoo) with the included installer. |
 | Other Linux, 64-bit Intel or AMD | [Linux archive](https://github.com/4cecoder/metanoia/releases/download/2026.12.01/Metanoia-2026.12.01-linux-x64.tar.gz) | Extract the folder and follow the [first launch instructions](docs/LINUX.md#older-linux-archive). |
-| Android | [Android APK](https://github.com/4cecoder/metanoia/releases/download/2026.12.13/metanoia-android-2026.12.13.apk) | Open the downloaded APK on your phone and choose **Install**. |
+| Android 9+, ARM64 | [Android APK](https://github.com/4cecoder/metanoia/releases/download/2026.12.31/metanoia-android-2026.12.31.apk) | Open the downloaded APK on your phone and choose **Install**. |
 
-These downloads come from separate releases for [Android](https://github.com/4cecoder/metanoia/releases/tag/2026.12.13), [Gentoo](https://github.com/4cecoder/metanoia/releases/tag/gentoo-2026.12.25) and [other desktops](https://github.com/4cecoder/metanoia/releases/tag/2026.12.01). On iPhone or iPad, open the [web course](https://4cecoder.github.io/metanoia/learn/grammar/). The [manual iOS build](docs/DEVELOPMENT.md#ios) produces an unsigned developer package.
+These downloads come from separate releases for [Android](https://github.com/4cecoder/metanoia/releases/tag/2026.12.31), [Gentoo](https://github.com/4cecoder/metanoia/releases/tag/gentoo-2026.12.25) and [other desktops](https://github.com/4cecoder/metanoia/releases/tag/2026.12.01). On iPhone or iPad, open the [web course](https://4cecoder.github.io/metanoia/learn/grammar/). The [manual iOS build](docs/DEVELOPMENT.md#ios) produces an unsigned developer package.
 
 ## Learn Biblical Greek
 
-Start with **λόγος** in John 1:1. Can you find the letter **λ**? The [Greek course](https://4cecoder.github.io/metanoia/learn/grammar/) introduces one idea at a time through 28 short lessons. Practice the alphabet, search 5,523 Strong’s Greek entries, or start with the word and verse of the day. [See how daily review works](docs/GREEK.md).
+Start with **λόγος** in John 1:1. Can you find the letter **λ**? The [Greek course](https://4cecoder.github.io/metanoia/learn/grammar/) introduces one idea at a time through 44 short lessons. Practice the alphabet, search 5,523 Strong’s Greek entries, or start with the word and verse of the day. [See how daily review works](docs/GREEK.md).
 
-**New in the source tree.** The downloads above predate the Greek course in the desktop and Android apps, the latest [voice cloning improvements](docs/DEVELOPMENT.md#speech-performance), and the Android fix that keeps reading tabs when you switch pages or restart the app. [Build from source](docs/DEVELOPMENT.md) to try those changes.
+**Try a five-word round.** In the [web course](https://4cecoder.github.io/metanoia/learn/grammar/), open **Vocabulary → Animals → Play 5 words**. Pick a meaning to reveal the picture. Switch to **All words** to practice across the full deck. Missed words return for review after ten minutes.
+
+[<img src="docs/images/greek-animals.png" width="320" alt="The Greek word λέων and its illustrated lion card after a correct answer">](https://4cecoder.github.io/metanoia/learn/grammar/)
+
+Android 2026.12.31 includes offline Greek lessons, [voice cloning improvements](docs/DEVELOPMENT.md#speech-performance), and a fix for reading tabs disappearing after navigation or restart. The APK uses the same public development key as 2026.12.13. Download directly from GitHub, verify the accompanying checksum and back up your profile before updating.
 
 ## Spend five minutes in John 1
 
