@@ -1,0 +1,1585 @@
+{
+  "articles": [
+    {
+      "caseName": "Nominative",
+      "hint": "Who or what is the sentence about? Often the subject.",
+      "singular": [
+        "ὁ",
+        "ἡ",
+        "τό"
+      ],
+      "plural": [
+        "οἱ",
+        "αἱ",
+        "τά"
+      ],
+      "nounSingular": "ὁ λόγος",
+      "nounPlural": "οἱ λόγοι",
+      "example": "ὁ λόγος μένει",
+      "english": "The word remains."
+    },
+    {
+      "caseName": "Genitive",
+      "hint": "Whose? Try “of” to connect one noun to another.",
+      "singular": [
+        "τοῦ",
+        "τῆς",
+        "τοῦ"
+      ],
+      "plural": [
+        "τῶν",
+        "τῶν",
+        "τῶν"
+      ],
+      "nounSingular": "τοῦ λόγου",
+      "nounPlural": "τῶν λόγων",
+      "example": "ἡ φωνὴ τοῦ κυρίου",
+      "english": "The voice of the Lord."
+    },
+    {
+      "caseName": "Dative",
+      "hint": "To whom? For whom? Also look for ἐν (“in”) before it.",
+      "singular": [
+        "τῷ",
+        "τῇ",
+        "τῷ"
+      ],
+      "plural": [
+        "τοῖς",
+        "ταῖς",
+        "τοῖς"
+      ],
+      "nounSingular": "τῷ λόγῳ",
+      "nounPlural": "τοῖς λόγοις",
+      "example": "ἐν τῷ οἴκῳ",
+      "english": "In the house."
+    },
+    {
+      "caseName": "Accusative",
+      "hint": "What does the action affect? Often the direct object.",
+      "singular": [
+        "τόν",
+        "τήν",
+        "τό"
+      ],
+      "plural": [
+        "τούς",
+        "τάς",
+        "τά"
+      ],
+      "nounSingular": "τὸν λόγον",
+      "nounPlural": "τοὺς λόγους",
+      "example": "ἀκούω τὸν λόγον",
+      "english": "I hear the word."
+    }
+  ],
+  "space": [
+    {
+      "id": "over",
+      "greek": "ὑπέρ",
+      "meaning": "above, beyond",
+      "phrase": "ὑπὲρ τὸν οἶκον",
+      "english": "above the house",
+      "hint": "Accusative here. With the genitive it can mean “on behalf of.”"
+    },
+    {
+      "id": "under",
+      "greek": "ὑπό",
+      "meaning": "under",
+      "phrase": "ὑπὸ τὸ δένδρον",
+      "english": "under the tree",
+      "hint": "Accusative here. With the genitive it can name who did something."
+    },
+    {
+      "id": "around",
+      "greek": "περί",
+      "meaning": "around",
+      "phrase": "περὶ τὴν πόλιν",
+      "english": "around the city",
+      "hint": "Accusative here. With the genitive it often means “about” a topic."
+    },
+    {
+      "id": "in",
+      "greek": "ἐν",
+      "meaning": "in",
+      "phrase": "ἐν τῷ οἴκῳ",
+      "english": "in the house",
+      "hint": "Dative. Picture a person already inside."
+    },
+    {
+      "id": "into",
+      "greek": "εἰς",
+      "meaning": "into",
+      "phrase": "εἰς τὸν οἶκον",
+      "english": "into the house",
+      "hint": "Accusative. Picture someone crossing the threshold."
+    },
+    {
+      "id": "out",
+      "greek": "ἐκ",
+      "meaning": "out of",
+      "phrase": "ἐκ τοῦ οἴκου",
+      "english": "out of the house",
+      "hint": "Genitive. The house is the starting point. Before a vowel ἐκ becomes ἐξ."
+    },
+    {
+      "id": "through",
+      "greek": "διά",
+      "meaning": "through",
+      "phrase": "διὰ τῆς πόλεως",
+      "english": "through the city",
+      "hint": "Genitive here. With the accusative it often means “because of.”"
+    },
+    {
+      "id": "beside",
+      "greek": "παρά",
+      "meaning": "beside",
+      "phrase": "παρὰ τῷ ποταμῷ",
+      "english": "beside the river",
+      "hint": "Dative here. Picture someone standing on the bank."
+    }
+  ],
+  "parse": [
+    {
+      "title": "Find the pair · Genesis 1:1",
+      "greek": "τὸν οὐρανὸν καὶ τὴν γῆν",
+      "english": "the heaven and the earth",
+      "steps": [
+        {
+          "word": "καὶ",
+          "question": "What does this connect?",
+          "choices": [
+            "Two actions",
+            "Two times",
+            "Two things made"
+          ],
+          "correct": 2,
+          "why": "καί often means “and.” Here it links heaven and earth. The accent changes before the next word."
+        },
+        {
+          "word": "τὸν … τὴν",
+          "question": "Why two forms of “the”?",
+          "choices": [
+            "Different times",
+            "One is plural",
+            "Different grammatical genders"
+          ],
+          "correct": 2,
+          "why": "οὐρανός is masculine and γῆ is feminine. Both are singular objects of “made.” Their case is accusative."
+        }
+      ]
+    },
+    {
+      "title": "Follow the word · Practice",
+      "greek": "ὁ μαθητὴς ἀκούει τὸν λόγον",
+      "english": "The disciple hears the word.",
+      "steps": [
+        {
+          "word": "ὁ μαθητής",
+          "question": "Who hears?",
+          "choices": [
+            "I do",
+            "The disciple",
+            "The word"
+          ],
+          "correct": 1,
+          "why": "The subject is in the nominative. Notice ὁ. The accent on μαθητής changes in a sentence."
+        },
+        {
+          "word": "τὸν λόγον",
+          "question": "What is heard?",
+          "choices": [
+            "The disciple",
+            "A question",
+            "The word"
+          ],
+          "correct": 2,
+          "why": "The action reaches the word. That is the direct object. Changing λόγος to λόγον is part of its declension, the pattern of noun endings."
+        },
+        {
+          "word": "ἀκούει",
+          "question": "Who does the ending point to?",
+          "choices": [
+            "We",
+            "I",
+            "He, she or it"
+          ],
+          "correct": 2,
+          "why": "Here -ει points to one person being described. Grammarians call that third person singular."
+        }
+      ]
+    },
+    {
+      "title": "Unpack a verb · Practice",
+      "greek": "ἀκούω καὶ γράφω",
+      "english": "I listen and I write.",
+      "steps": [
+        {
+          "word": "ἀκούω",
+          "question": "Which sounds like a report?",
+          "choices": [
+            "Listen!",
+            "To listen",
+            "I listen"
+          ],
+          "correct": 2,
+          "why": "Indicative means the speaker presents something as a statement or question. A command would use the imperative."
+        },
+        {
+          "word": "γράφω",
+          "question": "Who does the writing?",
+          "choices": [
+            "Someone writes me",
+            "We do",
+            "I do"
+          ],
+          "correct": 2,
+          "why": "The -ω ending here says “I.” The subject performs the action. That is active voice."
+        },
+        {
+          "word": "ἀκούω καὶ γράφω",
+          "question": "How are the actions shown?",
+          "choices": [
+            "Already finished",
+            "Still in the future",
+            "In progress or habitual"
+          ],
+          "correct": 2,
+          "why": "Present indicative can describe what happens now or regularly. καί joins two verbs here."
+        }
+      ]
+    },
+    {
+      "title": "See a whole event · Genesis 1:1",
+      "greek": "ἐν ἀρχῇ ἐποίησεν ὁ Θεός",
+      "english": "In the beginning God made…",
+      "steps": [
+        {
+          "word": "ἐποίησεν",
+          "question": "What happened?",
+          "choices": [
+            "Make it!",
+            "He made",
+            "He will make"
+          ],
+          "correct": 1,
+          "why": "Aorist presents the event as a whole. In the indicative it usually describes the past. It does not tell us how long creation took."
+        },
+        {
+          "word": "ὁ Θεός",
+          "question": "Why can the subject come last here?",
+          "choices": [
+            "It is a command",
+            "It is plural",
+            "Case marks its role"
+          ],
+          "correct": 2,
+          "why": "ὁ marks a masculine singular nominative here. English normally moves the subject before “made.”"
+        }
+      ]
+    },
+    {
+      "title": "Read the setting · John 1:1",
+      "greek": "ἐν ἀρχῇ ἦν ὁ λόγος",
+      "english": "In the beginning was the Word.",
+      "steps": [
+        {
+          "word": "ἐν ἀρχῇ",
+          "question": "Which words set the scene?",
+          "choices": [
+            "In the beginning",
+            "The Word",
+            "Was"
+          ],
+          "correct": 0,
+          "why": "ἐν takes the dative. The tiny iota under ῇ helps you recognize this form."
+        },
+        {
+          "word": "ἦν",
+          "question": "What does the writer describe?",
+          "choices": [
+            "A command",
+            "A future plan",
+            "A continuing past state"
+          ],
+          "correct": 2,
+          "why": "ἦν is imperfect indicative of εἰμί, “I am.” Here it describes what was already true."
+        }
+      ]
+    },
+    {
+      "title": "Give an instruction · Practice",
+      "greek": "γράψον τὸν λόγον",
+      "english": "Write the word.",
+      "steps": [
+        {
+          "word": "γράψον",
+          "question": "Is someone reporting or requesting?",
+          "choices": [
+            "Reporting the past",
+            "Asking a question",
+            "Giving an instruction"
+          ],
+          "correct": 2,
+          "why": "Imperative means a command or request. This aorist imperative asks one person to do the task as a whole. Aorist does not always mean past."
+        },
+        {
+          "word": "τὸν λόγον",
+          "question": "What should be written?",
+          "choices": [
+            "The writer",
+            "The time",
+            "The word"
+          ],
+          "correct": 2,
+          "why": "τὸν and -ον point to the object here. The person being addressed is understood from the verb."
+        }
+      ]
+    },
+    {
+      "title": "Who receives the action? · Practice",
+      "greek": "ὁ λόγος γράφεται",
+      "english": "The word is being written.",
+      "steps": [
+        {
+          "word": "ὁ λόγος",
+          "question": "Does the subject do the writing?",
+          "choices": [
+            "No, it receives the action",
+            "Yes, it holds the pen",
+            "There is no subject"
+          ],
+          "correct": 0,
+          "why": "A subject can receive an action. Passive voice puts the thing affected in the spotlight."
+        },
+        {
+          "word": "γράφεται",
+          "question": "Which reading fits this subject?",
+          "choices": [
+            "I will write",
+            "It is being written",
+            "We wrote"
+          ],
+          "correct": 1,
+          "why": "The ending -εται can be middle or passive. A word being written makes the passive reading sensible here."
+        }
+      ]
+    },
+    {
+      "title": "Look ahead · Practice",
+      "greek": "γράψω τὸν λόγον",
+      "english": "I will write the word.",
+      "steps": [
+        {
+          "word": "γράψω",
+          "question": "What does the speaker promise to do?",
+          "choices": [
+            "Stop writing",
+            "Read aloud",
+            "Write later"
+          ],
+          "correct": 2,
+          "why": "In this promise γράψω is future active indicative. Compare γράφω, “I write.” A single form can have other readings in another sentence."
+        }
+      ]
+    },
+    {
+      "title": "A result that stands · Practice",
+      "greek": "γέγραπται",
+      "english": "It is written.",
+      "steps": [
+        {
+          "word": "γέγραπται",
+          "question": "What matters now?",
+          "choices": [
+            "The ink is still wet",
+            "The writer is about to start",
+            "The text stands written"
+          ],
+          "correct": 2,
+          "why": "The perfect often points to a present result of an earlier action. Here the text was written and still stands."
+        }
+      ]
+    },
+    {
+      "title": "One small word · Practice",
+      "greek": "καὶ ἐγὼ ἀκούω",
+      "english": "I too listen.",
+      "steps": [
+        {
+          "word": "καὶ ἐγώ",
+          "question": "Someone else listens. What do I add?",
+          "choices": [
+            "I never do",
+            "I do too",
+            "I stop"
+          ],
+          "correct": 1,
+          "why": "καί can focus attention on the next word. Here “I too” fits. Context can also suggest “even” or “and.”"
+        }
+      ]
+    }
+  ],
+  "frequency": [
+    {
+      "id": "gnt",
+      "title": "Greek New Testament",
+      "total": 140149,
+      "tagged": 140149,
+      "note": "RP2018. Forms in this index omit accents. Counts group forms by Strong’s number.",
+      "words": [
+        {
+          "id": "G3588",
+          "greek": "ὁ",
+          "meaning": "the",
+          "count": 20287,
+          "forms": [
+            "ο",
+            "του",
+            "το",
+            "τον"
+          ]
+        },
+        {
+          "id": "G2532",
+          "greek": "καί",
+          "meaning": "and, also",
+          "count": 9217,
+          "forms": [
+            "και"
+          ]
+        },
+        {
+          "id": "G846",
+          "greek": "αὐτός",
+          "meaning": "he, she, it, self",
+          "count": 5756,
+          "forms": [
+            "αυτου",
+            "αυτον",
+            "αυτω",
+            "αυτων"
+          ]
+        },
+        {
+          "id": "G4771",
+          "greek": "σύ",
+          "meaning": "you (singular)",
+          "count": 2967,
+          "forms": [
+            "υμιν",
+            "υμων",
+            "σου",
+            "υμας"
+          ]
+        },
+        {
+          "id": "G1161",
+          "greek": "δέ",
+          "meaning": "but, and, now",
+          "count": 2866,
+          "forms": [
+            "δε",
+            "δ"
+          ]
+        },
+        {
+          "id": "G1722",
+          "greek": "ἐν",
+          "meaning": "in, among",
+          "count": 2789,
+          "forms": [
+            "εν"
+          ]
+        },
+        {
+          "id": "G1473",
+          "greek": "ἐγώ",
+          "meaning": "I",
+          "count": 2663,
+          "forms": [
+            "μου",
+            "ημων",
+            "εγω",
+            "με"
+          ]
+        },
+        {
+          "id": "G1510",
+          "greek": "εἰμί",
+          "meaning": "I am",
+          "count": 2500,
+          "forms": [
+            "εστιν",
+            "ην",
+            "εισιν",
+            "ειμι"
+          ]
+        },
+        {
+          "id": "G3004",
+          "greek": "λέγω",
+          "meaning": "I say",
+          "count": 2315,
+          "forms": [
+            "ειπεν",
+            "λεγει",
+            "λεγω",
+            "λεγων"
+          ]
+        },
+        {
+          "id": "G1519",
+          "greek": "εἰς",
+          "meaning": "into, to",
+          "count": 1774,
+          "forms": [
+            "εις"
+          ]
+        },
+        {
+          "id": "G3756",
+          "greek": "οὐ",
+          "meaning": "not",
+          "count": 1640,
+          "forms": [
+            "ουκ",
+            "ου",
+            "ουχ"
+          ]
+        },
+        {
+          "id": "G3739",
+          "greek": "ὅς",
+          "meaning": "who, which",
+          "count": 1412,
+          "forms": [
+            "ο",
+            "ος",
+            "ον",
+            "ω"
+          ]
+        },
+        {
+          "id": "G3778",
+          "greek": "οὗτος",
+          "meaning": "this",
+          "count": 1411,
+          "forms": [
+            "τουτο",
+            "ταυτα",
+            "ουτος",
+            "τουτω"
+          ]
+        },
+        {
+          "id": "G2316",
+          "greek": "θεός",
+          "meaning": "God, god",
+          "count": 1339,
+          "forms": [
+            "θεου",
+            "θεος",
+            "θεω",
+            "θεον"
+          ]
+        },
+        {
+          "id": "G3754",
+          "greek": "ὅτι",
+          "meaning": "that, because",
+          "count": 1287,
+          "forms": [
+            "οτι"
+          ]
+        },
+        {
+          "id": "G3956",
+          "greek": "πᾶς",
+          "meaning": "all, every",
+          "count": 1248,
+          "forms": [
+            "παντα",
+            "παντες",
+            "παντων",
+            "πας"
+          ]
+        },
+        {
+          "id": "G1063",
+          "greek": "γάρ",
+          "meaning": "for, because",
+          "count": 1063,
+          "forms": [
+            "γαρ"
+          ]
+        },
+        {
+          "id": "G3361",
+          "greek": "μή",
+          "meaning": "not (often with commands)",
+          "count": 1029,
+          "forms": [
+            "μη"
+          ]
+        },
+        {
+          "id": "G2424",
+          "greek": "Ἰησοῦς",
+          "meaning": "Jesus",
+          "count": 972,
+          "forms": [
+            "ιησους",
+            "ιησου",
+            "ιησουν"
+          ]
+        },
+        {
+          "id": "G1537",
+          "greek": "ἐκ",
+          "meaning": "out of, from",
+          "count": 910,
+          "forms": [
+            "εκ",
+            "εξ"
+          ]
+        },
+        {
+          "id": "G1909",
+          "greek": "ἐπί",
+          "meaning": "on, upon",
+          "count": 900,
+          "forms": [
+            "επι",
+            "επ",
+            "εφ"
+          ]
+        },
+        {
+          "id": "G2962",
+          "greek": "κύριος",
+          "meaning": "lord, master",
+          "count": 747,
+          "forms": [
+            "κυριου",
+            "κυριος",
+            "κυριε",
+            "κυριω"
+          ]
+        },
+        {
+          "id": "G2192",
+          "greek": "ἔχω",
+          "meaning": "I have",
+          "count": 710,
+          "forms": [
+            "εχει",
+            "εχων",
+            "εχω",
+            "εχετε"
+          ]
+        },
+        {
+          "id": "G4314",
+          "greek": "πρός",
+          "meaning": "toward, with",
+          "count": 706,
+          "forms": [
+            "προς"
+          ]
+        },
+        {
+          "id": "G1096",
+          "greek": "γίνομαι",
+          "meaning": "I become, happen",
+          "count": 676,
+          "forms": [
+            "εγενετο",
+            "γενηται",
+            "γενεσθαι",
+            "γεγονεν"
+          ]
+        },
+        {
+          "id": "G1223",
+          "greek": "διά",
+          "meaning": "through, because of",
+          "count": 671,
+          "forms": [
+            "δια",
+            "δι"
+          ]
+        },
+        {
+          "id": "G2443",
+          "greek": "ἵνα",
+          "meaning": "so that",
+          "count": 670,
+          "forms": [
+            "ινα"
+          ]
+        },
+        {
+          "id": "G3708",
+          "greek": "ὁράω",
+          "meaning": "I see",
+          "count": 660,
+          "forms": [
+            "ιδου",
+            "ειδον",
+            "ιδων",
+            "ειδεν"
+          ]
+        },
+        {
+          "id": "G575",
+          "greek": "ἀπό",
+          "meaning": "away from",
+          "count": 655,
+          "forms": [
+            "απο",
+            "απ",
+            "αφ"
+          ]
+        },
+        {
+          "id": "G2064",
+          "greek": "ἔρχομαι",
+          "meaning": "I come, go",
+          "count": 641,
+          "forms": [
+            "ηλθεν",
+            "ερχεται",
+            "ηλθον",
+            "ελθων"
+          ]
+        },
+        {
+          "id": "G235",
+          "greek": "ἀλλά",
+          "meaning": "but, rather",
+          "count": 639,
+          "forms": [
+            "αλλα",
+            "αλλ"
+          ]
+        },
+        {
+          "id": "G4160",
+          "greek": "ποιέω",
+          "meaning": "I do, make",
+          "count": 575,
+          "forms": [
+            "εποιησεν",
+            "ποιησαι",
+            "ποιειτε",
+            "ποιει"
+          ]
+        },
+        {
+          "id": "G5101",
+          "greek": "τίς",
+          "meaning": "who? what?",
+          "count": 570,
+          "forms": [
+            "τι",
+            "τις",
+            "τινα",
+            "τινι"
+          ]
+        },
+        {
+          "id": "G5547",
+          "greek": "Χριστός",
+          "meaning": "Christ, anointed one",
+          "count": 563,
+          "forms": [
+            "χριστου",
+            "χριστος",
+            "χριστω",
+            "χριστον"
+          ]
+        },
+        {
+          "id": "G444",
+          "greek": "ἄνθρωπος",
+          "meaning": "person, human being",
+          "count": 559,
+          "forms": [
+            "ανθρωπου",
+            "ανθρωπος",
+            "ανθρωπων",
+            "ανθρωπον"
+          ]
+        },
+        {
+          "id": "G5100",
+          "greek": "τὶς",
+          "meaning": "someone, something",
+          "count": 534,
+          "forms": [
+            "τις",
+            "τι",
+            "τινες",
+            "τινα"
+          ]
+        },
+        {
+          "id": "G3767",
+          "greek": "οὖν",
+          "meaning": "therefore, then",
+          "count": 523,
+          "forms": [
+            "ουν"
+          ]
+        },
+        {
+          "id": "G1487",
+          "greek": "εἰ",
+          "meaning": "if",
+          "count": 503,
+          "forms": [
+            "ει"
+          ]
+        },
+        {
+          "id": "G5613",
+          "greek": "ὡς",
+          "meaning": "as, like",
+          "count": 499,
+          "forms": [
+            "ως"
+          ]
+        },
+        {
+          "id": "G2596",
+          "greek": "κατά",
+          "meaning": "down, according to",
+          "count": 479,
+          "forms": [
+            "κατα",
+            "κατ",
+            "καθ"
+          ]
+        },
+        {
+          "id": "G3326",
+          "greek": "μετά",
+          "meaning": "with, after",
+          "count": 472,
+          "forms": [
+            "μετα",
+            "μετ",
+            "μεθ"
+          ]
+        },
+        {
+          "id": "G191",
+          "greek": "ἀκούω",
+          "meaning": "I hear",
+          "count": 436,
+          "forms": [
+            "ακουσαντες",
+            "ακουσας",
+            "ηκουσα",
+            "ηκουσατε"
+          ]
+        },
+        {
+          "id": "G4183",
+          "greek": "πολύς",
+          "meaning": "much, many",
+          "count": 423,
+          "forms": [
+            "πολλοι",
+            "πολλα",
+            "πολλων",
+            "πολυς"
+          ]
+        },
+        {
+          "id": "G3962",
+          "greek": "πατήρ",
+          "meaning": "father",
+          "count": 417,
+          "forms": [
+            "πατηρ",
+            "πατρος",
+            "πατερα",
+            "πατρι"
+          ]
+        },
+        {
+          "id": "G1325",
+          "greek": "δίδωμι",
+          "meaning": "I give",
+          "count": 416,
+          "forms": [
+            "εδωκεν",
+            "δουναι",
+            "εδοθη",
+            "δωσω"
+          ]
+        },
+        {
+          "id": "G2250",
+          "greek": "ἡμέρα",
+          "meaning": "day",
+          "count": 389,
+          "forms": [
+            "ημερας",
+            "ημερα",
+            "ημεραν",
+            "ημεραις"
+          ]
+        },
+        {
+          "id": "G4151",
+          "greek": "πνεῦμα",
+          "meaning": "spirit, wind",
+          "count": 385,
+          "forms": [
+            "πνευμα",
+            "πνευματος",
+            "πνευματι",
+            "πνευματα"
+          ]
+        },
+        {
+          "id": "G5207",
+          "greek": "υἱός",
+          "meaning": "son",
+          "count": 381,
+          "forms": [
+            "υιος",
+            "υιον",
+            "υιου",
+            "υιοι"
+          ]
+        },
+        {
+          "id": "G2228",
+          "greek": "ἤ",
+          "meaning": "or, than",
+          "count": 354,
+          "forms": [
+            "η"
+          ]
+        },
+        {
+          "id": "G1437",
+          "greek": "ἐάν",
+          "meaning": "if, whenever",
+          "count": 349,
+          "forms": [
+            "εαν",
+            "εανπερ"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lxx",
+      "title": "Septuagint",
+      "total": 560963,
+      "tagged": 470405,
+      "note": "Swete OCR. Tags are approximate and incomplete. Unmatched tokens still count toward the total.",
+      "words": [
+        {
+          "id": "G3588",
+          "greek": "ὁ",
+          "meaning": "the",
+          "count": 81162,
+          "forms": [
+            "τοῦ",
+            "ὁ",
+            "τὸν",
+            "τὴν"
+          ]
+        },
+        {
+          "id": "G2532",
+          "greek": "καί",
+          "meaning": "and, also",
+          "count": 56009,
+          "forms": [
+            "καὶ",
+            "και",
+            "καί",
+            "καἱ"
+          ]
+        },
+        {
+          "id": "G846",
+          "greek": "αὐτός",
+          "meaning": "he, she, it, self",
+          "count": 24911,
+          "forms": [
+            "αὐτοῦ",
+            "αὐτῶν",
+            "αὐτὸν",
+            "αὐτῆς"
+          ]
+        },
+        {
+          "id": "G1722",
+          "greek": "ἐν",
+          "meaning": "in, among",
+          "count": 13031,
+          "forms": [
+            "ἐν",
+            "ἓν",
+            "εν",
+            "ἕν"
+          ]
+        },
+        {
+          "id": "G4771",
+          "greek": "σύ",
+          "meaning": "you (singular)",
+          "count": 12259,
+          "forms": [
+            "σου",
+            "ὑμῶν",
+            "σε",
+            "σοι"
+          ]
+        },
+        {
+          "id": "G1473",
+          "greek": "ἐγώ",
+          "meaning": "I",
+          "count": 10766,
+          "forms": [
+            "μου",
+            "με",
+            "ἡμῶν",
+            "ἐγὼ"
+          ]
+        },
+        {
+          "id": "G2962",
+          "greek": "κύριος",
+          "meaning": "lord, master",
+          "count": 7319,
+          "forms": [
+            "κύριος",
+            "κυρίου",
+            "κυρίῳ",
+            "κύριον"
+          ]
+        },
+        {
+          "id": "G1519",
+          "greek": "εἰς",
+          "meaning": "into, to",
+          "count": 6789,
+          "forms": [
+            "εἰς",
+            "εἷς",
+            "εἴς",
+            "εις"
+          ]
+        },
+        {
+          "id": "G3756",
+          "greek": "οὐ",
+          "meaning": "not",
+          "count": 6366,
+          "forms": [
+            "οὐκ",
+            "οὐ",
+            "οὗ",
+            "οὐχ"
+          ]
+        },
+        {
+          "id": "G3956",
+          "greek": "πᾶς",
+          "meaning": "all, every",
+          "count": 6097,
+          "forms": [
+            "πάντα",
+            "πάντες",
+            "πᾶς",
+            "πᾶν"
+          ]
+        },
+        {
+          "id": "G1510",
+          "greek": "εἰμί",
+          "meaning": "I am",
+          "count": 5563,
+          "forms": [
+            "ἔσται",
+            "ἦν",
+            "ἐστιν",
+            "ἣν"
+          ]
+        },
+        {
+          "id": "G1909",
+          "greek": "ἐπί",
+          "meaning": "on, upon",
+          "count": 5516,
+          "forms": [
+            "ἐπὶ",
+            "ἐπ",
+            "ἐφ",
+            "ἐπί"
+          ]
+        },
+        {
+          "id": "G5207",
+          "greek": "υἱός",
+          "meaning": "son",
+          "count": 4687,
+          "forms": [
+            "υἱοὶ",
+            "υἱὸς",
+            "υἱῶν",
+            "υἱοῦ"
+          ]
+        },
+        {
+          "id": "G1161",
+          "greek": "δέ",
+          "meaning": "but, and, now",
+          "count": 4278,
+          "forms": [
+            "δὲ",
+            "δέ",
+            "δ"
+          ]
+        },
+        {
+          "id": "G4314",
+          "greek": "πρός",
+          "meaning": "toward, with",
+          "count": 3969,
+          "forms": [
+            "πρὸς",
+            "πρός",
+            "προς",
+            "προσθήσεται"
+          ]
+        },
+        {
+          "id": "G3754",
+          "greek": "ὅτι",
+          "meaning": "that, because",
+          "count": 3702,
+          "forms": [
+            "ὅτι",
+            "οτι",
+            "ὃτι"
+          ]
+        },
+        {
+          "id": "G3778",
+          "greek": "οὗτος",
+          "meaning": "this",
+          "count": 3625,
+          "forms": [
+            "τοῦτο",
+            "ταῦτα",
+            "οὗτος",
+            "οὗτοι"
+          ]
+        },
+        {
+          "id": "G1537",
+          "greek": "ἐκ",
+          "meaning": "out of, from",
+          "count": 3564,
+          "forms": [
+            "ἐκ",
+            "ἐξ",
+            "ἓξ",
+            "ἕξ"
+          ]
+        },
+        {
+          "id": "G3004",
+          "greek": "λέγω",
+          "meaning": "I say",
+          "count": 3471,
+          "forms": [
+            "εἶπε",
+            "εἶπεν",
+            "λέγει",
+            "εἶπα"
+          ]
+        },
+        {
+          "id": "G2316",
+          "greek": "θεός",
+          "meaning": "God, god",
+          "count": 3343,
+          "forms": [
+            "θεὸς",
+            "θεοῦ",
+            "θεός",
+            "θεῷ"
+          ]
+        },
+        {
+          "id": "G575",
+          "greek": "ἀπό",
+          "meaning": "away from",
+          "count": 3304,
+          "forms": [
+            "ἀπὸ",
+            "ἀπ",
+            "ἀφ",
+            "ἀπό"
+          ]
+        },
+        {
+          "id": "G3361",
+          "greek": "μή",
+          "meaning": "not (often with commands)",
+          "count": 2968,
+          "forms": [
+            "μὴ",
+            "μή",
+            "μη"
+          ]
+        },
+        {
+          "id": "G935",
+          "greek": "βασιλεύς",
+          "meaning": "king",
+          "count": 2853,
+          "forms": [
+            "βασιλεὺς",
+            "βασιλέως",
+            "βασιλέα",
+            "βασιλεῖ"
+          ]
+        },
+        {
+          "id": "G1093",
+          "greek": "γῆ",
+          "meaning": "earth, land",
+          "count": 2844,
+          "forms": [
+            "γῆς",
+            "γῆν",
+            "γῇ",
+            "γῆ"
+          ]
+        },
+        {
+          "id": "G3739",
+          "greek": "ὅς",
+          "meaning": "who, which",
+          "count": 2652,
+          "forms": [
+            "ὃν",
+            "ὃς",
+            "ἃ",
+            "οὓς"
+          ]
+        },
+        {
+          "id": "G2474",
+          "greek": "Ἰσραήλ",
+          "meaning": "Israel",
+          "count": 2427,
+          "forms": [
+            "ἰσραὴλ",
+            "ἰσραήλ"
+          ]
+        },
+        {
+          "id": "G4160",
+          "greek": "ποιέω",
+          "meaning": "I do, make",
+          "count": 2406,
+          "forms": [
+            "ἐποίησεν",
+            "ἐποίησαν",
+            "ποιήσεις",
+            "ποιῆσαι"
+          ]
+        },
+        {
+          "id": "G2250",
+          "greek": "ἡμέρα",
+          "meaning": "day",
+          "count": 2280,
+          "forms": [
+            "ἡμέρας",
+            "ἡμέρᾳ",
+            "ἡμέραν",
+            "ἡμέραις"
+          ]
+        },
+        {
+          "id": "G3708",
+          "greek": "ὁράω",
+          "meaning": "I see",
+          "count": 2101,
+          "forms": [
+            "ἰδοὺ",
+            "εἶδον",
+            "εἶδεν",
+            "ἰδεῖν"
+          ]
+        },
+        {
+          "id": "G5613",
+          "greek": "ὡς",
+          "meaning": "as, like",
+          "count": 1873,
+          "forms": [
+            "ὡς",
+            "ως",
+            "ὧς",
+            "ὥς"
+          ]
+        },
+        {
+          "id": "G3624",
+          "greek": "οἶκος",
+          "meaning": "house, household",
+          "count": 1866,
+          "forms": [
+            "οἶκον",
+            "οἴκου",
+            "οἴκῳ",
+            "οἶκος"
+          ]
+        },
+        {
+          "id": "G2992",
+          "greek": "λαός",
+          "meaning": "people",
+          "count": 1783,
+          "forms": [
+            "λαοῦ",
+            "λαὸς",
+            "λαὸν",
+            "λαῷ"
+          ]
+        },
+        {
+          "id": "G1096",
+          "greek": "γίνομαι",
+          "meaning": "I become, happen",
+          "count": 1772,
+          "forms": [
+            "ἐγένετο",
+            "ἐγενήθη",
+            "ἐγένοντο",
+            "γένηται"
+          ]
+        },
+        {
+          "id": "G2596",
+          "greek": "κατά",
+          "meaning": "down, according to",
+          "count": 1745,
+          "forms": [
+            "κατὰ",
+            "κατ",
+            "καθ",
+            "κατά"
+          ]
+        },
+        {
+          "id": "G5495",
+          "greek": "χείρ",
+          "meaning": "hand",
+          "count": 1721,
+          "forms": [
+            "χεῖρας",
+            "χειρὶ",
+            "χειρὸς",
+            "χεῖρα"
+          ]
+        },
+        {
+          "id": "G435",
+          "greek": "ἀνήρ",
+          "meaning": "man, husband",
+          "count": 1587,
+          "forms": [
+            "ἀνὴρ",
+            "ἄνδρες",
+            "ἄνδρας",
+            "ἄνδρα"
+          ]
+        },
+        {
+          "id": "G1325",
+          "greek": "δίδωμι",
+          "meaning": "I give",
+          "count": 1570,
+          "forms": [
+            "ἔδωκεν",
+            "δώσω",
+            "δώσει",
+            "δοῦναι"
+          ]
+        },
+        {
+          "id": "G3326",
+          "greek": "μετά",
+          "meaning": "with, after",
+          "count": 1546,
+          "forms": [
+            "μετὰ",
+            "μετ",
+            "μεθ",
+            "μετά"
+          ]
+        },
+        {
+          "id": "G1063",
+          "greek": "γάρ",
+          "meaning": "for, because",
+          "count": 1408,
+          "forms": [
+            "γὰρ",
+            "γάρ",
+            "γαρ"
+          ]
+        },
+        {
+          "id": "G2193",
+          "greek": "ἕως",
+          "meaning": "until",
+          "count": 1408,
+          "forms": [
+            "ἕως",
+            "ἓως",
+            "εως",
+            "ἐῶσαν"
+          ]
+        },
+        {
+          "id": "G4172",
+          "greek": "πόλις",
+          "meaning": "city",
+          "count": 1309,
+          "forms": [
+            "πόλεις",
+            "πόλιν",
+            "πόλεως",
+            "πόλει"
+          ]
+        },
+        {
+          "id": "G1437",
+          "greek": "ἐάν",
+          "meaning": "if, whenever",
+          "count": 1276,
+          "forms": [
+            "ἐὰν",
+            "ἐάν",
+            "εαν",
+            "ἑὰν"
+          ]
+        },
+        {
+          "id": "G444",
+          "greek": "ἄνθρωπος",
+          "meaning": "person, human being",
+          "count": 1273,
+          "forms": [
+            "ἄνθρωπος",
+            "ἀνθρώπου",
+            "ἀνθρώπων",
+            "ἄνθρωπον"
+          ]
+        },
+        {
+          "id": "G3962",
+          "greek": "πατήρ",
+          "meaning": "father",
+          "count": 1269,
+          "forms": [
+            "πατρὸς",
+            "πατέρων",
+            "πατὴρ",
+            "πατρός"
+          ]
+        },
+        {
+          "id": "G4383",
+          "greek": "πρόσωπον",
+          "meaning": "face, presence",
+          "count": 1225,
+          "forms": [
+            "προσώπου",
+            "πρόσωπον",
+            "πρόσωπόν",
+            "πρόσωπα"
+          ]
+        },
+        {
+          "id": "G3056",
+          "greek": "λόγος",
+          "meaning": "word, message",
+          "count": 1142,
+          "forms": [
+            "λόγους",
+            "λόγος",
+            "λόγον",
+            "λόγων"
+          ]
+        },
+        {
+          "id": "G1138",
+          "greek": "Δαβίδ",
+          "meaning": "David",
+          "count": 999,
+          "forms": [
+            "δαυὶδ",
+            "δαυίδ",
+            "δαυΐδ",
+            "δαβὶδ"
+          ]
+        },
+        {
+          "id": "G1223",
+          "greek": "διά",
+          "meaning": "through, because of",
+          "count": 987,
+          "forms": [
+            "διὰ",
+            "δι",
+            "διά",
+            "δια"
+          ]
+        },
+        {
+          "id": "G3686",
+          "greek": "ὄνομα",
+          "meaning": "name",
+          "count": 954,
+          "forms": [
+            "ὄνομα",
+            "ὄνομά",
+            "ὀνόματι",
+            "ὀνόματί"
+          ]
+        },
+        {
+          "id": "G1487",
+          "greek": "εἰ",
+          "meaning": "if",
+          "count": 950,
+          "forms": [
+            "εἰ",
+            "εἶ",
+            "εἴ",
+            "ει"
+          ]
+        }
+      ]
+    }
+  ]
+}

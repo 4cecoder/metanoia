@@ -19,13 +19,39 @@ import org.junit.Test
 class RealtimeCallControllerTest {
 
     @Test
+    fun stopIsQueuedBeforeCancellationHandlersAndLateSpeechIsDropped() = runBlocking {
+        val events = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val ready = CompletableDeferred<Unit>()
+        val controller = RealtimeCallController(
+            onStopTts = { events += "STOP" },
+            onSpeakClause = { events += it },
+            onSwitchVoice = {},
+        )
+        val job = controller.startStreamingTurn(this) { emit, _ ->
+            kotlinx.coroutines.suspendCancellableCoroutine<Unit> { pending ->
+                pending.invokeOnCancellation {
+                    events += "CANCEL"
+                    emit("stale")
+                }
+                ready.complete(Unit)
+            }
+        }
+        ready.await()
+        events.clear()
+        controller.bargeIn()
+        job.join()
+        assertEquals(listOf("STOP", "CANCEL"), events.toList())
+    }
+
+    @Test
     fun bargeInCancelsActiveTurnAndDispatchesTtsStopImmediately() = runBlocking {
         // Warm up Dispatchers.IO so we measure true cancellation latency rather than JVM pool init.
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Unit }
-        val dispatched = mutableListOf<String>()
+        val dispatched = java.util.concurrent.CopyOnWriteArrayList<String>()
+        var stopAt = 0L
         val started = CompletableDeferred<Unit>()
         val controller = RealtimeCallController(
-            onStopTts = { dispatched += "STOP" },
+            onStopTts = { dispatched += "STOP"; stopAt = System.nanoTime() },
             onSpeakClause = { clause -> dispatched += "SPEAK:$clause" },
             onSwitchVoice = { v -> dispatched += "VOICE:$v" },
         )
@@ -40,14 +66,17 @@ class RealtimeCallControllerTest {
         }
 
         started.await()
+        dispatched.clear()
+        stopAt = 0L
         val t0 = System.nanoTime()
         controller.bargeIn()
-        val dispatchMs = (System.nanoTime() - t0) / 1_000_000.0
+        val dispatchMs = (stopAt - t0) / 1_000_000.0
         job.join()
         val teardownMs = (System.nanoTime() - t0) / 1_000_000.0
         println("[REALTIME-ANDROID] bargeIn dispatch = ${"%.2f".format(dispatchMs)} ms, teardown = ${"%.2f".format(teardownMs)} ms")
 
-        assertTrue("bargeIn must dispatch STOP", dispatched.contains("STOP"))
+        assertEquals("STOP", dispatched.last())
+        assertTrue(job.isCancelled)
         assertTrue("bargeIn dispatch must complete within 5 ms, took ${dispatchMs}ms", dispatchMs <= 5.0)
         assertTrue("bargeIn coroutine teardown must complete within 50 ms, took ${teardownMs}ms", teardownMs <= 50.0)
         assertFalse("in-flight turn should be inactive after bargeIn", controller.isTurnActive())

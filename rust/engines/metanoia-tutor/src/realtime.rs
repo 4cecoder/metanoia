@@ -51,24 +51,23 @@ impl CallSession {
 
     /// Cancels any previous in-flight turn and starts a new turn with a fresh epoch & cancel token.
     pub fn begin_turn(&self) -> (u64, CancelToken) {
+        // Publish the epoch and its token under one lock. Concurrent starts
+        // must never install an older token over the newest one.
+        let mut active = self.active_cancel.lock().unwrap_or_else(|e| e.into_inner());
         let next = self.epoch.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
         let token = CancelToken::new();
-        if let Ok(mut guard) = self.active_cancel.lock() {
-            if let Some(prev) = guard.take() {
-                prev.cancel();
-            }
-            *guard = Some(token.clone());
+        if let Some(prev) = active.replace(token.clone()) {
+            prev.cancel();
         }
         (next, token)
     }
 
     /// Instant barge-in: invalidates the current turn epoch and signals cancellation immediately.
     pub fn barge_in(&self) {
+        let mut active = self.active_cancel.lock().unwrap_or_else(|e| e.into_inner());
         self.epoch.fetch_add(1, Ordering::SeqCst);
-        if let Ok(mut guard) = self.active_cancel.lock() {
-            if let Some(prev) = guard.take() {
-                prev.cancel();
-            }
+        if let Some(prev) = active.take() {
+            prev.cancel();
         }
     }
 

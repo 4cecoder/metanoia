@@ -8,7 +8,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Coordinates real-time Live Voice Call turns on Android:
- * - Sub-millisecond instant barge-in cancellation (cancels active coroutine + stops TTS immediately)
+ * - Immediate barge-in cancellation (cancels active coroutine + stops TTS immediately)
  * - Off-main-thread clause streaming so the first speakable clause starts TTS before full completion
  * - Live mid-call narrator switching that interrupts active playback immediately
  */
@@ -22,11 +22,17 @@ class RealtimeCallController(
     private var activeJob: Job? = null
 
     /** Instant barge-in: invalidates the current turn, cancels generation, and stops TTS. */
+    @Synchronized
     fun bargeIn() {
         turnEpoch.incrementAndGet()
-        activeJob?.cancel()
+        val previous = activeJob
         activeJob = null
-        onStopTts()
+        // A producer may run synchronous cleanup during cancel(). Queue STOP first.
+        try {
+            onStopTts()
+        } finally {
+            previous?.cancel()
+        }
     }
 
     /** True if a streaming call turn is currently active and has not been interrupted. */
@@ -36,20 +42,21 @@ class RealtimeCallController(
      * Interrupts any active playback and launches a streaming reply turn off the main UI thread.
      * Clauses emitted after a barge-in or newer turn are automatically discarded.
      */
+    @Synchronized
     fun startStreamingTurn(
         scope: CoroutineScope,
         producer: suspend (emitClause: (String) -> Unit, isCancelled: () -> Boolean) -> Unit,
     ): Job {
-        val myEpoch = turnEpoch.incrementAndGet()
-        activeJob?.cancel()
-        onStopTts()
+        bargeIn()
+        val myEpoch = turnEpoch.get()
         val job = scope.launch(Dispatchers.IO) {
             val isCancelled = { turnEpoch.get() != myEpoch }
             producer(
                 { clause ->
                     val cleaned = clause.trim()
-                    if (cleaned.isNotEmpty() && !isCancelled()) {
-                        onSpeakClause(cleaned)
+                    // Keep the epoch check and dispatch atomic with respect to STOP.
+                    synchronized(this@RealtimeCallController) {
+                        if (cleaned.isNotEmpty() && !isCancelled()) onSpeakClause(cleaned)
                     }
                 },
                 isCancelled,
@@ -60,6 +67,7 @@ class RealtimeCallController(
     }
 
     /** Switches narrator mid-call: immediately interrupts old playback and updates active voice. */
+    @Synchronized
     fun switchNarratorMidCall(voiceId: String) {
         bargeIn()
         onSwitchVoice(voiceId)

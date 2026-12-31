@@ -8,7 +8,7 @@ plugins {
 val lessonAssets = layout.buildDirectory.dir("generated/greekSchool")
 val bundleGreekSchool by tasks.registering(Sync::class) {
     from(rootProject.file("../data")) {
-        include("greek_school.json", "greek_cards.json", "greek_cards.LICENSE.md", "greek_daily.json", "greek_passages.json")
+        include("greek_school.json", "greek_cards.json", "greek_cards.LICENSE.md", "greek_daily.json", "greek_passages.json", "greek_toolkit.json")
     }
     into(lessonAssets)
 }
@@ -56,7 +56,7 @@ android {
             ?.substringAfter('"')?.substringBefore('"') ?: "2026.11.30"
         val (y, m, d) = releaseVersion.split('.').map { it.toInt() }
         // Reset the sequence on each new desktop release date.
-        val androidRevision = if (releaseVersion == "2026.12.31") 2 else 1
+        val androidRevision = if (releaseVersion == "2026.12.31") 3 else 1
         versionCode = (y * 10000 + m * 100 + d) * 100 + androidRevision
         versionName = "$releaseVersion-g${gitCommitSha().take(7)}"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

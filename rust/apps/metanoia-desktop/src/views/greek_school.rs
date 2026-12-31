@@ -16,6 +16,8 @@ use super::set_label;
 mod cards;
 #[path = "greek_school/passages.rs"]
 mod passages;
+#[path = "greek_school/toolkit.rs"]
+mod toolkit;
 #[path = "greek_school/visuals.rs"]
 mod visuals;
 use cards::{Deck, Mode};
@@ -47,6 +49,7 @@ enum Page {
     Study,
     Index,
     Stage(usize),
+    Toolkit(toolkit::Screen),
     Cards(Mode),
     Passages(passages::Screen),
     Report,
@@ -176,6 +179,7 @@ pub(super) fn show(ui: &mut Ui, user_db: &Path) -> bool {
             | Page::Passages(passages::Screen::List)
             | Page::Cards(_) => ("Course", Page::Index),
             Page::Passages(screen) => screen.back(),
+            Page::Toolkit(screen) => screen.back(),
             Page::Lesson(i, Step::Word) => ("Stage lessons", Page::Stage(i / STAGE_SIZE)),
             Page::Lesson(i, Step::Explain) => ("Back", Page::Lesson(i, Step::Word)),
             Page::Lesson(i, _) => ("Review", Page::Lesson(i, Step::Explain)),
@@ -209,6 +213,7 @@ pub(super) fn show(ui: &mut Ui, user_db: &Path) -> bool {
             }
             match page {
                 Page::Passages(screen) => passages::show(ui, &mut session, screen),
+                Page::Toolkit(screen) => toolkit::show(ui, &mut session, screen),
                 Page::Transfer => session.deck.transfer(ui, &mut session.completed, user_db),
                 Page::Report => {
                     ui.label(RichText::new("Greek study today").size(size::XL).strong());
@@ -285,6 +290,9 @@ fn index(ui: &mut Ui, session: &mut Session, lessons: &[Lesson]) {
         }
     });
     ui.horizontal_wrapped(|ui| {
+        if tool(ui, Icon::Highlighter, "Grammar toolkit") {
+            session.go(Page::Toolkit(toolkit::Screen::Home));
+        }
         if tool(ui, Icon::BookOpen, "Passage study") {
             session.go(Page::Passages(passages::Screen::List));
         }

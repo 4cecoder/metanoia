@@ -390,6 +390,16 @@ impl Deck {
         self.queue = Arc::new(queue);
     }
 
+    pub(super) fn grade_word(&mut self, id: &str, correct: bool) {
+        if let Some(card) = CARDS.iter().flatten().find(|c| c.id == id) {
+            self.grade(
+                card,
+                if correct { Grade::Good } else { Grade::Again },
+                jiff::Timestamp::now().as_second(),
+            );
+        }
+    }
+
     fn grade(&mut self, card: &Card, grade: Grade, now: i64) -> i64 {
         let progress = self.edit();
         progress

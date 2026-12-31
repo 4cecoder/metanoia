@@ -1,4 +1,5 @@
 "use client";
+import { Toolkit } from "./toolkit";
 import { LessonCue } from "./illustrations";
 import { Passages } from "./passages";
 import { mark, studyStats, lessonKey as progressKey, day } from "./progress";
@@ -15,6 +16,7 @@ import {
   Sun,
   BookOpenText,
   ChartNoAxesColumn,
+  Shapes,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -74,6 +76,7 @@ const modules = [
 type Page =
   | "menu"
   | "report"
+  | "toolkit"
   | "passages"
   | "thoughtReview"
   | "modules"
@@ -274,6 +277,7 @@ export function Lab({ lessons }: { lessons: Lesson[] }) {
       RotateCcw,
     ],
   ] as const;
+  if (page === "toolkit") return <Toolkit back={back} study={study} />;
   if (page === "passages" || page === "thoughtReview")
     return <Passages back={back} review={page === "thoughtReview"} />;
   if (page === "report") {
@@ -397,6 +401,13 @@ export function Lab({ lessons }: { lessons: Lesson[] }) {
                     : "Start here"}
               </button>
               <button onClick={() => go("modules")}>All modules →</button>
+              <button
+                className="inline-flex items-center gap-2 text-primary"
+                onClick={() => go("toolkit")}
+              >
+                <Shapes size={18} aria-hidden="true" />
+                Grammar toolkit
+              </button>
             </div>
           </section>
           <div className="grid gap-3 sm:grid-cols-2">

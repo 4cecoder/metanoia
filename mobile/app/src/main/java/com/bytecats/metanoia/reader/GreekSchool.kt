@@ -15,6 +15,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Style
+import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -71,6 +72,11 @@ internal fun GreekSchool(close: () -> Unit) {
     var cards by rememberSaveable { mutableStateOf(false) }
     if (cards) {
         GreekCards { cards = false }
+        return
+    }
+    var toolkit by rememberSaveable { mutableStateOf(false) }
+    if (toolkit) {
+        GreekToolkit { toolkit = false }
         return
     }
     var passages by rememberSaveable { mutableStateOf(false) }
@@ -175,6 +181,10 @@ internal fun GreekSchool(close: () -> Unit) {
                 OutlinedButton(onClick = { cards = true }, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Outlined.Style, null)
                     Text("Alphabet & vocabulary cards", Modifier.padding(start = 8.dp))
+                }
+                OutlinedButton(onClick = { toolkit = true }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Outlined.TableChart, null)
+                    Text("Grammar toolkit", Modifier.padding(start = 8.dp))
                 }
                 OutlinedButton(onClick = { passages = true }, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.AutoMirrored.Outlined.MenuBook, null)

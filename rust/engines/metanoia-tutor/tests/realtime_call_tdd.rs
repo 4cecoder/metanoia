@@ -110,7 +110,12 @@ fn barge_in_cancels_inflight_generation_within_20ms() {
                 break;
             }
             produced_bg.fetch_add(1, Ordering::SeqCst);
-            thread::sleep(Duration::from_millis(5));
+            // Simulate five milliseconds of token computation. Sleeping here
+            // measures timer coalescing on macOS instead of the cancellation check.
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_millis(5) {
+                std::hint::spin_loop();
+            }
         }
         *done_at_bg.lock().unwrap() = Some(Instant::now());
     });
@@ -184,4 +189,24 @@ fn realtime_roundtrip_latency_budget_to_first_tts_clause() {
         "streamed TTS clause must be clean human-speakable text: {:?}",
         clauses[0]
     );
+}
+
+#[test]
+fn concurrent_turns_keep_only_the_newest_token() {
+    let session = CallSession::new();
+    let turns = thread::scope(|scope| {
+        let handles: Vec<_> = (0..8)
+            .map(|_| scope.spawn(|| session.begin_turn()))
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(turns.iter().filter(|(_, t)| !t.is_cancelled()).count(), 1);
+    for (id, token) in &turns {
+        assert_eq!(session.is_turn_active(*id), !token.is_cancelled());
+    }
+    session.barge_in();
+    assert!(turns.iter().all(|(_, token)| token.is_cancelled()));
 }
