@@ -1,49 +1,86 @@
 import Link from "next/link";
-import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@bytecats/ui-kit";
-import { Breadcrumbs, PageNav } from "@/components/page-nav";
 
-export default function DocsHub() {
+export const metadata = { title: "Guides · Metanoia" };
+
+const guides = [
+  [
+    "/onboarding",
+    "Get started",
+    "Install the reader, open John 1 and compare Greek and English.",
+  ],
+  [
+    "/docs/voice",
+    "Listen to a passage",
+    "Choose a narrator and set up speech on Android or desktop.",
+  ],
+  [
+    "/docs/api",
+    "Android deep links",
+    "Send someone straight to a chapter or a single verse.",
+  ],
+  [
+    "/docs/database",
+    "Offline library",
+    "Find your notes, back up your profile and locate the Bible text.",
+  ],
+  [
+    "/docs/architecture",
+    "Inside the reader",
+    "Follow a request from the interface to the Rust core.",
+  ],
+  [
+    "/onboarding#build",
+    "Build from source",
+    "Run the desktop app or prepare an Android debug build.",
+  ],
+] as const;
+
+export default function Docs() {
   return (
-    <div className="space-y-8">
-      <Breadcrumbs items={[{ label: "Home", href: "/" }, { label: "Docs" }]} />
-      <header className="space-y-3">
-        <Badge>Docs — one topic per page</Badge>
-        <h1 className="text-3xl font-semibold tracking-tight">Developer docs</h1>
-        <p className="max-w-2xl text-muted-foreground">
-          Heavy notes, but never overloaded — pick one page. Each links to the next. Start at architecture.
-        </p>
-      </header>
-
-      <div className="grid gap-4 md:grid-cols-3">
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Architecture</CardTitle>
-            <CardDescription>Zig kit, bible_db, aikit, mobile</CardDescription>
-          </CardHeader>
-          <CardContent><Button asChild size="sm" className="w-full"><Link href="/docs/architecture">Open →</Link></Button></CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Database</CardTitle>
-            <CardDescription>Sharded DBs, manifest, ATTACH</CardDescription>
-          </CardHeader>
-          <CardContent><Button asChild size="sm" variant="outline" className="w-full"><Link href="/docs/database">Open →</Link></Button></CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Deep Links</CardTitle>
-            <CardDescription>HTTPS, metanoia://, ADB</CardDescription>
-          </CardHeader>
-          <CardContent><Button asChild size="sm" variant="outline" className="w-full"><Link href="/docs/api">Open →</Link></Button></CardContent>
-        </Card>
+    <article className="mx-auto max-w-4xl space-y-9">
+      <h1 className="text-4xl font-semibold tracking-tight sm:text-5xl">
+        Metanoia guides
+      </h1>
+      <div className="grid gap-4 sm:grid-cols-2">
+        {guides.map(([href, title, description]) => (
+          <Link
+            key={href}
+            href={href}
+            className="rounded-2xl border bg-card p-6 transition-colors hover:border-primary"
+          >
+            <h2 className="flex justify-between gap-3 text-xl font-semibold">
+              {title}
+              <span className="text-primary" aria-hidden>
+                →
+              </span>
+            </h2>
+            <p className="mt-3 leading-7 text-muted-foreground">
+              {description}
+            </p>
+          </Link>
+        ))}
       </div>
-
-      <div className="rounded-lg border bg-muted/30 p-4 text-sm text-muted-foreground">
-        Full docs also live in <code>docs/</code> (MAINTENANCE, KIT, SIGNAL_SAFETY, ZIG_DISCOVERIES). This site is the
-        curated, navigable surface.
-      </div>
-
-      <PageNav prev={{ href: "/onboarding", label: "Back: Onboarding" }} next={{ href: "/docs/architecture", label: "Next: Architecture" }} />
-    </div>
+      <section
+        id="faq"
+        className="scroll-mt-28 space-y-5 border-t pt-7 leading-7"
+      >
+        <h2 className="text-2xl font-semibold">Reading questions</h2>
+        <div id="analysis" className="scroll-mt-28">
+          <h3 className="font-semibold">How do I look up a Greek word?</h3>
+          <p className="text-muted-foreground">
+            Right-click a New Testament verse on desktop or tap it on Android.
+            Choose Study, then select a word to see its dictionary entry.
+          </p>
+        </div>
+        <div>
+          <h3 className="font-semibold">Where is Psalm 23?</h3>
+          <p className="text-muted-foreground">
+            The reader follows Septuagint numbering. Open Psalm 22 for the
+            shepherd psalm, or enter <code>Ps 23 (Heb)</code> in Go to on
+            desktop.
+          </p>
+        </div>
+      </section>
+    </article>
   );
 }

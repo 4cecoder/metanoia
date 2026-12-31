@@ -1,74 +1,88 @@
 import Link from "next/link";
-import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@bytecats/ui-kit";
-import { Breadcrumbs, PageNav } from "@/components/page-nav";
+import {
+  Commands,
+  contentArchive,
+  Guide,
+  repository,
+  Topic,
+} from "../docs/guide";
 
-export default function OnboardingPage() {
+export const metadata = { title: "Get started · Metanoia" };
+
+export default function Onboarding() {
   return (
-    <div className="space-y-8 max-w-3xl">
-      <Breadcrumbs
-        items={[{ label: "Home", href: "/" }, { label: "Build" }, { label: "Onboarding" }]}
-      />
-      <header className="space-y-3">
-        <Badge>Build — 5 min</Badge>
-        <h1 className="text-3xl font-semibold tracking-tight">Onboarding</h1>
-        <p className="text-muted-foreground">
-          One topic: get from clone to running app. No architecture dump here — that&apos;s next page.
+    <Guide
+      title="Get started"
+      intro="Open a passage, compare two editions and save a question to come back to tomorrow."
+    >
+      <Topic title="Install the reader">
+        <p>
+          Choose your device from the{" "}
+          <a href={repository + "#download-metanoia"}>download table</a>. On
+          Android, install the APK first. On Windows, extract the whole ZIP
+          before opening the app. On Mac, move the unzipped app to Applications.
         </p>
-      </header>
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Prerequisites</CardTitle>
-          <CardDescription>Same across macOS / Linux — Zig nightly, not stable</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-3 text-sm">
-          <div className="rounded bg-muted p-3 font-mono text-xs">
-            zig env  # check std_dir — should be master nightly<br />
-            # if `zig` points at Homebrew stable, grab https://ziglang.org/download nightly
-          </div>
-          <ul className="list-disc pl-5 text-muted-foreground space-y-1">
-            <li>macOS: <code>brew install gtk4 pango cairo glib sqlite3</code></li>
-            <li>Debian/Ubuntu: <code>sudo apt install libgtk-4-dev libsqlite3-dev</code></li>
-            <li>Fedora: <code>sudo dnf install gtk4-devel sqlite-devel</code></li>
-          </ul>
-          <p className="text-xs text-muted-foreground">
-            See <code>docs/GEMINI.md</code> for Zig 0.16+ IO migration and <code>docs/ZIG_DISCOVERIES.md</code> for nightly gotchas.
-          </p>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Run it</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <pre className="rounded bg-muted p-3 text-xs overflow-auto">{`git clone https://github.com/4cecoder/metanoia
-cd metanoia
-zig build run         # desktop
-# or
-./mobile/gradlew assembleDebug   # Android (Android Studio)
-`}</pre>
-          <p className="text-xs text-muted-foreground">
-            First run seeds <code>data/bible.db</code> (118 MB LXXE+NKJV+interlinear) — tracked via <code>.gitignore: !data/bible.db</code>.
-          </p>
-        </CardContent>
-      </Card>
-
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Card>
-          <CardHeader className="pb-2"><CardTitle className="text-sm">Next: Architecture</CardTitle></CardHeader>
-          <CardContent className="text-xs text-muted-foreground">Kit (12 files), bible_db split, aikit sidecars</CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="pb-2"><CardTitle className="text-sm">Stuck?</CardTitle></CardHeader>
-          <CardContent className="text-xs text-muted-foreground">Check <Link href="/docs" className="underline">Docs</Link> or open an issue with <code>zig env</code> + <code>build.zig.zon:minimum_zig_version</code></CardContent>
-        </Card>
-      </div>
-
-      <PageNav
-        prev={{ href: "/learn/corpus", label: "Back: Corpus principles" }}
-        next={{ href: "/docs/architecture", label: "Next: Docs — Architecture" }}
-      />
-    </div>
+        <p>
+          For Linux, follow the{" "}
+          <a href={repository + "/blob/master/docs/LINUX.md"}>
+            first launch instructions
+          </a>{" "}
+          for your archive. You can start reading before downloading any voice
+          packs.
+        </p>
+      </Topic>
+      <Topic title="Read John 1">
+        <p>
+          Type <strong>Jn 1:1</strong> in Go to on desktop. On Android, tap the
+          book name and choose John, then chapter 1. Turn on{" "}
+          <strong>Parallel</strong> and find the three appearances of{" "}
+          <span lang="grc">λόγος</span> in the first verse. Look across to the
+          English text each time.
+        </p>
+        <p>
+          Right-click verse 5 on desktop or tap it on Android. Save a note
+          asking where else John mentions light. Try searching for{" "}
+          <em>light</em> in English and compare John 8:12.
+        </p>
+        <Link href="/docs/voice">Listen to the chapter →</Link>
+      </Topic>
+      <Topic title="Build from source" id="build">
+        <p>
+          For development, install stable Rust with rustup. Check the{" "}
+          <a href={repository + "/blob/master/docs/DEVELOPMENT.md"}>
+            platform dependencies
+          </a>{" "}
+          and download the <a href={contentArchive}>content archive</a>. The
+          commands below assume the ZIP is in your Downloads folder.
+        </p>
+        <Commands>{`git clone https://github.com/4cecoder/metanoia.git
+cd metanoia/rust
+cargo mh status
+cargo test --workspace`}</Commands>
+        <h3 className="text-lg font-semibold">Desktop</h3>
+        <p>
+          Extract the databases so that <code>core.db</code> sits directly
+          inside <code>target/content</code>. Use a dedicated test profile to
+          keep your personal notes separate.
+        </p>
+        <Commands>{`mkdir -p target/content target/dev-profile
+unzip ~/Downloads/metanoia-content-2026.12.01.zip -d target/content
+cargo app --data-dir target/dev-profile`}</Commands>
+        <h3 className="text-lg font-semibold">Android · ARM64</h3>
+        <p>
+          Use JDK 21, Android SDK platform 35 and the Android NDK. Starting in{" "}
+          <code>rust/</code>, build the shared library before assembling the
+          APK. The staging script replaces the generated content directory under
+          Android assets.
+        </p>
+        <Commands>{`rustup target add aarch64-linux-android
+cargo install cargo-ndk
+cargo ndk -t arm64-v8a -o ../mobile/app/src/main/jniLibs build --release -p metanoia-jni
+cd ../mobile
+bash scripts/stage-content.sh ~/Downloads/metanoia-content-2026.12.01.zip
+./gradlew testDebugUnitTest assembleDebug`}</Commands>
+        <Link href="/docs/architecture">Explore the Rust core →</Link>
+      </Topic>
+    </Guide>
   );
 }

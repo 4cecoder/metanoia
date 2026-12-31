@@ -1,6 +1,5 @@
 import type { NextConfig } from "next";
 
-const isProd = process.env.NODE_ENV === "production";
 // GitHub Pages serves user/organization pages at / and project pages at /<repo>.
 // Metanoia is a project page (4cecoder/metanoia) in prod, but next dev runs at /.
 const repoBase = process.env.PAGES_BASE_PATH ?? "";

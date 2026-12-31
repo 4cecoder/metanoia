@@ -1,70 +1,54 @@
 import Link from "next/link";
-import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@bytecats/ui-kit";
-import { Breadcrumbs, PageNav } from "@/components/page-nav";
+import { Guide, Topic } from "../docs/guide";
 
-export default function LearnHub() {
+export const metadata = { title: "Reading guide · Metanoia" };
+
+export default function Learn() {
   return (
-    <div className="space-y-8">
-      <Breadcrumbs items={[{ label: "Home", href: "/" }, { label: "Learn" }]} />
-      <header className="space-y-3">
-        <Badge variant="secondary">Learn — educational material</Badge>
-        <h1 className="text-3xl font-semibold tracking-tight">Learn before you build</h1>
-        <p className="max-w-2xl text-muted-foreground">
-          Three short pages. Each does one job. No overload — tap through in order and you&apos;ll
-          land on developer docs exactly when you need them.
+    <Guide
+      title="Keep a reading journal"
+      intro="Start with five verses and one question. Save both in the reader so you can pick up the thread next time."
+    >
+      <Topic title="Read John 1:1–5">
+        <p>
+          On desktop, enter <code>Jn 1:1</code> in Go to. On Android, tap the
+          book name and choose John, then chapter 1. Choose English Bible and
+          notice how the passage moves from the Word to life to light.
         </p>
-      </header>
-
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-        <Card className="flex flex-col">
-          <CardHeader>
-            <Badge className="w-fit">1</Badge>
-            <CardTitle className="text-base">Why LXX First</CardTitle>
-            <CardDescription>Timeline: LXX 3rd c. BCE → NT quotes → MT pointed 7th–10th c.</CardDescription>
-          </CardHeader>
-          <CardContent className="mt-auto">
-            <Button asChild size="sm" className="w-full"><Link href="/history">Read — 2 min</Link></Button>
-          </CardContent>
-        </Card>
-        <Card className="flex flex-col">
-          <CardHeader>
-            <Badge className="w-fit" variant="secondary">2</Badge>
-            <CardTitle className="text-base">LXX vs Masoretic</CardTitle>
-            <CardDescription>What differs, why both matter, where DSS sides with LXX</CardDescription>
-          </CardHeader>
-          <CardContent className="mt-auto">
-            <Button asChild size="sm" variant="outline" className="w-full"><Link href="/learn/lxx-vs-mt">Compare — 2 min</Link></Button>
-          </CardContent>
-        </Card>
-        <Card className="flex flex-col">
-          <CardHeader>
-            <Badge className="w-fit" variant="outline">3</Badge>
-            <CardTitle className="text-base">Canon & Translations</CardTitle>
-            <CardDescription>82 books, primary vs comparison, interesting sources</CardDescription>
-          </CardHeader>
-          <CardContent className="mt-auto">
-            <Button asChild size="sm" variant="outline" className="w-full"><Link href="/learn/canon">Explore →</Link></Button>
-          </CardContent>
-        </Card>
-        <Card className="flex flex-col border-amber-200">
-          <CardHeader>
-            <Badge className="w-fit" variant="outline">4</Badge>
-            <CardTitle className="text-base">English Rendering</CardTitle>
-            <CardDescription>NKJV trap + Roger&apos;s PD fix (Brenton vs WEB/KJV)</CardDescription>
-          </CardHeader>
-          <CardContent className="mt-auto">
-            <Button asChild size="sm" variant="outline" className="w-full"><Link href="/learn/english">Fix English →</Link></Button>
-          </CardContent>
-        </Card>
-      </div>
-
-      <div className="rounded-lg border bg-muted/30 p-4 text-sm">
-        <span className="font-medium">Flow:</span> Learn (this page) → Why LXX First → LXX vs MT → Canon →{" "}
-        <Link href="/onboarding" className="underline">Onboarding (Build)</Link> →{" "}
-        <Link href="/docs" className="underline">Docs</Link>. Each page ends with a single Next button.
-      </div>
-
-      <PageNav next={{ href: "/history", label: "Start: Why LXX First" }} />
-    </div>
+        <Link href="/learn/corpus">Compare the Greek and English text →</Link>
+      </Topic>
+      <Topic title="Leave yourself a question">
+        <p>
+          Right-click verse 5 on desktop or tap it on Android. Highlight the
+          phrase about light, bookmark the verse and add a note.
+        </p>
+        <blockquote className="rounded-xl border bg-card p-6 font-serif text-xl italic">
+          Where else does John talk about light and darkness?
+        </blockquote>
+      </Topic>
+      <Topic title="Follow the thought">
+        <p>
+          Search for <em>light</em> in English. Read John 8:12 and add a second
+          observation to your note. Next time, return to <strong>Notes</strong>{" "}
+          on desktop or <strong>Library</strong> on Android.
+        </p>
+      </Topic>
+      <Topic title="Explore the editions">
+        <ul className="space-y-2">
+          <li>
+            <Link href="/history">Why the Septuagint?</Link>
+          </li>
+          <li>
+            <Link href="/learn/lxx-vs-mt">Compare Psalm numbers</Link>
+          </li>
+          <li>
+            <Link href="/learn/canon">Find books and editions</Link>
+          </li>
+          <li>
+            <Link href="/learn/english">Read in English</Link>
+          </li>
+        </ul>
+      </Topic>
+    </Guide>
   );
 }
