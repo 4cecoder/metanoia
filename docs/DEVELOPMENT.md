@@ -16,7 +16,7 @@ cargo mh status
 cargo test --workspace
 ```
 
-For a first run, extract the [2026.12.31 content archive](https://github.com/4cecoder/metanoia/releases/download/2026.12.31/metanoia-content-2026.12.31.zip) into `rust/target/content/` so `core.db` sits directly inside it. You can also point `METANOIA_CONTENT_DIR` at a desktop release's existing `content` folder. From `rust/`, launch the reader with `cargo app`. To keep test notes separate from your personal library, use a fresh profile instead.
+For a first run, extract the [2026.12.31.5 content archive](https://github.com/4cecoder/metanoia/releases/download/2026.12.31.5/metanoia-content-2026.12.31.5.zip) into `rust/target/content/` so `core.db` sits directly inside it. You can also point `METANOIA_CONTENT_DIR` at a desktop release's existing `content` folder. From `rust/`, launch the reader with `cargo app`. To keep test notes separate from your personal library, use a fresh profile instead.
 
 ```bash
 mkdir -p target/dev-profile
@@ -69,7 +69,7 @@ The two native tests use temporary profiles. They are skipped without the enviro
 
 ### Reproduce the frequency charts
 
-Run `python3 scripts/greek_toolkit.py rust/target/content` from the repository root with the 2026.12.31 release databases. It reads both Greek witness shards in read-only mode and regenerates [the shared toolkit](../data/greek_toolkit.json). Edit explanations in the generator. Check the generated diff, then run `bun test src/app/learn/grammar` in `site/` and the Android tests above.
+Run `python3 scripts/greek_toolkit.py rust/target/content` from the repository root with the 2026.12.31.5 release databases. It reads both Greek witness shards in read-only mode and regenerates [the shared toolkit](../data/greek_toolkit.json). Edit explanations in the generator. Check the generated diff, then run `bun test src/app/learn/grammar` in `site/` and the Android tests above.
 
 ### Prepare a release
 

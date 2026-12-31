@@ -4,7 +4,7 @@
 
 ## Install on Linux
 
-Use the [2026.12.31 x86-64 archive](https://github.com/4cecoder/metanoia/releases/download/2026.12.31/Metanoia-2026.12.31-linux-x64.tar.gz) on an Intel or AMD computer with glibc 2.35 or newer. Check with `getconf GNU_LIBC_VERSION`. This archive includes the offline library and installs under your home folder. It does not support Alpine’s musl or ARM devices.
+Use the [2026.12.31.5 x86-64 archive](https://github.com/4cecoder/metanoia/releases/download/2026.12.31.5/Metanoia-2026.12.31.5-linux-x64.tar.gz) on an Intel or AMD computer with glibc 2.35 or newer. Check with `getconf GNU_LIBC_VERSION`. This archive includes the offline library and installs under your home folder. It does not support Alpine’s musl or ARM devices.
 
 The reader needs a graphical desktop, graphics drivers, ALSA and keyboard libraries. If it exits with a missing **libxkbcommon-x11** message, install the matching package below.
 
@@ -14,16 +14,16 @@ The reader needs a graphical desktop, graphics drivers, ALSA and keyboard librar
 | Fedora 45 | `libxkbcommon-x11` | `alsa-lib` |
 | Gentoo | `x11-libs/libxkbcommon` with X11 support | `media-libs/alsa-lib` |
 
-1. Save the [archive](https://github.com/4cecoder/metanoia/releases/download/2026.12.31/Metanoia-2026.12.31-linux-x64.tar.gz) and [SHA256SUMS](https://github.com/4cecoder/metanoia/releases/download/2026.12.31/SHA256SUMS) together in a new directory.
+1. Save the [archive](https://github.com/4cecoder/metanoia/releases/download/2026.12.31.5/Metanoia-2026.12.31.5-linux-x64.tar.gz) and [SHA256SUMS](https://github.com/4cecoder/metanoia/releases/download/2026.12.31.5/SHA256SUMS) together in a new directory.
 2. Open a terminal there and run the following as your regular user.
 3. Start **Metanoia** from the application launcher or run `~/.local/bin/metanoia`.
 
 ```bash
 (
   set -e
-  grep -F '  Metanoia-2026.12.31-linux-x64.tar.gz' SHA256SUMS | sha256sum -c -
-  tar -xzf Metanoia-2026.12.31-linux-x64.tar.gz
-  ./Metanoia-2026.12.31-linux-x64/install-linux.sh
+  grep -F '  Metanoia-2026.12.31.5-linux-x64.tar.gz' SHA256SUMS | sha256sum -c -
+  tar -xzf Metanoia-2026.12.31.5-linux-x64.tar.gz
+  ./Metanoia-2026.12.31.5-linux-x64/install-linux.sh
 )
 ```
 

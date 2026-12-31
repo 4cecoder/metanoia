@@ -8,6 +8,12 @@ On desktop, choose **Books** to browse or type a reference into **Go to** and pr
 
 If you remember just a few words, choose **Search**. On desktop, type in the top bar and press Enter. In a narrow window, the magnifying glass opens the search box. Start with **English Bible** for an English phrase. If the phrase gives no results, try a single distinctive word. Searching for `shepherd` can help you find both the familiar psalm and Jesus’ teaching in John 10.
 
+## Update Android
+
+Open Metanoia while online. The reader checks for updates when it opens or returns to the foreground, at most once every five minutes. When an update is available, the app downloads and checks the full APK. Tap **Install** and confirm in Android. If the system asks you to allow installs from this source, return to the reader after choosing whether to allow it.
+
+If you dismissed the prompt, use the [Android download](../README.md#download-metanoia). Back up your profile first. Install over the existing app to retain its private storage. If Android reports a signing conflict, keep the installed copy and check which build you have before proceeding.
+
 ## Keep multiple passages open on Android
 
 Use **build 04** or later. Install the update over the previous version to keep app data. Passages already overwritten by an earlier build cannot be reconstructed.
