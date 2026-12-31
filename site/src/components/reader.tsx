@@ -25,7 +25,7 @@ export function Reader() {
     >
       <div className="flex items-center gap-3 border-b pb-5">
         <BookOpen size={18} className="text-primary" />
-        <span className="font-serif text-xl">John 1:{index + 1}</span>
+        <span className="font-semibold text-lg">John 1:{index + 1}</span>
         <button
           className="ml-auto rounded-full border p-2"
           aria-label="Previous verse"
@@ -43,12 +43,31 @@ export function Reader() {
       </div>
       <div aria-live="polite" className="pt-6 sm:min-h-72">
         <p className="eyebrow">Greek</p>
-        <p lang="grc" className="mt-3 font-serif text-2xl leading-relaxed">
-          {greek}
+        <p
+          lang="grc"
+          className="mt-3 font-serif text-[22px] leading-relaxed text-scripture"
+        >
+          {greek.split(/(λόγος)/).map((part, i) =>
+            part === "λόγος" ? (
+              <span className="text-gold" key={i}>
+                {part}
+              </span>
+            ) : (
+              part
+            ),
+          )}
         </p>
         <p className="eyebrow mt-6">World English Bible</p>
-        <p className="mt-3 font-serif text-xl leading-relaxed text-muted-foreground">
-          {english}
+        <p className="mt-3 font-serif text-[19px] leading-relaxed text-scripture">
+          {english.split(/(Word)/).map((part, i) =>
+            part === "Word" ? (
+              <span className="text-gold" key={i}>
+                {part}
+              </span>
+            ) : (
+              part
+            ),
+          )}
         </p>
       </div>
     </section>

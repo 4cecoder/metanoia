@@ -4,13 +4,17 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
+    "dev": "node wasm/prepare.mjs && next dev",
+    "build": "node wasm/prepare.mjs && next build",
     "start": "serve out",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src"
   },
   "dependencies": {
+    "@bytecats/ui-kit": "file:./vendor/ui-kit",
+    "@fontsource-variable/inter": "^6.0.2",
+    "@fontsource-variable/literata": "^6.0.3",
+    "@fontsource-variable/noto-serif": "^6.0.2",
     "lucide-react": "0.577.0",
     "next": "^16.5.3",
     "react": "^19.3.1",

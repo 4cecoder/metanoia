@@ -9,6 +9,13 @@ export default function Learn() {
       title="Keep a reading journal"
       intro="Start with five verses and one question. Save both in the reader so you can pick up the thread next time."
     >
+      <Topic title="Study Greek grammar">
+        <p>
+          Follow a word from its sentence to its ending, then try a question and
+          a spelling exercise.
+        </p>
+        <Link href="/learn/grammar">Open Greek Grammar →</Link>
+      </Topic>
       <Topic title="Read John 1:1–5">
         <p>
           On desktop, enter <code>Jn 1:1</code> in Go to. On Android, tap the

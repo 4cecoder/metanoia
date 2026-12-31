@@ -1,6 +1,12 @@
-# Metanoia
+# Metanoia · Offline Bible study and Biblical Greek
 
-Read the Bible in English, open the Greek New Testament beside it, and keep your questions with the verses that prompted them. Metanoia includes the text on your device, so you can keep reading offline.
+Read the **Greek New Testament** beside the World English Bible, search Brenton’s English translation of the **Septuagint**, and keep notes with the verses that prompted them. The installed reader keeps Scripture on your device. Narration is optional.
+
+**[Download Metanoia](#download-metanoia)** · [Learn Koine Greek online](https://4cecoder.github.io/metanoia/learn/grammar/) · [Reading guide](docs/READING.md) · [Developer guide](docs/DEVELOPMENT.md)
+
+| [Read John 1 side by side](#spend-five-minutes-in-john-1) | [Try the Greek course](https://4cecoder.github.io/metanoia/learn/grammar/) |
+| :---: | :---: |
+| [<img src="docs/images/john-1-parallel.png" width="264" alt="Desktop Bible reader with John 1 aligned in Greek and English">](docs/images/john-1-parallel.png) | [<img src="docs/images/greek-lab.png" width="480" alt="Metanoia’s interactive Biblical Greek course in a browser">](docs/images/greek-lab.png) |
 
 ## Download Metanoia
 
@@ -12,7 +18,13 @@ Read the Bible in English, open the Greek New Testament beside it, and keep your
 | Other Linux, 64-bit Intel or AMD | [Linux archive](https://github.com/4cecoder/metanoia/releases/download/2026.12.01/Metanoia-2026.12.01-linux-x64.tar.gz) | Extract the folder and follow the [first launch instructions](docs/LINUX.md#older-linux-archive). |
 | Android | [Android APK](https://github.com/4cecoder/metanoia/releases/download/2026.12.13/metanoia-android-2026.12.13.apk) | Open the downloaded APK on your phone and choose **Install**. |
 
-The [Gentoo build](https://github.com/4cecoder/metanoia/releases/tag/gentoo-2026.12.25) includes a launcher and guided speech setup. Windows, Mac and the older Linux archive are from [2026.12.01](https://github.com/4cecoder/metanoia/releases/tag/2026.12.01). The [2026.12.13 release](https://github.com/4cecoder/metanoia/releases/tag/2026.12.13) includes the Android app and optional voices.
+These downloads come from separate releases for [Android](https://github.com/4cecoder/metanoia/releases/tag/2026.12.13), [Gentoo](https://github.com/4cecoder/metanoia/releases/tag/gentoo-2026.12.25) and [other desktops](https://github.com/4cecoder/metanoia/releases/tag/2026.12.01). On iPhone or iPad, open the [web course](https://4cecoder.github.io/metanoia/learn/grammar/). The [manual iOS build](docs/DEVELOPMENT.md#ios) produces an unsigned developer package.
+
+## Learn Biblical Greek
+
+Start with **λόγος** in John 1:1. Can you find the letter **λ**? The [Greek course](https://4cecoder.github.io/metanoia/learn/grammar/) introduces one idea at a time through 28 short lessons. Practice the alphabet, search 5,523 Strong’s Greek entries, or start with the word and verse of the day. [See how daily review works](docs/GREEK.md).
+
+**New in the source tree.** The downloads above predate the Greek course in the desktop and Android apps, the latest [voice cloning improvements](docs/DEVELOPMENT.md#speech-performance), and the Android fix that keeps reading tabs when you switch pages or restart the app. [Build from source](docs/DEVELOPMENT.md) to try those changes.
 
 ## Spend five minutes in John 1
 
@@ -21,14 +33,12 @@ The [Gentoo build](https://github.com/4cecoder/metanoia/releases/tag/gentoo-2026
 3. **Save a question.** Right-click verse 5 on desktop or tap it on Android. Add a note such as “Where else does John talk about light and darkness?” Bookmark the verse so you can come back to it.
 4. **Follow the thought.** Open **Search** and try `light` in English. Read John 8:12 alongside your note. What does Jesus say about light there?
 
-<img src="docs/images/john-1-parallel.png" width="680" alt="John 1 in Metanoia with Greek on the left and English on the right, aligned verse by verse">
-
 ## What would you like to do next?
 
 - **Find a passage you half remember.** Try `living water` in English and compare the conversation at the well in John 4 with the invitation in John 7.
 - **Explore a Greek word.** Choose **Study** on a New Testament verse and select a word to read its dictionary entry.
 - **Listen as you read.** Tap the headphones on Android or open **Voice** on desktop. On Gentoo, choose **Voice → Narrate → Install speech models** (884 MB on a fresh install). [Try a narrator, add a pack or record your own voice](docs/LINUX.md#listen-on-gentoo).
 
-The Old Testament uses Brenton’s English translation of the Septuagint, even when **Greek Bible** is selected. The [guide to editions and Psalm numbers](docs/READING.md#texts-and-psalm-numbers) explains why the shepherd psalm is numbered 22 here.
+In the desktop releases, the Old Testament uses Brenton’s English translation of the Septuagint, even when **Greek Bible** is selected. The [guide to editions and Psalm numbers](docs/READING.md#texts-and-psalm-numbers) explains why the shepherd psalm is numbered 22 here.
 
-[Reading guide](docs/READING.md) · [All documentation](docs/index.md) · [Contributing and building from source](docs/DEVELOPMENT.md)
+[Project website](https://4cecoder.github.io/metanoia/) · [All documentation](docs/index.md) · [Contributing and building from source](docs/DEVELOPMENT.md)

@@ -4,6 +4,8 @@
 
 ## Using the app
 
+- [Learn Biblical Greek](GREEK.md) with the [web course](https://4cecoder.github.io/metanoia/learn/grammar/), alphabet, vocabulary cards and daily readings. See [text sources and licenses](GREEK.md#texts-and-credits).
+
 - [Read John 1](../README.md#spend-five-minutes-in-john-1) with Greek and English side by side.
 - [Reading guide](READING.md) covers search, study, notes, Psalm numbers and [narration by release](READING.md#listen-to-a-chapter).
 - [Install the Gentoo build](LINUX.md#install-on-gentoo), [set up narration and voice cloning](LINUX.md#listen-on-gentoo) or [open the older Linux archive](LINUX.md#older-linux-archive).
@@ -13,6 +15,9 @@
 
 | Task | Reference |
 | --- | --- |
+| Build the web course | [Next.js, WebAssembly and GitHub Pages](DEVELOPMENT.md#website), [lesson data](GREEK.md#texts-and-credits) |
+| Work on mobile | [Android and JNI](DEVELOPMENT.md#android), [manual iOS builds](DEVELOPMENT.md#ios) |
+| Measure custom voice generation | [Qwen3-TTS tests and timing](DEVELOPMENT.md#speech-performance) |
 | Run the app and tests | [Developer guide](DEVELOPMENT.md), [test harness](DEVELOPMENT.md#the-metanoia-harness), [UI scenarios](../rust/scenarios/) |
 | Understand the architecture | [Rust migration decisions](RUST_MIGRATION.md), [visual design and accessibility](DESIGN_SYSTEM.md) |
 | Find work in progress | [Tasks](../rust/migration/tasks.toml), [feature parity](../rust/migration/parity.toml), [acceptance scenarios](USE_CASES.md) |

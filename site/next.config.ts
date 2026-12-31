@@ -5,6 +5,7 @@ import type { NextConfig } from "next";
 const repoBase = process.env.PAGES_BASE_PATH ?? "";
 
 const nextConfig: NextConfig = {
+  env: { NEXT_PUBLIC_BASE_PATH: repoBase },
   // Static export for GitHub Pages — no Node server at runtime.
   // Matches septcheck/frontend/next.config.ts and FedoraBible's public/ static model.
   output: "export",

@@ -1,3 +1,4 @@
+import { Button } from "@bytecats/ui-kit";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -11,9 +12,9 @@ import { Reader } from "@/components/reader";
 const guides = [
   [
     Languages,
-    "Compare the texts",
-    "Trace a Greek word across verses and open its dictionary entry.",
-    "/learn/corpus",
+    "Study Greek grammar",
+    "Explore a passage, learn one grammar term and practice the Greek spelling.",
+    "/learn/grammar",
   ],
   [
     Headphones,
@@ -35,22 +36,25 @@ export default function Home() {
       <div className="grid items-center gap-12 py-6 md:grid-cols-2 lg:gap-20 lg:py-14">
         <section>
           <p className="eyebrow">Offline Bible study</p>
-          <h1 className="mt-6 text-5xl leading-[1.04] tracking-tight sm:text-6xl lg:text-[4.6rem]">
+          <h1 className="mt-6 text-[clamp(2.2rem,5vw,4rem)] leading-[1.08] tracking-[-0.055em]">
             Read Scripture
             <br />
-            <em className="text-primary">side by side.</em>
+            <span className="text-primary">side by side.</span>
           </h1>
           <p className="mt-6 max-w-md text-lg leading-relaxed text-muted-foreground">
             Explore the Greek New Testament alongside English and read Brenton’s
             Septuagint. Keep the text and your notes on your device.
           </p>
           <div className="mt-8 flex flex-wrap items-center gap-6">
-            <a
-              className="flex items-center gap-2 rounded-lg bg-primary px-5 py-3 font-semibold text-background hover:text-background hover:opacity-90"
-              href="#download"
+            <Button
+              asChild
+              size="lg"
+              className="h-12 px-5 text-base font-semibold hover:text-primary-foreground"
             >
-              <Download size={18} /> Get Metanoia
-            </a>
+              <a href="#download">
+                <Download /> Get Metanoia
+              </a>
+            </Button>
             <Link href="/learn" className="flex items-center gap-2">
               Start reading <ArrowRight size={17} />
             </Link>

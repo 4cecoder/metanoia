@@ -4,6 +4,8 @@
 
 The desktop reader uses Rust, egui and wgpu. Android uses Kotlin and Compose with the Rust core via JNI. Desktop narration and voice cloning use a separate speech worker. The [migration notes](RUST_MIGRATION.md) describe the design and planned work. For the controls a reader can use today, check [the release guide](READING.md).
 
+[Desktop](#build-and-run) · [Website](#website) · [Android](#android) · [iOS](#ios) · [Speech performance](#speech-performance) · [Content](#build-content-from-source)
+
 ## Build and run
 
 Use a stable Rust toolchain and start at the repository root. The [Linux build job](../.github/workflows/release.yml) uses `libx11-dev libxcursor-dev libxrandr-dev libxi-dev libxkbcommon-dev libwayland-dev libasound2-dev` on Ubuntu.
@@ -22,6 +24,56 @@ cargo app --data-dir target/dev-profile
 ```
 
 The [Cargo aliases](../rust/.cargo/config.toml) work from `rust/` and its subdirectories. For Linux launcher changes, run `packaging/test-install-linux.sh` from the repository root. An optional path to an extracted release exercises the real payload in a temporary home.
+
+## Website
+
+The [Next.js site](../site/) exports static HTML for GitHub Pages. The [Greek course](GREEK.md) shares lesson data with the native apps. Its spelling exercise uses a [WebAssembly module](../site/wasm/). Use Node 24, Bun 1.3.14, Clang and LLD to match the [Pages workflow](../.github/workflows/pages.yml).
+
+From the repository root, run the following commands. For local development, use `bun run dev` after installing dependencies and building WebAssembly.
+
+```bash
+cd site
+bun install --frozen-lockfile
+sh wasm/build.sh
+bun run lint
+bun run typecheck
+PAGES_BASE_PATH=/metanoia bun run build
+```
+
+To test the project URL from `site/`, mount the exported files under the same path as production.
+
+```bash
+preview_dir=$(mktemp -d)
+ln -s "$PWD/out" "$preview_dir/metanoia"
+python3 -m http.server 8080 --bind 127.0.0.1 --directory "$preview_dir"
+```
+
+Open [the local course](http://127.0.0.1:8080/metanoia/learn/grammar/). Check a lesson, grade a card and reload to confirm progress survives. The Pages workflow deploys `site/out` on matching pushes to `master` and supports a manual run. The export must retain `.well-known/assetlinks.json` for Android links.
+
+## Android
+
+Use JDK 21 and the Android SDK. From the repository root, run `cd mobile` and `./gradlew testDebugUnitTest` to match [Kotlin CI](../.github/workflows/kotlin-ci.yml). The [Gradle configuration](../mobile/app/build.gradle.kts) stages the Greek course data. The reader also needs content databases and the Rust JNI library for your device ABI.
+
+- [Content staging script](../mobile/scripts/stage-content.sh) takes the path to a content ZIP and replaces the staged databases in `mobile/app/src/main/assets/content`.
+- [Native bridge](../rust/apps/metanoia-jni/) provides the Rust side of the Android reader. Run `cargo test -p metanoia-jni` from `rust/` for host checks.
+- For a reading tab regression check, open two passages, switch to Library, return to the reader, then restart the app. Verify that both passages are still available.
+
+## iOS
+
+The [iOS workflow](../.github/workflows/release-ios.yml) runs manually. From GitHub Actions, choose **release-ios → Run workflow**. It generates the Xcode project from [project.yml](../ios/Metanoia/project.yml), archives the app and uploads an unsigned IPA as `metanoia-ios-unsigned`. Only a manual run on a tag attaches the IPA to a release. Device installation requires signing.
+
+## Speech performance
+
+Run these commands in `rust/`. The first checks the predictor, sampler and Android integration on the host. The release tests require [local Qwen3 model files](LINUX.md#listen-on-gentoo). The clone test also needs the reference recording used by the [pipeline tests](../rust/engines/metanoia-qwen/tests/e2e_pipeline.rs).
+
+```bash
+cargo test -p metanoia-qwen -p metanoia-jni --lib --test sampling --test perf_tdd --test android_tts_perf_tdd
+export METANOIA_MODEL_DIR="$HOME/.local/share/metanoia/models/qwen3"
+cargo test --release -p metanoia-qwen --test codec_decode priming_preserves_next_waveform -- --ignored --nocapture
+cargo test --release -p metanoia-qwen --test e2e_pipeline clone_latency -- --ignored --nocapture
+```
+
+The decoder test checks that skipping discarded audio during voice preparation preserves the next waveform. Compare the first synthesis with a second passage using the same voice. Measure time to first audio separately from real-time factor (generation time divided by audio duration). A factor below 1 means synthesis kept ahead of playback on that run. On Android, test an uncached passage on the phone as well. Replaying a cached verse bypasses synthesis.
 
 ## The Metanoia harness
 
@@ -79,7 +131,9 @@ rust/
   apps/        desktop (egui), glass (Navier-Stokes liquid glass), ui (design system), jni (Android)
   tools/       harness (mh), qwen-oracle (parity goldens)
 mobile/        Android Compose UI (Kotlin), bridging to rust/apps/metanoia-jni
-data/          bible.db + reference voices (content pack sources)
+site/          Next.js course and documentation, static export to GitHub Pages
+ios/           XcodeGen project and Swift UI
+data/          Greek course JSON, reference voices and content pack sources
 docs/          guides and historical records
 ```
 

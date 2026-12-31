@@ -1,65 +1,133 @@
 @import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/literata";
+@import "@fontsource-variable/noto-serif";
+@source "../../vendor/ui-kit/src/components/ui/button.tsx";
+
+/* docs/DESIGN_SYSTEM.md • Tokyo Night Glass and Day */
 @theme inline {
+  --font-sans: "Inter Variable", sans-serif;
+  --font-serif: "Literata Variable", "Noto Serif Variable", serif;
   --color-background: var(--paper);
   --color-foreground: var(--ink);
-  --color-primary: var(--gold);
+  --color-primary: var(--accent);
+  --color-primary-foreground: var(--on-accent);
+  --color-ring: var(--accent);
   --color-muted-foreground: var(--quiet);
   --color-card: var(--panel);
-  --color-muted: var(--line);
+  --color-muted: var(--selection);
   --color-border: var(--line);
+  --color-scripture: var(--scripture);
+  --color-gold: var(--gold);
+  --radius-lg: 10px;
+  --radius-2xl: 14px;
 }
 :root {
   color-scheme: dark;
-  --paper: #0d1b1c;
-  --ink: #faf5e9;
-  --quiet: #b2c4c1;
-  --panel: #152829;
-  --line: #314445;
-  --gold: #e9bc79;
+  --paper: #0b0d1a;
+  --ink: #c8d3f5;
+  --scripture: #e4e8ff;
+  --quiet: #a5afd2;
+  --panel: rgba(26, 28, 44, 0.55);
+  --line: rgba(125, 207, 255, 0.28);
+  --accent: #7dcfff;
+  --on-accent: #0b0d1a;
+  --teal: #4fd6be;
+  --gold: #e0af68;
+  --selection: rgba(130, 170, 255, 0.18);
+  --shadow: rgba(0, 0, 0, 0.45);
 }
 html[data-ui-theme="neutral"] {
   color-scheme: light;
-  --paper: #faf8f1;
-  --ink: #112d2f;
-  --quiet: #486362;
-  --panel: #fffefa;
-  --line: #d8d9ce;
-  --gold: #905817;
+  --paper: #e9ecf5;
+  --ink: #1f2335;
+  --scripture: #14182a;
+  --quiet: #505878;
+  --panel: rgba(255, 255, 255, 0.55);
+  --line: rgba(42, 96, 160, 0.22);
+  --accent: #11629c;
+  --on-accent: white;
+  --teal: #076c62;
+  --gold: #895612;
+  --selection: rgba(58, 100, 200, 0.14);
+  --shadow: rgba(30, 40, 80, 0.18);
 }
 @layer base {
   * {
     border-color: var(--line);
   }
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 4px;
+  }
+  ::selection {
+    background: var(--selection);
+  }
   body {
-    background: radial-gradient(ellipse at 79% 22%, #58988c1c, transparent 45%);
+    font-family: "Inter Variable", sans-serif;
+    font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
+    background:
+      radial-gradient(ellipse at 94% 25%, #4fd6be1f, transparent 37%),
+      radial-gradient(ellipse at 63% 38%, #4278d62b, transparent 45%),
+      radial-gradient(ellipse at 5% 85%, #327cea19, transparent 46%);
+    background-attachment: fixed;
   }
   a,
   button {
     cursor: pointer;
-    transition:
-      color 0.18s,
-      background-color 0.18s;
   }
   a:hover,
   button:hover {
-    color: var(--gold);
+    color: var(--accent);
+  }
+  option {
+    background: var(--paper);
   }
   pre {
     overflow: auto;
   }
-  main > div[class*="max-w-"] {
-    margin-inline: auto;
-  }
   h1,
   h2 {
-    font-family: Georgia, serif;
+    font-weight: 600;
+    letter-spacing: -0.035em;
+    color: var(--scripture);
+  }
+  [lang="grc"],
+  [lang="el"] {
+    font-family: "Noto Serif Variable", serif;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    a,
+    button {
+      transition:
+        color 160ms ease-out,
+        background-color 160ms ease-out;
+    }
   }
 }
+[lang="grc"].font-serif {
+  font-family: "Noto Serif Variable", serif;
+}
+.bg-card,
+body > header {
+  background-color: var(--panel);
+  backdrop-filter: blur(20px);
+}
+section.bg-card {
+  box-shadow:
+    inset 0 1px 0 #ffffff12,
+    0 20px 65px -25px var(--shadow);
+}
 .eyebrow {
-  font-size: 0.71rem;
+  font-size: 0.75rem;
   font-weight: 600;
-  letter-spacing: 0.17em;
+  letter-spacing: 0.13em;
   text-transform: uppercase;
-  color: var(--gold);
+  color: var(--teal);
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
 }

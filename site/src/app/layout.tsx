@@ -4,14 +4,21 @@ import { SiteHeader } from "@/components/site-header";
 import { SiteFooter } from "@/components/site-footer";
 
 export const metadata: Metadata = {
+  icons: { icon: process.env.NEXT_PUBLIC_BASE_PATH + "/icon.svg" },
   title: "Metanoia — Greek Bible Study (LXX + GNT)",
   description:
-    "Read the Septuagint and Greek New Testament alongside English translations. Explore study tools, downloads and developer guides.",
+    "Read the Greek New Testament alongside English, explore Brenton’s Septuagint, and learn Biblical Greek with guided lessons and Strong’s flashcards.",
   metadataBase: new URL("https://4cecoder.github.io/metanoia"),
   openGraph: {
     title: "Metanoia — Septuagint-first Bible Study",
     description:
-      "LXX + GNT as primary roots. Compare Greek and English passages.",
+      "Explore Bible study tools, parallel Greek and English passages, and free Biblical Greek lessons.",
+    images: [
+      {
+        url: "https://4cecoder.github.io/metanoia/greek-lab.png",
+        alt: "Metanoia Biblical Greek learning studio",
+      },
+    ],
     type: "website",
   },
 };
