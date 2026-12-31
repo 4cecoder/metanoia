@@ -689,9 +689,9 @@ fn central(
                 ),
                 // Stats and Settings have no scroll area of their own; without one they spill under
                 // the status pill on short windows (QA 2026-11-29, 520x360).
-                Tab::Stats => {
-                    scrolling(ui, "stats", |ui| views::stats::content(ui, state, actions))
-                }
+                Tab::Stats => scrolling(ui, "stats", |ui| {
+                    views::stats::content(ui, state, actions, user_db)
+                }),
                 Tab::Settings => scrolling(ui, "settings", |ui| {
                     views::settings::content(ui, state, catalog, actions);
                 }),

@@ -49,6 +49,7 @@ internal enum class LessonStep {
 internal val greekUnits = listOf(
     "First letters", "Read a word", "Sentence roles", "How verbs work",
     "Time and commands", "More verb forms", "Reading practice",
+    "Reading the structure", "Particles and connections", "Conjugating verbs", "Translate into English",
 )
 
 internal const val LESSONS_PER_UNIT = 4

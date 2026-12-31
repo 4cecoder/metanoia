@@ -545,6 +545,7 @@ private fun StatsCard(state: CoreState, titles: Map<String, String>) {
                 Stat("${stats.booksRead}", "books")
                 Stat("${stats.readsLast7Days}", "this week")
             }
+            GreekStatsSummary()
             stats.mostReadBooks.firstOrNull()?.let {
                 Text(
                     "Most read: ${titles[it.book] ?: it.book}",

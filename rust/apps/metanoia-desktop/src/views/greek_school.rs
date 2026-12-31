@@ -14,6 +14,8 @@ use super::set_label;
 
 #[path = "greek_school/cards.rs"]
 mod cards;
+#[path = "greek_school/passages.rs"]
+mod passages;
 use cards::{Deck, Mode};
 
 #[derive(Deserialize)]
@@ -44,11 +46,14 @@ enum Page {
     Index,
     Stage(usize),
     Cards(Mode),
+    Passages(passages::Screen),
+    Report,
+    Transfer,
     Lesson(usize, Step),
 }
 
 const STAGE_SIZE: usize = 4;
-const STAGES: [&str; 7] = [
+const STAGES: [&str; 11] = [
     "First letters",
     "Read a word",
     "Sentence roles",
@@ -56,6 +61,10 @@ const STAGES: [&str; 7] = [
     "Time and commands",
     "More verb forms",
     "Reading practice",
+    "Reading the structure",
+    "Particles and connections",
+    "Conjugating verbs",
+    "Translate into English",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -109,15 +118,13 @@ pub(super) fn entry(ui: &mut Ui) {
     });
 }
 
-/// Return true while the school owns the Study panel.
-pub(super) fn show(ui: &mut Ui, user_db: &Path) -> bool {
+fn load(ui: &mut Ui, user_db: &Path) -> Session {
     let mut session = ui
         .data(|d| d.get_temp::<Session>(session_id()))
         .unwrap_or_default();
-    let page = session.page;
     // Persist by lesson ID so edits to the course order preserve progress.
-    let progress = user_db.with_file_name("greek_school_progress.json");
     if !session.loaded {
+        let progress = user_db.with_file_name("greek_school_progress.json");
         if let Ok(bytes) = std::fs::read(&progress) {
             session.completed = serde_json::from_slice(&bytes).unwrap_or_default();
             if let Ok(lessons) = LESSONS.as_ref() {
@@ -129,10 +136,23 @@ pub(super) fn show(ui: &mut Ui, user_db: &Path) -> bool {
         session.deck = Deck::load(user_db);
         session.loaded = true;
     }
+    session
+}
+
+pub(super) fn stats(ui: &mut Ui, user_db: &Path) {
+    let session = load(ui, user_db);
+    metanoia_ui::section_header(ui, "Greek study today");
+    session.deck.report(ui);
+    ui.data_mut(|d| d.insert_temp(session_id(), session));
+}
+
+/// Return true while the school owns the Study panel.
+pub(super) fn show(ui: &mut Ui, user_db: &Path) -> bool {
+    let mut session = load(ui, user_db);
+    let page = session.page;
     if page == Page::Study {
         if session.deck.reminder(ui) {
-            session.deck.open(Mode::Review);
-            session.go(Page::Cards(Mode::Review));
+            session.go(Page::Report);
         }
         session.deck.persist(user_db);
         ui.data_mut(|d| d.insert_temp(session_id(), session));
@@ -142,7 +162,12 @@ pub(super) fn show(ui: &mut Ui, user_db: &Path) -> bool {
     ui.horizontal_wrapped(|ui| {
         let (label, parent) = match page {
             Page::Study | Page::Index => ("Back to Study", Page::Study),
-            Page::Stage(_) | Page::Cards(_) => ("Course", Page::Index),
+            Page::Stage(_)
+            | Page::Transfer
+            | Page::Report
+            | Page::Passages(passages::Screen::List)
+            | Page::Cards(_) => ("Course", Page::Index),
+            Page::Passages(screen) => screen.back(),
             Page::Lesson(i, Step::Word) => ("Stage lessons", Page::Stage(i / STAGE_SIZE)),
             Page::Lesson(i, Step::Explain) => ("Back", Page::Lesson(i, Step::Word)),
             Page::Lesson(i, _) => ("Review", Page::Lesson(i, Step::Explain)),
@@ -150,7 +175,13 @@ pub(super) fn show(ui: &mut Ui, user_db: &Path) -> bool {
         if button(ui, label, false) {
             session.go(parent);
         }
-        if matches!(page, Page::Lesson(..)) && button(ui, "Course", false) {
+        if matches!(
+            page,
+            Page::Lesson(..)
+                | Page::Passages(passages::Screen::Unit(..))
+                | Page::Passages(passages::Screen::Whole(_))
+        ) && button(ui, "Course", false)
+        {
             session.go(Page::Index);
         }
     });
@@ -165,10 +196,22 @@ pub(super) fn show(ui: &mut Ui, user_db: &Path) -> bool {
                 ui.label("Could not load the bundled Greek lessons.");
                 return;
             };
-            if session.save_failed {
+            if session.save_failed || session.deck.failed {
                 ui.label("Could not save progress. Check that your profile folder is writable.");
             }
             match page {
+                Page::Passages(screen) => passages::show(ui, &mut session, screen),
+                Page::Transfer => session.deck.transfer(ui, &mut session.completed, user_db),
+                Page::Report => {
+                    ui.label(RichText::new("Greek study today").size(size::XL).strong());
+                    session.deck.report(ui);
+                    session.deck.recent(ui);
+                    passages::review_button(ui, &mut session);
+                    if button(ui, "Review cards", false) {
+                        session.deck.open(Mode::Review);
+                        session.go(Page::Cards(Mode::Review));
+                    }
+                }
                 Page::Cards(mode) => session.deck.show(ui, mode),
                 Page::Index => index(ui, &mut session, lessons),
                 Page::Stage(n) => stage(ui, &mut session, lessons, n),
@@ -177,7 +220,11 @@ pub(super) fn show(ui: &mut Ui, user_db: &Path) -> bool {
             }
         });
     if session.completed.len() != before {
-        session.save_failed = save_json(&progress, &session.completed).is_err();
+        session.save_failed = save_json(
+            &user_db.with_file_name("greek_school_progress.json"),
+            &session.completed,
+        )
+        .is_err();
     }
     session.deck.persist(user_db);
     if session.page != page {
@@ -227,6 +274,17 @@ fn index(ui: &mut Ui, session: &mut Session, lessons: &[Lesson]) {
             ));
         } else {
             ui.label("Course complete · Review any lesson");
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        if button(ui, "Passage study", false) {
+            session.go(Page::Passages(passages::Screen::List));
+        }
+        if button(ui, "Transfer progress", false) {
+            session.go(Page::Transfer);
+        }
+        if button(ui, "Daily report", false) {
+            session.go(Page::Report);
         }
     });
     if let Some(mode) = session.deck.menu(ui) {
@@ -338,6 +396,7 @@ fn lesson(ui: &mut Ui, session: &mut Session, lessons: &[Lesson], i: usize, step
                     let correct = option == &l.correct;
                     if correct {
                         session.completed.insert(l.id.clone());
+                        session.deck.finish_lesson(&l.id);
                     }
                     session.go(Page::Lesson(i, Step::Feedback(correct)));
                 }
@@ -449,6 +508,10 @@ mod tests {
         h.set_size(egui::vec2(840.0, 740.0));
         click(&mut h, "Course");
         h.get_by_label(&format!("1 of {} lessons complete", lessons.len()));
+        click(&mut h, "Daily report");
+        h.get_by_label("Lessons completed · 1");
+        h.get_by_label("Cards graded · 1");
+        click(&mut h, "Course");
         click(&mut h, "Continue");
         h.get_by_label(&lessons[1].title);
         click(&mut h, "Course");

@@ -71,6 +71,23 @@ internal fun GreekSchool(close: () -> Unit) {
         GreekCards { cards = false }
         return
     }
+    var passages by rememberSaveable { mutableStateOf(false) }
+    var report by rememberSaveable { mutableStateOf(false) }
+    if (passages) {
+        GreekPassageStudy { passages = false }
+        return
+    }
+    if (report) {
+        GreekStudyReport { report = false }
+        return
+    }
+    var transfer by rememberSaveable { mutableStateOf(false) }
+    if (transfer) {
+        GreekTransfer(onMerged = {
+            completed = prefs.getStringSet("completed", null).orEmpty().toSet()
+        }) { transfer = false }
+        return
+    }
     val course = lessons
     val index = course?.indexOfFirst { it.id == selected } ?: -1
     var unit by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -113,6 +130,7 @@ internal fun GreekSchool(close: () -> Unit) {
                     step = step,
                     advance = { step = it },
                     onCorrect = {
+                        prefs.recordStudy(StudyKind.LESSON, course[index].id)
                         completed = completed + course[index].id
                         prefs.edit().putStringSet("completed", completed).apply()
                     },
@@ -154,6 +172,13 @@ internal fun GreekSchool(close: () -> Unit) {
                 }
                 OutlinedButton(onClick = { cards = true }, modifier = Modifier.fillMaxWidth()) {
                     Text("Alphabet & vocabulary cards")
+                }
+                OutlinedButton(onClick = { passages = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Study a passage")
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    TextButton(onClick = { report = true }, modifier = Modifier.weight(1f)) { Text("Daily report") }
+                    TextButton(onClick = { transfer = true }, modifier = Modifier.weight(1f)) { Text("Transfer progress") }
                 }
                 course.chunked(LESSONS_PER_UNIT).forEachIndexed { i, group ->
                     val count = group.count { it.id in completed }

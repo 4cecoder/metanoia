@@ -8,7 +8,7 @@ plugins {
 val lessonAssets = layout.buildDirectory.dir("generated/greekSchool")
 val bundleGreekSchool by tasks.registering(Sync::class) {
     from(rootProject.file("../data")) {
-        include("greek_school.json", "greek_cards.json", "greek_cards.LICENSE.md", "greek_daily.json")
+        include("greek_school.json", "greek_cards.json", "greek_cards.LICENSE.md", "greek_daily.json", "greek_passages.json")
     }
     into(lessonAssets)
 }
@@ -158,4 +158,9 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.14.1")
     testImplementation(libs.androidx.compose.ui.test.junit4)
     testImplementation(libs.androidx.compose.ui.test.manifest)
+}
+
+// Use Maven Central directly for Robolectric's versioned Android images.
+tasks.withType<Test>().configureEach {
+    systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
 }

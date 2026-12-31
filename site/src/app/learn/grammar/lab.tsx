@@ -1,4 +1,7 @@
 "use client";
+import { Passages } from "./passages";
+import { mark, studyStats, lessonKey as progressKey, day } from "./progress";
+import { Transfer } from "./transfer";
 import Link from "next/link";
 import { Cards, getReviewStats, Listen } from "./cards";
 import { Daily } from "./daily";
@@ -9,6 +12,8 @@ import {
   Library,
   RotateCcw,
   Sun,
+  BookOpenText,
+  ChartNoAxesColumn,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -60,9 +65,16 @@ const modules = [
   "Time and commands",
   "More verb forms",
   "Reading practice",
+  "Reading the structure",
+  "Particles and connections",
+  "Conjugating verbs",
+  "Translate into English",
 ];
 type Page =
   | "menu"
+  | "report"
+  | "passages"
+  | "thoughtReview"
   | "modules"
   | "lesson"
   | "quiz"
@@ -73,7 +85,7 @@ type Page =
   | "words"
   | "review"
   | "daily";
-const progressKey = "metanoia.lessons.v1";
+
 const primary =
   "rounded-lg bg-primary text-primary-foreground hover:text-primary-foreground font-semibold py-3 px-5";
 const panel = "rounded-2xl bg-card border p-6 sm:p-8 space-y-5";
@@ -165,6 +177,22 @@ export function Lab({ lessons }: { lessons: Lesson[] }) {
   const [passed, pass] = useState(false);
   const [done, save] = useState<string[]>([]);
   const [stats, update] = useState({ due: 0, studied: 0 });
+  const [today, updateStudy] = useState<ReturnType<typeof studyStats>>();
+  useEffect(() => {
+    if (page !== "menu" && page !== "report") return;
+    const refresh = () => {
+      updateStudy(studyStats());
+      update(getReviewStats());
+    };
+    const frame = requestAnimationFrame(refresh);
+    const timer = setInterval(refresh, 30_000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      cancelAnimationFrame(frame);
+      clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [page]);
   const [volatile, warn] = useState(false);
   function go(p: Page) {
     set(p);
@@ -212,6 +240,7 @@ export function Lab({ lessons }: { lessons: Lesson[] }) {
   function answer(s: string) {
     const right = s === l.correct;
     pass(right);
+    if (right && !mark("lessons", l.id)) warn(true);
     if (right && !done.includes(l.id)) {
       const updated = [...done, l.id];
       save(updated);
@@ -227,16 +256,101 @@ export function Lab({ lessons }: { lessons: Lesson[] }) {
   const options = [l.correct, l.distractor];
   if (index % 2) options.reverse();
   const menu = [
+    [
+      "passages",
+      "Passage study",
+      today?.due ? today.due + " thoughts due" : "Read in context",
+      BookOpenText,
+    ],
+    ["report", "Daily report", "Practice & progress", ChartNoAxesColumn],
     ["alphabet", "Alphabet", "24 letters", BookOpen],
     ["daily", "Today’s Greek", "Word & verse", Sun],
     ["words", "Vocabulary", "5,523 Greek words", Library],
     [
       "review",
-      "Review",
+      "Card review",
       stats.due + " due · " + stats.studied + " studied",
       RotateCcw,
     ],
   ] as const;
+  if (page === "passages" || page === "thoughtReview")
+    return <Passages back={back} review={page === "thoughtReview"} />;
+  if (page === "report") {
+    const activities = [
+      ["Lessons completed", today?.report?.lessons],
+      ["Cards graded", today?.report?.cards],
+      ["Thoughts practiced", today?.report?.units],
+    ] as const;
+    return (
+      <article className="mx-auto max-w-xl space-y-5">
+        <button className="text-primary" onClick={back}>
+          ← Biblical Greek
+        </button>
+        <h1 className="text-4xl">Daily report</h1>
+        <section className={panel}>
+          <p className="eyebrow">
+            Today ·{" "}
+            {new Date().toLocaleDateString(undefined, {
+              month: "long",
+              day: "numeric",
+            })}
+          </p>
+          <dl className="divide-y">
+            {activities.map(([label, items]) => (
+              <div key={label} className="flex justify-between gap-4 py-3">
+                <dt>{label}</dt>
+                <dd className="font-semibold text-gold">
+                  {items?.length ?? 0}
+                </dd>
+              </div>
+            ))}
+          </dl>
+          <p className="text-sm text-muted-foreground">
+            Each item counts once per day in this browser.
+          </p>
+        </section>
+        <h2 className="text-xl">Due now</h2>
+        <div className="grid grid-cols-2 gap-3">
+          <button
+            className="rounded-xl border bg-card p-4"
+            onClick={() => go("review")}
+          >
+            Cards · {stats.due}
+          </button>
+          <button
+            className="rounded-xl border bg-card p-4"
+            onClick={() => go(today?.due ? "thoughtReview" : "passages")}
+          >
+            Thoughts · {today?.due ?? 0}
+          </button>
+        </div>
+        {!!today?.recent.length && (
+          <section className={panel}>
+            <h2 className="text-xl">Recent study days</h2>
+            {today.recent.map(([n, r]) => (
+              <div
+                key={n}
+                className="flex flex-wrap justify-between gap-2 text-sm"
+              >
+                <time>
+                  {new Date(Number(n) * day).toLocaleDateString(undefined, {
+                    timeZone: "UTC",
+                    month: "short",
+                    day: "numeric",
+                    year: "numeric",
+                  })}
+                </time>
+                <span className="text-muted-foreground">
+                  {r.lessons.length} lessons · {r.cards.length} cards ·{" "}
+                  {r.units.length} thoughts
+                </span>
+              </div>
+            ))}
+          </section>
+        )}
+      </article>
+    );
+  }
   if (page === "words" || page === "alphabet" || page === "review")
     return <Cards mode={page} initialId={initial} back={back} />;
   if (page === "daily") return <Daily study={study} back={back} />;
@@ -302,6 +416,13 @@ export function Lab({ lessons }: { lessons: Lesson[] }) {
               </button>
             ))}
           </div>
+          <Transfer
+            onImport={(ids) => {
+              save(lessons.map((l) => l.id).filter((id) => ids.includes(id)));
+              updateStudy(studyStats());
+              update(getReviewStats());
+            }}
+          />
         </>
       ) : (
         <>
@@ -311,7 +432,7 @@ export function Lab({ lessons }: { lessons: Lesson[] }) {
           {page === "modules" ? (
             <>
               <h1 className="text-3xl">Choose a module</h1>
-              {modules.map((m, n) => {
+              {modules.slice(0, Math.ceil(lessons.length / 4)).map((m, n) => {
                 const group = lessons.slice(n * 4, n * 4 + 4);
                 return (
                   <details key={m} className="rounded-lg border bg-card p-4">

@@ -59,7 +59,6 @@ jobs:
           cargo test -p metanoia-qwen --lib
 
   desktop:
-    needs: gate
     strategy:
       fail-fast: false
       matrix:
@@ -168,30 +167,81 @@ jobs:
           if (Test-Path LICENSE) { Copy-Item LICENSE $d }
           Compress-Archive -Path $d -DestinationPath "$d.zip"
 
-      - name: Upload to the release
-        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.name }}
+          path: Metanoia-${{ env.TAG }}-*
+          if-no-files-found: error
+          compression-level: 0
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.ref || env.TAG }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: release-android
+      - name: Stage the same offline library as desktop
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "${{ runner.os }}" = "macOS" ]; then
-            gh release upload "$TAG" Metanoia-"$TAG"-macos-*.* --clobber
-          else
-            gh release upload "$TAG" Metanoia-"$TAG"-${{ matrix.name }}.* --clobber
-          fi
+          gh release download "$TAG" --pattern "metanoia-content-$TAG.zip" --dir dl
+          bash mobile/scripts/stage-content.sh "dl/metanoia-content-$TAG.zip"
+      - name: Build ARM64 Rust bridge for Android 9 and later
+        working-directory: rust
+        run: |
+          bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$bin/aarch64-linux-android28-clang"
+          export CXX_aarch64_linux_android="$bin/aarch64-linux-android28-clang++"
+          export AR_aarch64_linux_android="$bin/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+          cargo build --release --locked --target aarch64-linux-android -p metanoia-jni
+          install -Dm755 target/aarch64-linux-android/release/libmetanoia_jni.so ../mobile/app/src/main/jniLibs/arm64-v8a/libmetanoia_jni.so
+      - name: Verify Kotlin and package the sideload APK
+        working-directory: mobile
+        run: |
+          ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon --max-workers=3
+          apk="app/build/outputs/apk/debug/app-debug.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" > signer.txt
+          grep -q '7e045bf716339952e14e49a05ac82619d7794d34d066fe18be2a13e7e562a072' signer.txt
+          unzip -Z1 "$apk" > entries.txt
+          for path in lib/arm64-v8a/libmetanoia_jni.so assets/content/core.db assets/content/witness-grc-swete.db assets/greek_school.json assets/greek_passages.json assets/greek_cards.json; do
+            grep -Fxq "$path" entries.txt
+          done
+          cp "$apk" "../metanoia-android-$TAG.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-arm64
+          path: metanoia-android-*.apk
+          if-no-files-found: error
+          compression-level: 0
 
-  # In-app auto-update verifies downloads against this file (when the API gives no digest).
+  # Build in parallel. Attach binaries only after every gate succeeds.
   checksums:
-    needs: desktop
-    runs-on: ubuntu-22.04
+    needs: [gate, desktop, android]
+    runs-on: ubuntu-latest
     steps:
-      - name: Publish SHA256SUMS
-        shell: bash
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Attach verified packages and checksums
+        working-directory: dist
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          mkdir sums && cd sums
-          gh release download "$TAG" --pattern "Metanoia-$TAG-*"
-          sha256sum Metanoia-"$TAG"-* > SHA256SUMS
-          cat SHA256SUMS
-          gh release upload "$TAG" SHA256SUMS --clobber
+          gh release download "$TAG" --pattern "metanoia-content-$TAG.zip"
+          sha256sum Metanoia-* metanoia-* > SHA256SUMS
+          gh release upload "$TAG" Metanoia-* metanoia-android-*.apk SHA256SUMS --clobber

@@ -2,16 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { ArrowLeft, ArrowRight } from "lucide-react";
+import { localDay } from "./progress";
 import { CardCredit, Listen, type Card } from "./cards";
 
 type Verse = Record<"passage" | "translation" | "reference", string>;
-
-// Count local calendar days from the Unix epoch, independent of DST.
-function localDay(date: Date) {
-  return (
-    Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000
-  );
-}
 
 async function load<T>(file: string, signal: AbortSignal): Promise<T[]> {
   const response = await fetch(

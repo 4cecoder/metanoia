@@ -1,6 +1,6 @@
 //! Saved flashcards use stable A/G identifiers. Times are Unix seconds, daily
 //! selections and reminder boundaries follow the reader's local calendar.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Arc, LazyLock};
 
@@ -10,6 +10,9 @@ use metanoia_ui::tokens::size;
 use serde::{Deserialize, Serialize};
 
 use super::{button, set_label};
+
+#[path = "sync.rs"]
+mod sync;
 
 #[derive(Deserialize)]
 struct Verse {
@@ -100,9 +103,29 @@ impl Schedule {
 #[derive(Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
 struct Progress {
+    history: BTreeMap<i64, Activity>,
+    units: BTreeMap<String, Schedule>,
+    completed_units: BTreeSet<String>,
     saved: BTreeMap<String, Schedule>,
     remind: bool,
     last_day: Option<i64>,
+}
+
+// Count distinct items per local calendar day. Checking the same answer twice
+// never inflates the daily report.
+#[derive(Default, Clone, Serialize, Deserialize)]
+#[serde(default)]
+struct Activity {
+    cards: BTreeSet<String>,
+    lessons: BTreeSet<String>,
+    units: BTreeSet<String>,
+    reviews: BTreeSet<String>,
+}
+
+impl Progress {
+    fn today_mut(&mut self, day: i64) -> &mut Activity {
+        self.history.entry(day).or_default()
+    }
 }
 
 #[derive(Default, Clone)]
@@ -115,11 +138,11 @@ pub(super) struct Deck {
     notice: bool,
     checked: i64,
     dirty: bool,
-    failed: bool,
+    pub(super) failed: bool,
     confirmation: Option<String>,
 }
 
-fn review_date(due: i64) -> Option<String> {
+pub(super) fn review_date(due: i64) -> Option<String> {
     let time = jiff::Timestamp::from_second(due).ok()?;
     Some(
         time.to_zoned(jiff::tz::TimeZone::system())
@@ -162,6 +185,93 @@ impl Deck {
         Arc::make_mut(&mut self.progress)
     }
 
+    pub(super) fn finish_lesson(&mut self, id: &str) {
+        self.edit()
+            .today_mut(local_day())
+            .lessons
+            .insert(id.to_owned());
+    }
+
+    pub(super) fn unit_completed(&self, key: &str) -> bool {
+        self.progress.completed_units.contains(key)
+    }
+
+    pub(super) fn unit_due(&self, key: &str) -> Option<i64> {
+        self.progress.units.get(key).map(|s| s.due)
+    }
+
+    // An immediate retry after a missed answer keeps the ten-minute review.
+    // Rereading a familiar phrase early should not push a scheduled review back.
+    pub(super) fn answer_unit(&mut self, key: &str, correct: bool, now: i64) {
+        let progress = self.edit();
+        if progress.units.get(key).is_some_and(|s| s.due <= now) {
+            progress
+                .today_mut(local_day())
+                .reviews
+                .insert(key.to_owned());
+        }
+        let review = progress.units.entry(key.to_owned()).or_default();
+        if correct {
+            if now >= review.due {
+                review.interval = review.interval.saturating_mul(2).clamp(DAY, 365 * DAY);
+                review.due = now + review.interval;
+            }
+            progress.completed_units.insert(key.to_owned());
+            progress.today_mut(local_day()).units.insert(key.to_owned());
+        } else {
+            review.grade(Grade::Again, now);
+        }
+    }
+
+    pub(super) fn report(&self, ui: &mut Ui) {
+        let empty = Activity::default();
+        let today = self.progress.history.get(&local_day()).unwrap_or(&empty);
+        let (lessons, cards, units, reviews) = (
+            today.lessons.len(),
+            today.cards.len(),
+            today.units.len(),
+            today.reviews.len(),
+        );
+        ui.label(format!("Lessons completed · {lessons}"));
+        ui.label(format!("Cards graded · {cards}"));
+        ui.label(format!("Thought units understood · {units}"));
+        ui.label(format!("Passage reviews · {reviews}"));
+        let now = jiff::Timestamp::now().as_second();
+        let due = self
+            .progress
+            .units
+            .values()
+            .filter(|s| s.due <= now)
+            .count();
+        ui.small(format!(
+            "Due now · {} cards and {due} thought units",
+            self.due(now)
+        ));
+    }
+
+    pub(super) fn recent(&self, ui: &mut Ui) {
+        let today = local_day();
+        ui.collapsing("Recent activity", |ui| {
+            let mut empty = true;
+            for (&day, a) in self.progress.history.range(..today).rev().take(7) {
+                if let Ok(date) =
+                    jiff::civil::date(1970, 1, 1).checked_add(jiff::Span::new().days(day))
+                {
+                    empty = false;
+                    ui.label(format!(
+                        "{date} · {} lessons · {} cards · {} thoughts",
+                        a.lessons.len(),
+                        a.cards.len(),
+                        a.units.len()
+                    ));
+                }
+            }
+            if empty {
+                ui.label("No earlier study days yet.");
+            }
+        });
+    }
+
     fn due(&self, now: i64) -> usize {
         self.progress
             .saved
@@ -178,7 +288,9 @@ impl Deck {
         if now >= self.checked + 60 {
             self.checked = now;
             let today = local_day();
-            if self.progress.last_day != Some(today) && self.due(now) > 0 {
+            if self.progress.last_day != Some(today)
+                && (self.due(now) > 0 || self.progress.units.values().any(|s| s.due <= now))
+            {
                 self.notice = true;
                 self.edit().last_day = Some(today);
             }
@@ -186,7 +298,7 @@ impl Deck {
         if self.notice {
             let mut start = false;
             ui.horizontal_wrapped(|ui| {
-                ui.label("Greek cards are due today.");
+                ui.label("Greek practice is due today.");
                 start = button(ui, "Review now", true);
                 if start || button(ui, "Dismiss", false) {
                     self.notice = false;
@@ -256,9 +368,6 @@ impl Deck {
             ui.label("Could not load the Greek cards.");
             return;
         };
-        if self.failed {
-            ui.label("Review changes could not be saved to this profile.");
-        }
         let now = jiff::Timestamp::now().as_second();
         let title = match mode {
             Mode::Alphabet => "Alphabet",
@@ -271,7 +380,7 @@ impl Deck {
         if mode == Mode::Review || mode == Mode::Saved {
             let mut enabled = self.progress.remind;
             if ui
-                .checkbox(&mut enabled, "Daily reminder in Study when cards are due")
+                .checkbox(&mut enabled, "Daily reminder in Study when practice is due")
                 .changed()
             {
                 self.edit().remind = enabled;
@@ -341,7 +450,9 @@ impl Deck {
                     ("Easy", Grade::Easy),
                 ] {
                     if button(ui, label, false) {
-                        let review = self.edit().saved.entry(c.id.clone()).or_default();
+                        let progress = self.edit();
+                        progress.today_mut(local_day()).cards.insert(c.id.clone());
+                        let review = progress.saved.entry(c.id.clone()).or_default();
                         review.grade(grade, now);
                         self.confirmation = review_date(review.due)
                             .map(|date| format!("{} · Next review {date}", c.greek));
@@ -473,5 +584,25 @@ mod tests {
         fresh.filter(cards, Mode::Review, 700);
         assert_eq!(fresh.queue, deck.queue);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod study_tests {
+    use super::*;
+
+    #[test]
+    fn recall_doubles_daily_interval_and_retry_keeps_ten_minute_review() {
+        let mut deck = Deck::default();
+        deck.answer_unit("unit", true, 100);
+        assert_eq!(deck.unit_due("unit"), Some(100 + DAY));
+        deck.answer_unit("unit", true, 100 + DAY);
+        assert_eq!(deck.unit_due("unit"), Some(100 + 3 * DAY));
+        deck.answer_unit("unit", false, 100 + 3 * DAY);
+        deck.answer_unit("unit", true, 101 + 3 * DAY);
+        assert_eq!(deck.unit_due("unit"), Some(700 + 3 * DAY));
+        assert_eq!(deck.progress.history[&local_day()].units.len(), 1);
+        deck.edit().today_mut(local_day() + 1);
+        assert!(deck.progress.history[&(local_day() + 1)].units.is_empty());
     }
 }

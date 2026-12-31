@@ -161,6 +161,7 @@ internal fun GreekCards(openDaily: Boolean = false, close: () -> Unit) {
                             Text("Come back when more cards are due.")
                         } else key(card.id) {
                             StudyCard(card, reviews[card.id] ?: Review(0, 0), pronunciation) { result ->
+                                prefs.recordStudy(StudyKind.CARD, card.id)
                                 prefs.edit().putLong("due:${card.id}", result.due)
                                     .putInt("days:${card.id}", result.days).apply()
                                 reviews = reviews + (card.id to result)

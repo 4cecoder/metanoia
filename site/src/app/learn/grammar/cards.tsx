@@ -1,5 +1,6 @@
 "use client";
 
+import { mark, cardKey as key, interval, type Schedule } from "./progress";
 import { useEffect, useState } from "react";
 import { ArrowLeft, ChevronLeft, ChevronRight, Volume2 } from "lucide-react";
 
@@ -12,9 +13,6 @@ type Props = {
   initialId?: string;
   back: () => void;
 };
-type Schedule = Record<string, { due: number; days: number }>;
-const key = "metanoia.greek.cards.v1";
-const day = 86_400_000;
 const names =
   "άλφα βήτα γάμμα δέλτα έψιλον ζήτα ήτα θήτα γιώτα κάππα λάμδα μι νι ξι όμικρον πι ρο σίγμα ταυ ύψιλον φι χι ψι ωμέγα".split(
     " ",
@@ -186,9 +184,9 @@ function Deck({ mode, initialId, back }: Props) {
   const previous = card ? (records[card.id]?.days ?? 0) : 0;
   const grades = [
     ["Again", 0],
-    ["Hard", Math.max(1, Math.ceil(previous * 1.2))],
-    ["Good", Math.max(2, Math.ceil(previous * 2))],
-    ["Easy", Math.max(4, Math.ceil(previous * 3))],
+    ["Hard", Math.min(365, Math.max(1, Math.ceil(previous * 1.2)))],
+    ["Good", Math.min(365, Math.max(2, Math.ceil(previous * 2)))],
+    ["Easy", Math.min(365, Math.max(4, Math.ceil(previous * 3)))],
   ] as const;
   function move(next?: Card) {
     select(next?.id);
@@ -196,16 +194,17 @@ function Deck({ mode, initialId, back }: Props) {
   }
   function rate(days: number) {
     if (!card) return;
-    const time = Date.now();
+    const time = Math.floor(Date.now() / 1000) * 1000;
     const next = {
       ...records,
-      [card.id]: { days, due: time + (days ? days * day : 600_000) },
+      [card.id]: { days, due: time + interval(days) },
     };
     try {
       localStorage.setItem(key, JSON.stringify(next));
     } catch {
       warn(true);
     }
+    if (!mark("cards", card.id)) warn(true);
     setRecords(next);
     tick(time);
     if (term) search("");

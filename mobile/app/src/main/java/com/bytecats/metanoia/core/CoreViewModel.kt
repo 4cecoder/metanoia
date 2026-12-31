@@ -1,18 +1,11 @@
 package com.bytecats.metanoia.core
 
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.asCoroutineDispatcher
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
 
 /**
  * Drop-in replacement for the data side of `MainViewModel`. It holds the core
@@ -24,7 +17,7 @@ import kotlinx.coroutines.launch
  * thread. Parsing happens there too, never on the main thread.
  *
  * Lifecycle: this class is not an `androidx.lifecycle.ViewModel`, so it can be unit
- * tested. The cutover wraps it in one and calls [close] from `onCleared()`.
+ * tested. ReaderActivity calls [close] when its session ends.
  */
 class CoreViewModel(
     private val core: NativeCore.CoreHandle,
@@ -32,11 +25,7 @@ class CoreViewModel(
     private val saveTabs: (String) -> Unit = {},
 ) : AutoCloseable {
 
-    private val executor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "metanoia-core-ui").apply { isDaemon = true }
-    }
-    private val scope = CoroutineScope(SupervisorJob() + executor.asCoroutineDispatcher())
-    private val closed = AtomicBoolean(false)
+    private val queue = SessionQueue()
 
     private val _state = MutableStateFlow(CoreState())
     val state: StateFlow<CoreState> = _state.asStateFlow()
@@ -110,11 +99,7 @@ class CoreViewModel(
 
     /** Stops the core. Later calls are ignored. Safe to call from any thread. */
     override fun close() {
-        if (!closed.compareAndSet(false, true)) return
-        scope.launch { core.close() }.invokeOnCompletion {
-            executor.shutdown()
-            scope.cancel()
-        }
+        queue.finish { core.close() }
     }
 
     /** Runs on the core thread. Drains finished results, then publishes the snapshot. */
@@ -128,9 +113,7 @@ class CoreViewModel(
     }
 
     private fun post(block: () -> Unit) {
-        if (closed.get()) return
-        scope.launch {
-            if (closed.get()) return@launch
+        queue.submit {
             try {
                 block()
             } catch (e: IllegalArgumentException) {

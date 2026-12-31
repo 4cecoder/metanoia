@@ -25,7 +25,7 @@ fn reset_confirm_id() -> Id {
     Id::unique("metanoia.stats.reset_confirm")
 }
 
-pub fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
+pub fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>, user_db: &std::path::Path) {
     section_header(ui, "Stats");
     ui.add_space(space::SM);
     match &state.stats {
@@ -56,6 +56,8 @@ pub fn content(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
             library(ui, s);
             ui.add_space(space::LG);
             reset_history(ui, actions);
+            ui.add_space(space::LG);
+            super::greek_school::stats(ui, user_db);
         }
     }
 }
